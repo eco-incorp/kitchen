@@ -1,0 +1,47 @@
+[profile.default]
+solc_version="0.8.27"
+evm_version = "cancun"
+src = "src"
+out = "out"
+libs = ["lib"]
+# Remappings affect Router and Pot metadata. Router addresses and runtime profile hashes commit to
+# that metadata even though CREATE3 Pot predictions do not. Keep the shipped remapping set explicit:
+# dependency installation must not silently change a qualified runtime or a historical artifact.
+auto_detect_remappings = false
+optimizer = true
+optimizer_runs = 1000
+via_ir = true
+# So `forge inspect Kitchen storageLayout` is deterministic. Without it the layout is emitted only on
+# demand and cached artifacts may lack it, and `forge inspect` then fails with "storage layout missing
+# from artifact ... consider running forge clean" — which a CI check reading the table would report as
+# a storage variable appearing. It adds a field to the artifacts and changes no compiler setting that
+# reaches the bytecode (verified: Kitchen, Pot and Router creation code is byte-identical to
+# v12-evm-v0.4.0 with this set).
+extra_output = ["storageLayout"]
+ast = true
+rpc_storage_caching = { chains = "all", endpoints = "remote" }
+memory_limit = 3000000000
+ffi = true
+fs_permissions = [{ access = "read-write", path = "./release-artifacts" }]
+
+# See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
+
+# RPC endpoints for fork testing
+[rpc_endpoints]
+base = "https://mainnet.base.org"
+base_alchemy = "${BASE_ALCHEMY_URL}"
+
+[fmt]
+single_line_statement_blocks = "multi"
+multiline_func_header = "params_first"
+sort_imports = true
+line_length = 120
+bracket_spacing = true
+int_types = "long"
+quote_style = "double"
+number_underscore = "thousands"
+wrap_comments = true
+
+[lint]
+exclude_lints = ["mixed-case-function", "pascal-case-struct", "incorrect-shift", "unsafe-typecast", "unwrapped-modifier-logic"]
+ignore = ["test/**/*", "script/interfaces/**/*"]

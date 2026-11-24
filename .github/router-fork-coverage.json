@@ -1,0 +1,65 @@
+{
+  "$comment": "Router fork suites, pinned blocks, RPCs, and required cases. .github/scripts/router-fork-coverage.mjs checks the CI runs, not just forge's exit status: forge exits zero when a suite skips. test/router-fork-coverage.test.cjs verifies that this registry matches the test sources.",
+  "suites": {
+    "test/router/RouterFork.t.sol:RouterForkTest": {
+      "path": "test/router/RouterFork.t.sol",
+      "chain": "base-mainnet",
+      "rpcEnv": "BASE_RPC_URL",
+      "block": 51600000,
+      "what": "Router exact-input V3 (Uniswap, PancakeSwap) and V4 swaps, a V3 price-limit partial fill, one input split under a common price limit across six Uniswap V3, PancakeSwap V3 and Aerodrome Slipstream pools, and a V3 flash whose callback repays from the borrowed output, on Base",
+      "tests": [
+        "testSwapV3_UniswapV3()",
+        "testSwapV3_PancakeSwapV3()",
+        "testSwapV4_UniswapV4()",
+        "testSwapV3_PriceLimitPartialFill()",
+        "testSwapV3_DistributedPriceLimit()",
+        "testFlash_UniswapV3()"
+      ]
+    },
+    "test/router/RouterInfinityFork.t.sol:RouterInfinityForkTest": {
+      "path": "test/router/RouterInfinityFork.t.sol",
+      "chain": "bsc-mainnet",
+      "rpcEnv": "BSC_RPC_URL",
+      "block": 108129542,
+      "what": "Router against real PancakeSwap Infinity CL and Bin pools through the Vault lock on BSC, including native settle/take and a flash between take and settle",
+      "tests": [
+        "test_swapInfinityCL_exactIn_zeroForOne()",
+        "test_swapInfinityCL_priceLimit_partialFill()",
+        "test_swapInfinityCL_exactIn_oneForZero()",
+        "test_swapInfinityCL_externalRecipient()",
+        "test_flash_infinityCL_beforeSettle()",
+        "test_swapInfinityCL_nativeSettle_bnbToCake()",
+        "test_swapInfinityCL_nativeTake_cakeToBnb()",
+        "test_swapInfinityBin_exactIn_bothDirections()",
+        "test_lockAcquired_revert_contextClearedAfterSwap()",
+        "test_lockAcquired_revert_wrongSender()"
+      ]
+    },
+    "test/router/RouterUsdtFork.t.sol:RouterUsdtForkTest": {
+      "path": "test/router/RouterUsdtFork.t.sol",
+      "chain": "ethereum-mainnet",
+      "rpcEnv": "ETHEREUM_RPC_URL",
+      "block": 26093883,
+      "what": "Router paying and receiving real USDT (no-return transfer) on the Uniswap V3 WETH/USDT pool on Ethereum",
+      "tests": [
+        "testSwapV3_UsdtIn()",
+        "testSwapV3_UsdtOut()",
+        "testSwapV3_UsdtIn_PriceLimitPartialFill()"
+      ]
+    },
+    "test/router/RouterHyperswapFork.t.sol:RouterHyperswapForkTest": {
+      "path": "test/router/RouterHyperswapFork.t.sol",
+      "chain": "hyperevm-mainnet",
+      "rpcEnv": "HYPEREVM_RPC_URL",
+      "block": 51957345,
+      "what": "Router against real HyperSwap V3 pools on HyperEVM, which call back as hyperswapV3SwapCallback: the selector read off a pool's runtime and recorded from a swap, exact input USDT0 -> USDe and WHYPE -> USDT0, and a price-limit partial fill",
+      "tests": [
+        "testHyperswapV3Pool_CallsBackOnlyAsHyperswapV3SwapCallback()",
+        "testSwapV3_HyperswapV3_RecordedCallback()",
+        "testSwapV3_HyperswapV3_Usdt0ToUsde()",
+        "testSwapV3_HyperswapV3_WhypeToUsdt0()",
+        "testSwapV3_HyperswapV3_PriceLimitPartialFill()"
+      ]
+    }
+  }
+}

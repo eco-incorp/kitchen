@@ -1,0 +1,71 @@
+name: 'Reclaim runner disk'
+description: 'Delete preinstalled toolchains and Docker images, report free disk space, and fail below a floor'
+inputs:
+  drop-runtimes:
+    description: >-
+      Also delete the contents of the runner tool cache (Go, Node, Python, PyPy, Ruby) and the JDKs.
+      Only for a job that runs no setup-node, setup-python, setup-go or Java step. Otherwise only the
+      tool cache's CodeQL directory is deleted.
+    required: false
+    default: 'false'
+  minimum-free-gb:
+    description: 'Fail when fewer GB than this are free on / after the reclaim; 0 never fails'
+    required: false
+    default: '40'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Reclaim runner disk
+      shell: bash
+      env:
+        DROP_RUNTIMES: ${{ inputs.drop-runtimes }}
+        MINIMUM_FREE_GB: ${{ inputs.minimum-free-gb }}
+      run: |
+        set -euo pipefail
+        before=$(df -h / | tail -1)
+
+        # The preinstalled Android SDK, .NET and GHC toolchains are ~25 GB.
+        #
+        # RUNNER_TOOL_CACHE is the documented GitHub-hosted variable. `:?` rather than a bare
+        # expansion because an unset one makes the argument `/CodeQL` or `/*`, and `rm -rf` on a
+        # path that does not exist succeeds silently: GB not reclaimed, no error, and only a smaller
+        # `df` delta to notice it by. With `drop-runtimes`, the tool cache's CONTENTS rather than
+        # the directory, which later actions expect to exist.
+        paths=(/usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+               /usr/share/swift /usr/local/share/powershell)
+        if [ "$DROP_RUNTIMES" = true ]; then
+          paths+=(/usr/lib/jvm "${RUNNER_TOOL_CACHE:?}"/*)
+        else
+          paths+=("${RUNNER_TOOL_CACHE:?}/CodeQL")
+        fi
+        sudo rm -rf "${paths[@]}"
+
+        # The runner image grew: the list above alone left 39G, under the 40G floor. The cached
+        # Docker images and the toolchains below are used by no job of this repository, and each
+        # `rm -rf` of a path the image lacks succeeds.
+        sudo docker image prune --all --force || true
+        sudo rm -rf /usr/local/share/boost /usr/local/share/chromium /opt/az /opt/microsoft \
+                    /opt/google /usr/share/miniconda /usr/local/lib/heroku
+
+        after=$(df -h / | tail -1)
+        avail=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+
+        # To the step summary AND stdout. The summary is uploaded per step, so it survives the job
+        # dying later, which is how running out of disk presents: no step failure and no uploaded
+        # log. Stdout is what a reader diffing two runs in the log has.
+        {
+          echo "### Runner disk"
+          echo '```'
+          echo "before: $before"
+          echo "after:  $after"
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+
+        # A floor, so "not enough headroom" is a named step failing with a number rather than a
+        # death somewhere downstream with nothing readable.
+        if [ "$avail" -lt "$MINIMUM_FREE_GB" ]; then
+          echo "::error::only ${avail}G free after reclaim; this job needs ~${MINIMUM_FREE_GB}G" >&2
+          exit 1
+        fi
+        echo "${avail}G free after reclaim"

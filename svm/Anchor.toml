@@ -1,0 +1,26 @@
+# Read ONLY by the Anchor CLI, which is used for exactly one thing here: `anchor idl build`, to
+# produce the kitchen's IDL for a release. The SBF build is plain `cargo build-sbf` (see the
+# Makefile) and does not consult this file, so nothing about how the programs compile depends on it.
+#
+# This replaced a hand-rolled stitcher over the `idl-build` feature. That script had to re-implement
+# anchor's post-processing — module-path conversion, per-item const fragments, sorting, verification,
+# and the ANCHOR_IDL_BUILD_RESOLUTION switch that emits `address`/`pda`/`relations` — and got each of
+# those wrong in turn, every one a silent omission in the released IDL rather than a failure. The
+# protocol between the macro and the CLI is anchor's private business; re-implementing it means
+# tracking their internals with nothing to say when they move.
+
+[toolchain]
+# Must match `anchor-lang` in programs/kitchen/Cargo.toml — the macro and the CLI are two halves of
+# one protocol. `anchor_toolchain_matches_the_lang_dependency` fails the build if they drift.
+anchor_version = "1.1.2"
+
+# The address is `declare_id!`'s, duplicated here because the CLI reads it from this file and stamps
+# it into the IDL. Without the block it falls back to whatever `target/deploy/kitchen-keypair.json`
+# happens to derive to — a fresh key on a clean checkout — and ships an IDL naming a program that
+# does not exist. `anchor_toml_address_matches_declare_id` pins the two equal.
+[programs.localnet]
+kitchen = "SauceYLdWyabKFwtevSAgsSDoMjCoTKtx1HTb63eJot"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"

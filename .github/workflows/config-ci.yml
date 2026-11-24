@@ -1,0 +1,29 @@
+name: Kitchen Config CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Config and privacy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the tracked-tree boundary
+        run: node .github/scripts/check-tree.mjs
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - run: npm install --no-save --no-audit --no-fund @semantic-release/commit-analyzer @semantic-release/release-notes-generator js-yaml@4.3.2 @noble/hashes@2.4.0 @msgpack/msgpack@3.1.3 @solana/web3.js@1.98.4 bs58@6.0.0 viem@2.51.0
+      - run: node --test

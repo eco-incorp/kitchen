@@ -1,0 +1,44 @@
+name: 'Setup Solana'
+description: 'Install the Solana CLI and cache it, with the platform-tools `cargo build-sbf` downloads'
+inputs:
+  version:
+    description: 'Solana release tag, e.g. v3.1.14'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    # `main` saves, every other ref restores: see setup-rust for why a PR must not write caches.
+    # `~/.cache/solana` holds the platform-tools `cargo build-sbf` fetches during the build, so the
+    # entry is written at the end of the job, after the build has populated it.
+    - name: Cache Solana CLI and platform-tools
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.local/share/solana/install
+          ~/.cache/solana
+        key: solana-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+    - name: Restore Solana CLI and platform-tools
+      if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.local/share/solana/install
+          ~/.cache/solana
+        key: solana-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+
+    - name: Install Solana CLI
+      shell: bash
+      env:
+        SOLANA_VERSION: ${{ inputs.version }}
+      run: |
+        bin="$HOME/.local/share/solana/install/active_release/bin"
+        if [[ $("$bin/solana" --version 2>/dev/null) != "solana-cli ${SOLANA_VERSION#v} "* ]]; then
+          installer=$(mktemp)
+          trap 'rm -f "$installer"' EXIT
+          curl --retry 3 --retry-all-errors -sSfL "https://release.anza.xyz/${SOLANA_VERSION}/install" -o "$installer"
+          sh "$installer"
+        fi
+        [[ $("$bin/solana" --version) == "solana-cli ${SOLANA_VERSION#v} "* ]]
+        echo "$bin" >> "$GITHUB_PATH"
