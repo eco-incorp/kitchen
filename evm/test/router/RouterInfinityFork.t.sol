@@ -103,11 +103,8 @@ contract RouterInfinityForkTest is Test, IInfinityFlashObserver {
     // and the price/round-trip bounds the tests assert were calibrated against its liquidity.
     // Moving the pin means re-probing all three pools, not just editing the number.
     //
-    // It is deep enough that no free public BSC endpoint serves state here — `bsc-dataseed`,
-    // `publicnode` and `drpc` all refuse ("missing trie node", or an archive-tier error). CI reaches
-    // it through the Alchemy key the deploy workflows already use, which is archive. If that ever
-    // stops being true the job fails at `createSelectFork`, loudly, which is the correct outcome:
-    // an unreachable pin must not degrade into forking head.
+    // Use a BSC archive RPC that serves this block. If the endpoint cannot serve the pinned block,
+    // `createSelectFork` fails; the suite does not fall back to the chain head.
     //
     // THE AMOUNTS AND ACCOUNTS BELOW ARE THE GENERATION-3 SUITE'S, ON PURPOSE. A run without archive
     // access can still replay a case whose every read is already in Foundry's rpc cache for this

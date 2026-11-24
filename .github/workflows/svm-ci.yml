@@ -28,17 +28,20 @@ jobs:
   format:
     name: Format
     runs-on: ubuntu-latest
+    env:
+      # These rustfmt settings require nightly; the workspace stays on stable Rust.
+      RUSTFMT_TOOLCHAIN: nightly-2026-11-24
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          rust-version: nightly
+          rust-version: ${{ env.RUSTFMT_TOOLCHAIN }}
           components: rustfmt
           working-directory: svm
           cache-key-suffix: format
-      - run: cargo fmt --all -- --check
+      - run: cargo +"$RUSTFMT_TOOLCHAIN" fmt --all -- --check
 
   test:
     name: Clippy, SBF and tests
