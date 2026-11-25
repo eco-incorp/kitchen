@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { createHash, generateKeyPairSync } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { basename, join } = require('node:path');
@@ -132,7 +132,6 @@ test('SVM assembly rejects a mismatched IDL or empty SBF and binds both local fi
   assert.equal(validate().manifest.commit, commit);
   assert.equal(validate().manifest.sourceTag, `${pkg}-v${ver}`);
   assert.equal(validate().manifest.addressesSha256, createHash('sha256').update(readFileSync(join(dir, 'addresses.json'))).digest('hex'));
-  assert.throws(() => readFileSync(join(dir, 'manifest.sig')), { code: 'ENOENT' });
   assert.equal(validate().manifest.toolchain.verifiableBuild.mountPath, 'svm');
   assert.equal(validate().manifest.toolchain.verifiableBuild.executableHash, 'c'.repeat(64));
   writeFileSync(sbf, 'tampered SBF');
@@ -170,7 +169,6 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
   const { manifest, addresses } = validate();
   assert.equal(manifest.sourceTag, `${pkg}-v${ver}`);
   assert.equal(manifest.addressesSha256, createHash('sha256').update(readFileSync(join(dir, 'addresses.json'))).digest('hex'));
-  assert.throws(() => readFileSync(join(dir, 'manifest.sig')), { code: 'ENOENT' });
   assert.equal(manifest.routerAddressing, 'content');
   assert.equal(addresses.pot.fixedRouter, addresses.contracts.router.address);
   assert.equal(addresses.pot.potProfileHash, manifest.potProfile.profileHash);
@@ -181,9 +179,6 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
 
 const releaseFixture = async (t, setup = {}) => {
   const { publishKitchen } = await import('../.github/scripts/kitchen-release-publish.mjs');
-  const { signReleaseManifest } = await import('../.github/scripts/kitchen-release-signature.mjs');
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const signingKey = privateKey.export({ format: 'pem', type: 'pkcs8' });
   const dir = mkdtempSync(join(tmpdir(), 'kitchen-publish-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const commit = 'a'.repeat(40), baselineRef = 'b'.repeat(40), moved = 'd'.repeat(40);
@@ -191,7 +186,7 @@ const releaseFixture = async (t, setup = {}) => {
   const baseline = `refs/tags/${pkg}-v1.1.0`, tagRef = `refs/tags/${tag}`;
   const registry = 'https://npm.pkg.github.com';
   const identity = { package: pkg, version, commit };
-  const files = ['kitchen.so', 'kitchen-idl.json', 'addresses.json', 'manifest.json', 'manifest.sig'];
+  const files = ['kitchen.so', 'kitchen-idl.json', 'addresses.json', 'manifest.json'];
   const digest = (algorithm, bytes, encoding = 'hex') => createHash(algorithm).update(bytes).digest(encoding);
   const artifacts = files.slice(0, 2).map(name => {
     writeFileSync(join(dir, name), name);
@@ -203,7 +198,6 @@ const releaseFixture = async (t, setup = {}) => {
     ...identity, sourceTag: tag, addressesSha256: digest('sha256', addresses), artifacts, ...setup.manifest,
   }) + '\n');
   writeFileSync(join(dir, 'manifest.json'), manifest);
-  writeFileSync(join(dir, 'manifest.sig'), signReleaseManifest(manifest, signingKey));
   writeFileSync(join(dir, 'kitchen-keypair.json'), 'unapproved fixture; must never ship');
   const notes = join(dir, 'notes.md');
   writeFileSync(notes, 'Synthetic notes');
@@ -223,7 +217,7 @@ const releaseFixture = async (t, setup = {}) => {
   if (setup.linkedLicense) symlinkSync('../LICENSE.md', stagedLicense);
   else writeFileSync(stagedLicense, setup.badLicense ? 'wrong license' : license);
   if (setup.badArtifact) writeFileSync(join(packageDir, 'kitchen.so'), 'changed');
-  if (setup.badSignature) writeFileSync(join(packageDir, 'manifest.sig'), '0'.repeat(128));
+  if (setup.badManifest) writeFileSync(join(packageDir, 'manifest.json'), '{}');
   if (setup.extraFile) writeFileSync(join(packageDir, 'unexpected.txt'), 'unexpected');
   const filename = `eco-incorp-kitchen-svm-${version}.tgz`;
   const archive = join(dir, filename);
@@ -241,7 +235,6 @@ const releaseFixture = async (t, setup = {}) => {
     PATH: process.env.PATH, RUNNER_TEMP: dir, RELEASE_PACKAGE: pkg, GITHUB_REPOSITORY: 'eco-incorp/kitchen',
     GITHUB_REF: 'refs/heads/main', GITHUB_SHA: commit, GITHUB_EVENT_NAME: 'workflow_dispatch', DEFAULT_BRANCH: 'main',
     PUBLISH: 'true', PLAN_ONLY: 'false',
-    KITCHEN_RELEASE_SIGNING_KEY: signingKey, KITCHEN_RELEASE_PUBLIC_KEY: publicKey.export({ format: 'der', type: 'spki' }).toString('hex'),
     GH_TOKEN: 'fixture-job-token', GITHUB_TOKEN: 'ambient-github', NODE_AUTH_TOKEN: 'ambient-npm',
     OTHER_WRITE_SECRET: 'fixture-cannot-leak', NPM_CONFIG_REGISTRY: 'https://example.invalid',
     BASELINE: '1.1.0', BASELINE_REF: baselineRef, VERSION: version, COMMIT: commit,
@@ -252,8 +245,7 @@ const releaseFixture = async (t, setup = {}) => {
   const run = (command, args, options) => {
     calls.push([command, ...args]);
     assert.equal(options.env.PATH, env.PATH);
-    for (const key of ['GITHUB_TOKEN', 'KITCHEN_RELEASE_SIGNING_KEY',
-      'KITCHEN_RELEASE_PUBLIC_KEY', 'OTHER_WRITE_SECRET', 'NPM_CONFIG_REGISTRY']) {
+    for (const key of ['GITHUB_TOKEN', 'OTHER_WRITE_SECRET', 'NPM_CONFIG_REGISTRY']) {
       assert.equal(options.env[key], undefined);
     }
     assert.equal(options.env.GH_TOKEN, command === 'gh' ? env.GH_TOKEN : undefined);
@@ -294,7 +286,7 @@ const releaseFixture = async (t, setup = {}) => {
         if (setup.missingAsset) assets.pop();
         if (setup.extraAsset) assets.push({ ...assets[0], name: 'unexpected.txt' });
         if (setup.duplicateAsset) assets.push({ ...assets[0] });
-        if (setup.badSignatureAsset) assets.find(asset => asset.name === 'manifest.sig').digest = `sha256:${'0'.repeat(64)}`;
+        if (setup.badManifestAsset) assets.find(asset => asset.name === 'manifest.json').digest = `sha256:${'0'.repeat(64)}`;
         if (setup.assetReadback) Object.assign(assets[0], setup.assetReadback);
         return JSON.stringify([assets]);
       }
@@ -349,15 +341,13 @@ const releaseFixture = async (t, setup = {}) => {
   return { publish, calls, writes, dir, files, commit, tag, tagRef };
 };
 
-test('publisher checks opt-in, event, branch and job token and signing key before invoking children', async t => {
+test('publisher checks opt-in, event, branch and job token before invoking children', async t => {
   for (const [env, problem] of [
     [{ PUBLISH: 'false' }, /explicit publish/],
     [{ PLAN_ONLY: 'true' }, /explicit publish/],
     [{ GITHUB_EVENT_NAME: 'push' }, /dispatch/],
     [{ DEFAULT_BRANCH: 'other' }, /main/],
     [{ GH_TOKEN: ' ' }, /job-scoped GitHub token/],
-    [{ KITCHEN_RELEASE_SIGNING_KEY: '' }, /KITCHEN_RELEASE_SIGNING_KEY/],
-    [{ KITCHEN_RELEASE_PUBLIC_KEY: '' }, /KITCHEN_RELEASE_PUBLIC_KEY/],
   ]) {
     const fixture = await releaseFixture(t, { env });
     assert.throws(fixture.publish, problem);
@@ -365,12 +355,11 @@ test('publisher checks opt-in, event, branch and job token and signing key befor
   }
 });
 
-test('publisher refuses wrong source, addresses digest or trust key before any external write', async t => {
-  const differentKey = generateKeyPairSync('ed25519').publicKey.export({ format: 'pem', type: 'spki' });
+test('publisher refuses wrong source, source tag or addresses digest before any external write', async t => {
   for (const [setup, problem] of [
     [{ manifest: { sourceTag: 'kitchen-svm-v1.2.3' } }, /source tag mismatch/],
     [{ manifest: { addressesSha256: '0'.repeat(64) } }, /addresses.json digest mismatch/],
-    [{ env: { KITCHEN_RELEASE_PUBLIC_KEY: differentKey } }, /signature verification failed/],
+    [{ manifest: { commit: '0'.repeat(40) } }, /release commits disagree/],
   ]) {
     const fixture = await releaseFixture(t, setup);
     assert.throws(fixture.publish, problem);
@@ -391,7 +380,7 @@ test('publisher rejects packages with invalid exact-version registry metadata, t
     [{ badShasum: true }, /mirror integrity/],
     [{ dist: { tarball: 'https://example.invalid/package.tgz' } }, /registry tarball URL/],
     [{ badArtifact: true }, /mirror bytes differ: kitchen\.so/],
-    [{ badSignature: true }, /mirror bytes differ: manifest\.sig/],
+    [{ badManifest: true }, /mirror bytes differ: manifest\.json/],
     [{ badLicense: true }, /mirror bytes differ: LICENSE\.md/],
     [{ missingLicense: true }, /mirror has unexpected files/],
     [{ linkedLicense: true }, /mirror entries must be regular files/],
@@ -444,7 +433,7 @@ test('publisher requires the public tag, release state and exact uploaded assets
     [{ duplicateAsset: true }, /duplicate GitHub Release asset: kitchen\.so/i],
     [{ assetReadback: { state: 'starter' } }, /GitHub Release assets/],
     [{ assetReadback: { digest: `sha256:${'9'.repeat(64)}` } }, /GitHub Release asset bytes/],
-    [{ badSignatureAsset: true }, /GitHub Release asset bytes differ: manifest\.sig/],
+    [{ badManifestAsset: true }, /GitHub Release asset bytes differ: manifest\.json/],
   ]) {
     const fixture = await releaseFixture(t, setup);
     assert.throws(fixture.publish, error => /promotion attempted;.*readback/.test(error.message)

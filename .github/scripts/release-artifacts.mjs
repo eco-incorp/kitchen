@@ -12,6 +12,13 @@ const FILES = new Map([
   ["kitchen-svm", ["kitchen.so", "kitchen-idl.json"]],
 ]);
 export const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+export function assertReleaseManifest(manifest, sourceTag, addressesSha256) {
+  if (manifest?.sourceTag !== sourceTag) throw new Error("Kitchen manifest source tag mismatch");
+  if (manifest.addressesSha256 !== addressesSha256) throw new Error("Kitchen manifest addresses.json digest mismatch");
+}
+
 export function arg(name, required = true) {
   const i = process.argv.indexOf(`--${name}`);
   if (i !== -1 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--")) return process.argv[i + 1];
@@ -42,7 +49,7 @@ export function validateRelease(dir, pkg, ver, files) {
     const expected = pkg === "kitchen-evm" && name === "abis.json" ? manifest.abis?.sha256
       : name === "pot-profile.json" ? manifest.potProfile?.sha256
       : manifest.artifacts?.find((a) => a.name === name)?.sha256;
-    if (!/^[0-9a-f]{64}$/.test(expected ?? "") || createHash("sha256").update(bytes).digest("hex") !== expected) {
+    if (!/^[0-9a-f]{64}$/.test(expected ?? "") || sha256(bytes) !== expected) {
       throw new Error(`digest mismatch: ${name}`);
     }
   }

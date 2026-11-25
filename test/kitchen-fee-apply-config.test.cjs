@@ -54,7 +54,7 @@ test("fee apply validates release metadata before exposing the selected signer t
   assert.equal(prepare.run, `${feeCommand} --prepare`);
   assert.equal(prepare.if, undefined);
   assert.deepEqual(prepare.env, {
-    GH_TOKEN: "${{ github.token }}", KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
+    GH_TOKEN: "${{ github.token }}",
     KITCHEN_AUTHENTICATED_RELEASE: "true",
   });
   const guard = writeJob.steps.find(step => step.env?.CHECKED_RELEASE);
@@ -68,7 +68,6 @@ test("fee apply validates release metadata before exposing the selected signer t
     assert.equal(step.shell, "bash");
     assert.deepEqual(step.env, {
       DRY_RUN: "false",
-      KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
       KITCHEN_AUTHENTICATED_RELEASE: "true",
       ...(envName === "EVM_DEPLOYER_PRIVATE_KEY"
         ? { APPROVED_EVM_FEE_OWNER: "${{ needs.preflight.outputs.evm_owner }}" }

@@ -71,7 +71,6 @@ jobs:
       VERSION: ${{ inputs.version }}
       COUNTERPART_VERSION: ${{ inputs.engine_version }}
       REQUIRE_PAIRED: ${{ github.workflow_ref != format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-{0}.yml@refs/heads/main', inputs.family) }}
-      KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
       KITCHEN_COMPATIBILITY_TARGETS: ${{ vars.KITCHEN_COMPATIBILITY_TARGETS }}
       RECORD_ONLY: ${{ inputs.record_only }}
     steps:

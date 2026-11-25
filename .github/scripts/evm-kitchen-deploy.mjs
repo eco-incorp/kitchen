@@ -487,15 +487,15 @@ async function enableBigBlocks(rpc, chain, sender, key, scratch) {
   throw new Error('HyperEVM big-block opt-in was not confirmed');
 }
 
-async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock }) {
-  const keys = new Map();
-  for (const kind of rehearsal.actions) {
-    const from = rehearsal.txs[kind].from;
-    if (keys.has(from)) continue;
-    const key = from === deployer ? env.EVM_DEPLOYER_PRIVATE_KEY : env.EVM_OWNER_PRIVATE_KEY;
-    eq(address(signerAddress(key)), from, 'Protected signer address');
-    keys.set(from, key);
-  }
+function requireIssuanceOwner(owner) {
+  if (owner !== deployer) throw new Error('Kitchen owner must be the issuance deployer for chain writes');
+}
+
+export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock }) {
+  if (!rehearsal.actions.length) return;
+  requireIssuanceOwner(owner);
+  const key = env.EVM_DEPLOYER_PRIVATE_KEY;
+  eq(address(signerAddress(key)), deployer, 'Protected signer address');
   let observed, latest = minimumBlock;
   const writeBlock = async () => {
     const live = await readBlock(rpc);
@@ -507,12 +507,10 @@ async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, own
     return live;
   };
   if (hyperFee) {
-    for (const [sender, key] of keys) {
-      const block = await writeBlock();
-      await recheckCompatibility(blockView(rpc, block.number));
-      eq((await readBlock(rpc, block.number)).hash, block.hash, 'Counterpart check block hash');
-      await enableBigBlocks(rpc, chain, sender, key, scratch);
-    }
+    const block = await writeBlock();
+    await recheckCompatibility(blockView(rpc, block.number));
+    eq((await readBlock(rpc, block.number)).hash, block.hash, 'Counterpart check block hash');
+    await enableBigBlocks(rpc, chain, deployer, key, scratch);
   }
 
   let expectedState = rehearsal.current;
@@ -543,7 +541,7 @@ async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, own
       eq(deployedAddress(preview), kind === 'pot' ? target.verificationPot : target[kind], `Live ${kind} transaction simulation`);
     }
     eq((await readBlock(rpc, live.number)).hash, live.hash, 'Write simulation block hash');
-    const receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key: keys.get(from), hyperFee }));
+    const receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key, hyperFee }));
     observed = confirmedReceipt(receipt, from, to);
     await waitForReceiptBlock(rpc, observed);
     await verifyStage(blockView(rpc, observed.number), kind, target, rehearsal.expected, owner, rehearsal.fee);
@@ -605,6 +603,7 @@ async function main() {
     const rehearsal = await rehearseAt(view);
     const recordOnly = env.RECORD_ONLY === 'true';
     if (recordOnly && rehearsal.actions.length) throw new Error('Record recovery requires the exact fully installed Kitchen and fixed Pot; no writes will be sent');
+    if (rehearsal.actions.length && (phase === '--authorize' || env.APPLY_REQUESTED === 'true')) requireIssuanceOwner(owner);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Preflight block hash');
     if (needsPotChangeAcknowledgement(rehearsal) && env.POT_CHANGE_ACK !== 'true') {
       if (phase !== '--preflight' || env.APPLY_REQUESTED === 'true') {

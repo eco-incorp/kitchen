@@ -25,6 +25,11 @@ test('chain and release writes keep signer and job token scoped to the approved 
   assert.deepEqual(apply.permissions, { actions: 'read', contents: 'write' });
   const signed = apply.steps.find(step => step.env?.EVM_DEPLOYER_PRIVATE_KEY);
   const record = apply.steps.find(step => step.run?.includes('--publish-record'));
+  assert.deepEqual(
+    apply.steps.flatMap(step => Object.keys(step.env ?? {}).filter(name => name.endsWith('_PRIVATE_KEY'))),
+    ['EVM_DEPLOYER_PRIVATE_KEY'],
+  );
+  assert.equal(signed.env.EVM_DEPLOYER_PRIVATE_KEY, "${{ !inputs.record_only && secrets.EVM_DEPLOYER_PRIVATE_KEY || '' }}");
   assert.match(signed.run, /--apply/);
   assert.match(record.run, /--publish-record/);
   assert.equal(record.env.GH_TOKEN, '${{ github.token }}');

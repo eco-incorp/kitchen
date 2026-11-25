@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const { generateKeyPairSync } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -82,21 +81,14 @@ test('runtime identity and Solana ELF length cannot be supplied by target config
   assert.throws(() => compatibilityRules(svm, config({ ...svm, identity: 'wrong', releases: {} })), /canonical target/);
 });
 
-test('a newer signed Kitchen release can qualify only with the reviewed counterpart identity and fixed Router', async t => {
+test('a newer Kitchen release can qualify only with the reviewed counterpart identity and fixed Router', async t => {
   const { compatibilityRules } = await library;
   const rules = compatibilityRules(target, JSON.stringify([{ ...target, releases: { '1.5.0': {} } }]));
   const release = rules.releases[0];
   const { checkedDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
-  const { signReleaseManifest, sha256 } = await import('../.github/scripts/kitchen-release-signature.mjs');
+  const { sha256 } = await import('../.github/scripts/release-artifacts.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'kitchen-newer-release-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const priorKey = process.env.KITCHEN_RELEASE_PUBLIC_KEY;
-  process.env.KITCHEN_RELEASE_PUBLIC_KEY = publicKey.export({ format: 'pem', type: 'spki' });
-  t.after(() => {
-    if (priorKey === undefined) delete process.env.KITCHEN_RELEASE_PUBLIC_KEY;
-    else process.env.KITCHEN_RELEASE_PUBLIC_KEY = priorKey;
-  });
   const identity = { package: 'kitchen-evm', version: '1.6.0', commit: 'a'.repeat(40) };
   const addresses = JSON.stringify({ ...identity, contracts: { router: { address: release.router } } });
   const abis = JSON.stringify({ contracts: {} });
@@ -104,11 +96,10 @@ test('a newer signed Kitchen release can qualify only with the reviewed counterp
     addressesSha256: sha256(addresses), abis: { sha256: sha256(abis) } }));
   const input = {
     'addresses.json': addresses, 'abis.json': abis, 'manifest.json': manifest,
-    'manifest.sig': signReleaseManifest(manifest, privateKey.export({ format: 'pem', type: 'pkcs8' })),
   };
   for (const [name, bytes] of Object.entries(input)) writeFileSync(join(dir, name), bytes);
   writeFileSync(join(dir, 'deploy-release.json'), JSON.stringify({ id: 4, commit: identity.commit,
-    assets: Object.fromEntries(Object.keys(input).map((name, index) => [name, index + 1])) }));
+    assets: Object.fromEntries(Object.entries(input).map(([name, bytes], index) => [name, { id: index + 1, digest: `sha256:${sha256(bytes)}` }])) }));
   const authenticated = checkedDeployRelease(identity.package, identity.version, dir);
   const candidate = { ...authenticated.pins, router: authenticated.addresses.contracts.router.address };
   const runCook = async () => Buffer.from('90'.padStart(64, '0'), 'hex');
@@ -116,7 +107,7 @@ test('a newer signed Kitchen release can qualify only with the reviewed counterp
   const rehearsal = await checked(options);
   assert.equal(rehearsal.status, 'rehearsal');
   assert.notEqual(rehearsal.pairBinding, (await checked({ ...options, kitchen: { ...candidate, version: '1.6.1' } })).pairBinding);
-  await assert.rejects(checked({ ...options, kitchen: { ...candidate, manifestSha256: 'unsigned' } }), /exact candidate/);
+  await assert.rejects(checked({ ...options, kitchen: { ...candidate, manifestSha256: 'invalid' } }), /exact candidate/);
   await assert.rejects(checked({ ...options, inspect: async () => null }), /installed counterpart/);
   for (const wrong of [address, undefined]) {
     await assert.rejects(checked({ ...options, kitchen: { ...candidate, router: wrong },
@@ -125,7 +116,7 @@ test('a newer signed Kitchen release can qualify only with the reviewed counterp
   let cooked = false;
   writeFileSync(join(dir, 'manifest.json'), Buffer.concat([manifest, Buffer.of(32)]));
   await assert.rejects(async () => checked({ ...options, runCook: () => { cooked = true; },
-    kitchen: checkedDeployRelease(identity.package, identity.version, dir).pins }), /signature verification failed/);
+    kitchen: checkedDeployRelease(identity.package, identity.version, dir).pins }), /GitHub Release asset bytes differ: manifest.json/);
   assert.equal(cooked, false);
 });
 

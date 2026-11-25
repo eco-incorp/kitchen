@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-import { KITCHEN_REPO, validateRelease } from './release-artifacts.mjs';
-import { assertReleaseManifest, sha256, signReleaseManifest, verifyReleaseManifest } from './kitchen-release-signature.mjs';
+import { assertReleaseManifest, KITCHEN_REPO, sha256, validateRelease } from './release-artifacts.mjs';
 
 const packageFiles = new Map([
   ['kitchen-evm', ['abis.json', 'pot-profile.json']],
@@ -35,8 +34,6 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
     throw new Error('Publish only from default main in the Kitchen repository');
   }
   if (!token?.trim()) throw new Error('Missing job-scoped GitHub token');
-  if (!env.KITCHEN_RELEASE_SIGNING_KEY?.trim()) throw new Error('Missing KITCHEN_RELEASE_SIGNING_KEY');
-  if (!env.KITCHEN_RELEASE_PUBLIC_KEY?.trim()) throw new Error('Missing KITCHEN_RELEASE_PUBLIC_KEY');
 
   const artifacts = packageFiles.get(pkg);
   if (!artifacts || !stableVersion.test(version) || !stableVersion.test(baseline)
@@ -64,9 +61,8 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
   if (localTags.has(tagRef)) throw new Error(`${tag} already exists locally`);
   if (localTags.get(baselineTag) !== baselineRef) throw new Error('Approved baseline ref moved');
 
-  const inputs = [...artifacts, 'addresses.json', 'manifest.json'];
-  const files = [...inputs, 'manifest.sig'];
-  for (const name of inputs) {
+  const files = [...artifacts, 'addresses.json', 'manifest.json'];
+  for (const name of files) {
     const file = lstatSync(join(dir, name));
     if (!file.isFile() || !file.size) throw new Error(`Missing or invalid release file: ${name}`);
   }
@@ -94,15 +90,11 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
     writeFileSync(userconfig, '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 });
     writeFileSync(join(stage, 'package.json'), `${JSON.stringify(expectedMetadata, null, 2)}\n`);
     writeFileSync(join(stage, 'LICENSE.md'), license);
-    for (const file of inputs) copyFileSync(join(dir, file), join(stage, file));
+    for (const file of files) copyFileSync(join(dir, file), join(stage, file));
 
-    const manifestBytes = readFileSync(join(stage, 'manifest.json'));
     const { manifest } = validateRelease(stage, pkg, version, artifacts);
     if (manifest.commit !== commit) throw new Error('Release files do not match the planned commit');
     assertReleaseManifest(manifest, tag, sha256(readFileSync(join(stage, 'addresses.json'))));
-    const signature = Buffer.from(signReleaseManifest(manifestBytes, env.KITCHEN_RELEASE_SIGNING_KEY), 'ascii');
-    verifyReleaseManifest(manifestBytes, signature, env.KITCHEN_RELEASE_PUBLIC_KEY);
-    writeFileSync(join(stage, 'manifest.sig'), signature);
 
     const npm = (...args) => run('npm', [...args, '--userconfig', userconfig, '--globalconfig', '/dev/null',
       '--registry', registry, '--cache', join(temp, 'cache'), '--logs-max=0', '--ignore-scripts'], {

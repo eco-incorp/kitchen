@@ -37,11 +37,7 @@ for (const target of ['evm', 'svm']) {
     assert.doesNotMatch(JSON.stringify(publish.steps.slice(0, -1)), /secrets\./);
     const finalStep = publish.steps.at(-1);
     assert.equal(finalStep.env.GH_TOKEN, '${{ github.token }}');
-    assert.equal(finalStep.env.KITCHEN_RELEASE_SIGNING_KEY, '${{ secrets.KITCHEN_RELEASE_SIGNING_KEY }}');
-    assert.equal(finalStep.env.KITCHEN_RELEASE_PUBLIC_KEY, '${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}');
-    assert.doesNotMatch(JSON.stringify({ inputs: workflow.on.workflow_dispatch.inputs,
-      preflight: workflow.jobs.preflight, env: publish.env, steps: publish.steps.slice(0, -1) }),
-    /KITCHEN_RELEASE_(?:SIGNING|PUBLIC)_KEY/);
+    assert.doesNotMatch(JSON.stringify(publish), /secrets\./);
     assert.match(publish.steps.at(-1).run, /kitchen-release-publish\.mjs/);
 
     const { steps, env, permissions } = workflow.jobs.preflight;

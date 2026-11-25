@@ -5,8 +5,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import { profileDescriptor } from './evm-kitchen-profile.mjs';
-import { initCode, json, KITCHEN_REPO, validateRelease, version } from './release-artifacts.mjs';
-import { sha256 } from './kitchen-release-signature.mjs';
+import { initCode, json, KITCHEN_REPO, sha256, validateRelease, version } from './release-artifacts.mjs';
 
 const require = createRequire(import.meta.url);
 const floors = new Map([['kitchen-evm', '1.5.0'], ['kitchen-svm', '1.1.0']]);

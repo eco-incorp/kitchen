@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
-const { createHash, generateKeyPairSync } = require('node:crypto');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -33,11 +33,24 @@ test('contract Kitchen owners are refused for owner writes, not for verified no-
   await requireOwnerEOA({ code: async () => assert.fail('no owner write to rehearse') }, owner, null);
 });
 
-test('fresh deployment refuses a separate owner without enough gas for the later Router write', async () => {
+test('a distinct owner blocks a deployment before its first write, including HyperEVM opt-in', async () => {
+  const { applyPlan } = await deploy;
+  const owner = addr(8);
+  const { deployer } = require('../.github/evm-deploy-identity.json');
+  const rehearsal = { actions: ['router', 'setRouter'], txs: {
+    router: { from: deployer.toLowerCase() },
+    setRouter: { from: owner },
+  } };
+  const rpc = () => assert.fail('an unsupported deployment must not reach the write phase');
+  await assert.rejects(applyPlan({ owner, rehearsal, rpc, hyperFee: '1', env: {} }), /Kitchen owner must be the issuance deployer/);
+  assert.equal(await applyPlan({ owner, rehearsal: { actions: [] }, rpc, hyperFee: '1', env: {} }), undefined);
+});
+
+test('deployment funding includes gas for the later Router write', async () => {
   const { verifyFunding } = await deploy;
-  const from = addr(8), owner = addr(9);
+  const from = addr(8);
   const router = { from, to: addr(1), data: '0x1234' };
-  const setRouter = { from: owner, to: addr(3), data: '0x5678' };
+  const setRouter = { from, to: addr(3), data: '0x5678' };
   const rehearsal = { actions: ['router', 'setRouter'], txs: { router, setRouter }, expected: { router: '0x6000' } };
   const rpc = async (method, args) => {
     if (method === 'eth_gasPrice') return '0x1';
@@ -46,8 +59,8 @@ test('fresh deployment refuses a separate owner without enough gas for the later
       return '0x31000';
     }
     assert.equal(method, 'eth_getBalance');
-    assert.equal(args[1], '0x30');
-    return args[0] === owner ? '0x0' : '0x1000000';
+    assert.deepEqual(args, [from, '0x30']);
+    return '0x40000';
   };
   await assert.rejects(verifyFunding(rpc, '0x30', { native: 'ETH' }, rehearsal), /Insufficient EVM gas balance/);
   await verifyFunding(async () => assert.fail('Tempo does not use native EVM gas funding'), '0x30', { native: null }, rehearsal);
@@ -97,35 +110,65 @@ test('read-only RPC refuses write methods and sends requests only to the selecte
 });
 
 test('artifact bytes and exact source tag are independently pinned across jobs', async (t) => {
-  const { checkedDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
-  const { signReleaseManifest } = await import('../.github/scripts/kitchen-release-signature.mjs');
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const oldKey = process.env.KITCHEN_RELEASE_PUBLIC_KEY;
-  process.env.KITCHEN_RELEASE_PUBLIC_KEY = publicKey.export({ format: 'pem', type: 'spki' });
-  t.after(() => {
-    if (oldKey === undefined) delete process.env.KITCHEN_RELEASE_PUBLIC_KEY;
-    else process.env.KITCHEN_RELEASE_PUBLIC_KEY = oldKey;
-  });
+  const { checkedDeployRelease, prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'kitchen-release-fixture-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const save = (name, data) => writeFileSync(join(dir, name), JSON.stringify(data));
   const release = { package: 'kitchen-evm', version: '1.2.3', commit: 'ab'.repeat(20) };
   const abis = '{"contracts":{}}';
-  writeFileSync(join(dir, 'abis.json'), abis);
+  const tag = `${release.package}-v${release.version}`;
   const hash = bytes => createHash('sha256').update(bytes).digest('hex');
   const addresses = JSON.stringify(release);
   const manifest = Buffer.from(JSON.stringify({
     ...release, sourceTag: `${release.package}-v${release.version}`,
     addressesSha256: hash(addresses), abis: { sha256: hash(abis) },
   }));
-  writeFileSync(join(dir, 'manifest.json'), manifest);
-  writeFileSync(join(dir, 'manifest.sig'), signReleaseManifest(manifest, privateKey.export({ format: 'pem', type: 'pkcs8' })));
-  const metadata = { id: 10, commit: release.commit, assets: {
-    'manifest.json': 11, 'addresses.json': 12, 'abis.json': 13, 'manifest.sig': 14,
-  } };
-  writeFileSync(join(dir, 'addresses.json'), addresses);
-  save('deploy-release.json', metadata);
-  const { binding, pins } = checkedDeployRelease(release.package, release.version, dir);
+  const bytes = new Map([[11, manifest], [12, Buffer.from(addresses)], [13, Buffer.from(abis)]]);
+  const assets = ['manifest.json', 'addresses.json', 'abis.json'].map((name, i) => ({
+    name, id: i + 11, state: 'uploaded', digest: `sha256:${hash(bytes.get(i + 11))}`,
+  }));
+  const main = 'e'.repeat(40);
+  const releaseEndpoint = `releases/tags/${tag}`;
+  const branchEndpoint = `compare/${release.commit}...${main}?per_page=1`;
+  const replies = {
+    [releaseEndpoint]: { id: 10, tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z', assets },
+    [`git/ref/tags/${tag}`]: { ref: `refs/tags/${tag}`, object: { type: 'commit', sha: release.commit } },
+    'git/ref/heads/main': { ref: 'refs/heads/main', object: { type: 'commit', sha: main } },
+    [branchEndpoint]: { status: 'ahead', merge_base_commit: { sha: release.commit } },
+  };
+  const request = (endpoint, accept) => {
+    if (accept === 'application/octet-stream') return bytes.get(Number(endpoint.split('/').at(-1)));
+    assert.ok(Object.hasOwn(replies, endpoint), `Unexpected release read: ${endpoint}`);
+    return JSON.stringify(replies[endpoint]);
+  };
+  for (const [endpoint, override, problem] of [
+    [releaseEndpoint, { draft: true }, /published Kitchen release/],
+    [releaseEndpoint, { prerelease: true }, /published Kitchen release/],
+    [releaseEndpoint, { tag_name: 'wrong-tag' }, /published Kitchen release/],
+    [branchEndpoint, { status: 'diverged' }, /source tag is not on main/],
+    [branchEndpoint, { merge_base_commit: { sha: main } }, /source tag is not on main/],
+    [releaseEndpoint, { assets: assets.map((a, i) => i === 0 ? { ...a, digest: null } : a) }, /release asset digest: manifest.json/],
+  ]) {
+    const reply = replies[endpoint];
+    replies[endpoint] = { ...reply, ...override };
+    assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'rejected'), request), problem);
+    replies[endpoint] = reply;
+  }
+  const original = bytes.get(11);
+  bytes.set(11, Buffer.concat([original, Buffer.of(32)]));
+  assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'mismatch'), request), /GitHub Release asset bytes differ: manifest.json/);
+  bytes.set(11, original);
+  let reads = 0;
+  const moved = (endpoint, accept) => {
+    if (endpoint === releaseEndpoint && ++reads === 2) {
+      return JSON.stringify({ ...replies[endpoint], assets: assets.map((a, i) => i === 1 ? { ...a, digest: `sha256:${main.padEnd(64, '0')}` } : a) });
+    }
+    return request(endpoint, accept);
+  };
+  assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'moved'), moved), /exact Kitchen release, source tag, or input asset changed/);
+
+  const { binding, pins } = prepareDeployRelease(release.package, release.version, dir, request);
+  const metadata = JSON.parse(readFileSync(join(dir, 'deploy-release.json'), 'utf8'));
   assert.deepEqual(pins, { version: release.version, manifestSha256: hash(manifest),
     addressesSha256: hash(addresses), artifactSha256: hash(abis) });
   assert.match(binding, /^[0-9a-f]{64}$/);
@@ -133,11 +176,11 @@ test('artifact bytes and exact source tag are independently pinned across jobs',
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir, binding), /changed since preflight/);
   save('deploy-release.json', metadata);
   save('addresses.json', { ...release, chainIndependent: true });
-  assert.throws(() => checkedDeployRelease(release.package, release.version, dir, binding), /addresses.json digest mismatch/);
+  assert.throws(() => checkedDeployRelease(release.package, release.version, dir, binding), /GitHub Release asset bytes differ: addresses.json/);
   save('deploy-release.json', { ...metadata, commit: 'cd'.repeat(20) });
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /exact source tag/);
   writeFileSync(join(dir, 'manifest.json'), Buffer.concat([manifest, Buffer.from('\n')]));
-  assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /signature verification failed/);
+  assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /GitHub Release asset bytes differ: manifest.json/);
 });
 
 test('private repository source tags peel to commits and reject mismatched refs and annotations', async () => {

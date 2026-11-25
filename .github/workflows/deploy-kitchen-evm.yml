@@ -52,7 +52,7 @@ on:
           - unichain-testnet
           - worldchain-testnet
       kitchen_owner:
-        description: Public Kitchen owner; upgrades and Router setup require a matching EOA signer
+        description: Public Kitchen owner; must match the issuance deployer for chain writes
         type: string
         required: true
       initial_execution_fee_wei:
@@ -82,7 +82,6 @@ permissions:
 env:
   VERSION: ${{ inputs.version }}
   COUNTERPART_VERSION: ${{ inputs.engine_version }}
-  KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
   KITCHEN_COMPATIBILITY_TARGETS: ${{ vars.KITCHEN_COMPATIBILITY_TARGETS }}
   CHAIN: ${{ inputs.chain }}
   KITCHEN_OWNER: ${{ inputs.kitchen_owner }}
@@ -148,7 +147,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/evm-kitchen-deploy.mjs --prepare
-      - name: Recheck the bound release, plan, and unsigned cook before exposing signers
+      - name: Recheck the bound release, plan, and unsigned cook before exposing the signer
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_DEPLOY_BINDING: ${{ needs.preflight.outputs.release_binding }}
@@ -166,7 +165,6 @@ jobs:
           APPROVED_EVM_BLOCK: ${{ needs.preflight.outputs.block }}
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
           EVM_DEPLOYER_PRIVATE_KEY: ${{ !inputs.record_only && secrets.EVM_DEPLOYER_PRIVATE_KEY || '' }}
-          EVM_OWNER_PRIVATE_KEY: ${{ !inputs.record_only && secrets.EVM_OWNER_PRIVATE_KEY || '' }}
         run: node .github/scripts/evm-kitchen-deploy.mjs --apply
       - name: Publish and confirm the sanitized deployment record
         env:

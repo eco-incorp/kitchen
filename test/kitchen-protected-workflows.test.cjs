@@ -15,7 +15,7 @@ const workflows = [
   ['verify-kitchen-evm', 'submit', 'submit', false],
 ];
 const readOnly = { contents: 'read' };
-const signingOrPublishingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR|KITCHEN_RELEASE_SIGNING_KEY)\b/;
+const signingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR)\b/;
 const permissionsFor = file => ({
   actions: 'read',
   contents: /^(release|deploy)-/.test(file) ? 'write' : 'read',
@@ -37,8 +37,10 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     assert.ok(writer.needs, 'write depends on successful read-only preflight');
     if (file !== 'verify-kitchen-evm') {
       const approval = writer.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs'));
-      const sensitive = writer.steps.findIndex(step => signingOrPublishingSecret.test(JSON.stringify(step)));
-      assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signer access');
+      const sensitive = writer.steps.findIndex(step => file.startsWith('release-')
+        ? step.run?.includes('kitchen-release-publish.mjs')
+        : signingSecret.test(JSON.stringify(step)));
+      assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signing or publishing');
       assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
       assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
     }
@@ -59,7 +61,7 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       for (const step of job.steps ?? []) {
         if (step.uses?.startsWith('actions/checkout@')) assert.equal(step.with['persist-credentials'], false, name);
       }
-      if (name !== jobName) assert.doesNotMatch(JSON.stringify(job), signingOrPublishingSecret, name);
+      if (name !== jobName) assert.doesNotMatch(JSON.stringify(job), signingSecret, name);
     }
   });
 }

@@ -50,7 +50,6 @@ defaults:
 env:
   VERSION: ${{ inputs.version }}
   COUNTERPART_VERSION: ${{ inputs.engine_version }}
-  KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
   KITCHEN_COMPATIBILITY_TARGETS: ${{ vars.KITCHEN_COMPATIBILITY_TARGETS }}
   CLUSTER: ${{ inputs.cluster }}
   INITIAL_FEE: ${{ inputs.initial_execution_fee_lamports }}

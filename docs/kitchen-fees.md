@@ -35,7 +35,7 @@ Kitchen identity and authority. On EVM, it reads the live Kitchen owner; the
 CREATE3 deployer is not assumed to own it. On Solana it checks the supplied
 public upgrade authority. Neither path reads a signing key.
 
-The workflow verifies the signed release manifest, addresses and required artifacts.
+The workflow pins the exact published release, source tag, manifest, addresses and required artifact digests.
 EVM binds the CREATE3 inputs. Solana checks the released executable and IDL.
 The report shows the quote, current and proposed fees, and simulation result. It
 does not submit a transaction, initialize a missing deployment or publish a record.

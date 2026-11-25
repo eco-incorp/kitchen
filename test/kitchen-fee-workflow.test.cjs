@@ -197,7 +197,7 @@ test("CLI rejects malformed Alchemy slugs before fetching release assets or touc
   }
 });
 
-for (const match of [false, true]) test(`Solana apply rejects ${match ? "unsigned" : "mismatched"} release metadata before RPC`, (context) => {
+for (const match of [false, true]) test(`Solana apply rejects ${match ? "unpinned" : "mismatched"} release metadata before RPC`, (context) => {
   const { root, write } = fixture(context);
   const idl = require("./fixtures/kitchen-fee-idl.json");
   const release = { package: "kitchen-svm", version: "1.0.0", commit: "a".repeat(40) };
@@ -235,7 +235,7 @@ for (const match of [false, true]) test(`Solana apply rejects ${match ? "unsigne
     },
   );
   assert.equal(result.status, 1);
-  assert.match(result.stderr, match ? /manifest\.sig/ : /digest mismatch: kitchen-idl\.json/);
+  assert.match(result.stderr, match ? /GitHub Release asset bytes differ: manifest\.json/ : /digest mismatch: kitchen-idl\.json/);
 });
 
 test("receipt reads retry a transient 503, while the wallet submits only once", async (context) => {

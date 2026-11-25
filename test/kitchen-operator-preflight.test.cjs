@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { createHash, generateKeyPairSync } = require("node:crypto");
+const { createHash } = require("node:crypto");
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
@@ -140,21 +140,20 @@ test("fee preflight does not need a signing key and never submits a transaction"
   const legacyDryRun = run("update-kitchen-fee", [], { ...signerEnv, DRY_RUN: "true" }, rpc(values));
   assert.equal(legacyDryRun.status, 0, legacyDryRun.stderr);
   assert.match(legacyDryRun.stdout, /"apply":false,"status":"simulated"/);
-  const { signReleaseManifest, sha256 } = await import(script("kitchen-release-signature"));
+  const { sha256 } = await import(script("release-artifacts"));
   const addresses = { ...identity, clusterIndependent: true, programs: { kitchen: { programId: idl.address } } };
   const addressFile = JSON.stringify(addresses);
   const manifest = JSON.stringify({ ...identity, sourceTag: `kitchen-svm-v${identity.version}`, addressesSha256: sha256(addressFile),
     artifacts: [{ name: "kitchen-idl.json", sha256: digest(idl) }, { name: "kitchen.so", sha256: sha256(image) }],
     toolchain: { verifiableBuild: { executableHash: sha256(image) } } });
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   write("kitchen-release/addresses.json", addresses);
+  const files = { "manifest.json": manifest, "addresses.json": addressFile, "kitchen.so": image, "kitchen-idl.json": JSON.stringify(idl) };
   write("kitchen-release/deploy-release.json", { id: 1, commit: identity.commit,
-    assets: { "manifest.json": 1, "manifest.sig": 2, "addresses.json": 3, "kitchen.so": 4, "kitchen-idl.json": 5 } });
+    assets: Object.fromEntries(Object.entries(files).map(([name, bytes], i) => [name, { id: i + 1, digest: `sha256:${sha256(bytes)}` }])) });
   writeFileSync(join(dir, "kitchen-release/kitchen.so"), image);
   writeFileSync(join(dir, "kitchen-release/manifest.json"), manifest);
-  writeFileSync(join(dir, "kitchen-release/manifest.sig"), signReleaseManifest(Buffer.from(manifest), privateKey.export({ format: "pem", type: "pkcs8" })));
   const protectedApply = { ...signerEnv, DRY_RUN: "false", KITCHEN_AUTHENTICATED_RELEASE: "true",
-    SOLANA_UPGRADE_AUTHORITY: authority, KITCHEN_RELEASE_PUBLIC_KEY: publicKey.export({ format: "pem", type: "spki" }) };
+    SOLANA_UPGRADE_AUTHORITY: authority };
   const differentAuthority = Keypair.fromSeed(Buffer.alloc(32, 41)).publicKey.toBase58();
   assert.match(run("update-kitchen-fee", [], { ...protectedApply, SOLANA_UPGRADE_AUTHORITY: differentAuthority }).stderr,
     /Solana signer differs from the approved upgrade authority/);
@@ -342,12 +341,11 @@ test("fee preflight job only prepares metadata and runs unsigned simulation", ()
     "node .github/scripts/update-kitchen-fee.mjs --preflight",
   ]);
   assert.deepEqual(calls[0].env, {
-    GH_TOKEN: "${{ github.token }}", KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
+    GH_TOKEN: "${{ github.token }}",
     KITCHEN_AUTHENTICATED_RELEASE: "true",
   });
   assert.deepEqual(calls[1].env, {
     DRY_RUN: "true",
-    KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
     KITCHEN_AUTHENTICATED_RELEASE: "true",
     ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
     SOLANA_UPGRADE_AUTHORITY: "${{ inputs.solana_upgrade_authority }}",

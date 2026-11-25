@@ -3,8 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { childEnvironment } from './cast-deploy.mjs';
-import { json, KITCHEN_REPO, validateRelease, version } from './release-artifacts.mjs';
-import { assertReleaseManifest, sha256, verifyReleaseManifest } from './kitchen-release-signature.mjs';
+import { assertReleaseManifest, json, KITCHEN_REPO, sha256, validateRelease, version } from './release-artifacts.mjs';
 
 const packages = new Map([
   ['kitchen-evm', ['abis.json']],
@@ -12,6 +11,7 @@ const packages = new Map([
 ]);
 const metaFile = 'deploy-release.json';
 const goodId = (id) => Number.isSafeInteger(id) && id > 0;
+const commitHash = /^[0-9a-f]{40}$/;
 const releaseTag = (pkg, ver) => {
   if (!packages.has(pkg)) throw new Error('Unknown Kitchen deployment package');
   return `${pkg}-v${version(ver)}`;
@@ -33,7 +33,7 @@ export function sourceTagCommit(tag, read = (endpoint) => JSON.parse(gh(endpoint
   if (ref?.ref !== `refs/tags/${tag}`) throw new Error('GitHub did not return the exact Kitchen source tag');
   let object = ref.object;
   for (let depth = 0; depth <= 8; depth++) {
-    if (!/^[0-9a-f]{40}$/.test(object?.sha ?? '')) throw new Error('Invalid Kitchen source tag object');
+    if (!commitHash.test(object?.sha ?? '')) throw new Error('Invalid Kitchen source tag object');
     if (object.type === 'commit') return object.sha;
     if (object.type !== 'tag' || depth === 8) break;
     const annotation = read(`git/tags/${object.sha}`);
@@ -45,36 +45,58 @@ export function sourceTagCommit(tag, read = (endpoint) => JSON.parse(gh(endpoint
   throw new Error('The Kitchen source tag must resolve to a commit through at most eight annotations');
 }
 
-function exactRelease(pkg, ver) {
+function exactRelease(pkg, ver, request) {
   const tag = releaseTag(pkg, ver);
-  const release = JSON.parse(gh(`releases/tags/${tag}`));
-  if (release.tag_name !== tag || release.draft !== false || !goodId(release.id) || !Array.isArray(release.assets)) {
+  const read = endpoint => JSON.parse(request(endpoint));
+  const release = read(`releases/tags/${tag}`);
+  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
+      typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) ||
+      !goodId(release.id) || !Array.isArray(release.assets)) {
     throw new Error('Expected the exact published Kitchen release');
   }
-
-  return { id: release.id, commit: sourceTagCommit(tag), assets: release.assets, immutable: release.immutable === true };
+  const commit = sourceTagCommit(tag, read);
+  const main = read('git/ref/heads/main');
+  if (main?.ref !== 'refs/heads/main' || main.object?.type !== 'commit' || !commitHash.test(main.object.sha ?? '')) {
+    throw new Error('Could not verify the canonical Kitchen main ref');
+  }
+  if (main.object.sha !== commit) {
+    const relation = read(`compare/${commit}...${main.object.sha}?per_page=1`);
+    if (relation?.status !== 'ahead' || relation.merge_base_commit?.sha !== commit) {
+      throw new Error('Kitchen source tag is not on main');
+    }
+  }
+  return { id: release.id, commit, assets: release.assets, immutable: release.immutable === true };
 }
 
-function assetId(release, name) {
+function releaseAsset(release, name) {
   const assets = release.assets.filter(asset => asset.name === name);
   if (assets.length > 1 || (assets.length === 1 && (!goodId(assets[0].id) || assets[0].state !== 'uploaded'))) {
     throw new Error(`Invalid Kitchen release asset: ${name}`);
   }
-  return assets[0]?.id;
+  return assets[0];
 }
 
-function requiredId(release, name) {
-  const id = assetId(release, name);
-  if (!id) throw new Error(`Missing Kitchen release asset: ${name}`);
-  return id;
+const assetId = (release, name) => releaseAsset(release, name)?.id;
+
+function requiredInput(release, name) {
+  const asset = releaseAsset(release, name);
+  if (!asset) throw new Error(`Missing Kitchen release asset: ${name}`);
+  if (!/^sha256:[0-9a-f]{64}$/.test(asset.digest ?? '')) throw new Error(`Missing or invalid Kitchen release asset digest: ${name}`);
+  return { id: asset.id, digest: asset.digest };
 }
 
-function download(id) {
-  return gh(`releases/assets/${id}`, 'application/octet-stream');
+function download(id, request = gh) {
+  return request(`releases/assets/${id}`, 'application/octet-stream');
+}
+
+function checkedDigest(name, bytes, pin) {
+  const digest = sha256(bytes);
+  if (pin !== `sha256:${digest}`) throw new Error(`GitHub Release asset bytes differ: ${name}`);
+  return digest;
 }
 
 function releaseInputs(pkg, manifest) {
-  return ['manifest.json', 'manifest.sig', 'addresses.json', ...packages.get(pkg),
+  return ['manifest.json', 'addresses.json', ...packages.get(pkg),
     ...(pkg === 'kitchen-evm' && manifest.potProfile !== undefined ? ['pot-profile.json'] : [])];
 }
 
@@ -82,17 +104,16 @@ export function checkedDeployRelease(pkg, ver, dir, expectedBinding) {
   const tag = releaseTag(pkg, ver);
   const meta = json(join(dir, metaFile));
   const manifestBytes = readFileSync(join(dir, 'manifest.json'));
-  const signature = readFileSync(join(dir, 'manifest.sig'));
-  verifyReleaseManifest(manifestBytes, signature, process.env.KITCHEN_RELEASE_PUBLIC_KEY);
+  const manifestSha256 = checkedDigest('manifest.json', manifestBytes, meta.assets?.['manifest.json']?.digest);
   const manifest = JSON.parse(manifestBytes);
   const names = releaseInputs(pkg, manifest);
-  if (manifest.commit !== meta.commit || !goodId(meta.id) || names.some(name => !goodId(meta.assets?.[name]))) {
+  if (manifest.commit !== meta.commit || !goodId(meta.id) || names.some(name => !goodId(meta.assets?.[name]?.id))) {
     throw new Error('Kitchen artifact manifest does not match the exact source tag and release');
   }
-  const digests = Object.fromEntries(names.map(name => [name, sha256(name === 'manifest.json' ? manifestBytes
-    : name === 'manifest.sig' ? signature : readFileSync(join(dir, name)))]));
+  const digests = Object.fromEntries(names.map(name => [name, name === 'manifest.json' ? manifestSha256
+    : checkedDigest(name, readFileSync(join(dir, name)), meta.assets[name].digest)]));
   assertReleaseManifest(manifest, tag, digests['addresses.json']);
-  const binding = sha256(JSON.stringify([meta.id, meta.commit, names.map(name => [name, meta.assets[name], digests[name]])]));
+  const binding = sha256(JSON.stringify([meta.id, meta.commit, names.map(name => [name, meta.assets[name].id, digests[name]])]));
   if (expectedBinding !== undefined && binding !== expectedBinding) throw new Error('Kitchen release changed since preflight');
 
   const { manifest: checked, addresses } = validateRelease(dir, pkg, ver, packages.get(pkg));
@@ -105,35 +126,37 @@ export function checkedDeployRelease(pkg, ver, dir, expectedBinding) {
   return { manifest: checked, addresses, binding, pins };
 }
 
-function assertRemoteRelease(pkg, ver, dir) {
+function assertRemoteRelease(pkg, ver, dir, request = gh) {
   const local = json(join(dir, metaFile));
-  const remote = exactRelease(pkg, ver);
+  const remote = exactRelease(pkg, ver, request);
   if (local.id !== remote.id || local.commit !== remote.commit
-      || Object.entries(local.assets).some(([name, id]) => requiredId(remote, name) !== id)) {
+      || Object.entries(local.assets).some(([name, pin]) => {
+        const { id, digest } = requiredInput(remote, name);
+        return id !== pin.id || digest !== pin.digest;
+      })) {
     throw new Error('The exact Kitchen release, source tag, or input asset changed');
   }
   return remote;
 }
 
-export function prepareDeployRelease(pkg, ver, dir) {
-  const release = exactRelease(pkg, ver);
+export function prepareDeployRelease(pkg, ver, dir, request = gh) {
+  const release = exactRelease(pkg, ver, request);
   mkdirSync(dir, { recursive: true });
-  const manifestId = requiredId(release, 'manifest.json');
-  const manifest = download(manifestId);
-  const signatureId = requiredId(release, 'manifest.sig');
-  const signature = download(signatureId);
-  verifyReleaseManifest(manifest, signature, process.env.KITCHEN_RELEASE_PUBLIC_KEY);
+  const manifestPin = requiredInput(release, 'manifest.json');
+  const manifest = download(manifestPin.id, request);
+  checkedDigest('manifest.json', manifest, manifestPin.digest);
   const parsed = JSON.parse(manifest);
   if (release.commit !== parsed.commit) throw new Error('Kitchen manifest commit is not the exact source tag');
   const assets = {};
   for (const name of releaseInputs(pkg, parsed)) {
-    const id = requiredId(release, name);
-    const bytes = name === 'manifest.json' ? manifest : name === 'manifest.sig' ? signature : download(id);
+    const pin = name === 'manifest.json' ? manifestPin : requiredInput(release, name);
+    const bytes = name === 'manifest.json' ? manifest : download(pin.id, request);
+    if (name !== 'manifest.json') checkedDigest(name, bytes, pin.digest);
     writeFileSync(join(dir, name), bytes, { flag: 'wx' });
-    assets[name] = id;
+    assets[name] = pin;
   }
   writeFileSync(join(dir, metaFile), JSON.stringify({ id: release.id, commit: release.commit, assets }), { flag: 'wx' });
-  assertRemoteRelease(pkg, ver, dir);
+  assertRemoteRelease(pkg, ver, dir, request);
   return checkedDeployRelease(pkg, ver, dir);
 }
 
