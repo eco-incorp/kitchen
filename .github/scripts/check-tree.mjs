@@ -9,6 +9,7 @@ const libraries = new Map([
 ]);
 const topLevel = new Set([
   '.gitmodules', '.releaserc.js', '.github/CODEOWNERS', 'CLAUDE.md', 'README.md', 'LICENSE.md',
+  'package.json', 'package-lock.json',
   'evm/FEES.md', 'evm/foundry.lock', 'evm/foundry.toml', 'evm/remappings.txt',
   'evm/release-artifacts/pot-profile.json',
   'svm/Anchor.toml', 'svm/Cargo.lock', 'svm/Cargo.toml', 'svm/rust-toolchain.toml', 'svm/rustfmt.toml',

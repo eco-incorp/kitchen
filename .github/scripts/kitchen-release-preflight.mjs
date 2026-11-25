@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import { profileDescriptor } from './evm-kitchen-profile.mjs';
-import { initCode, json, validateRelease, version } from './release-artifacts.mjs';
+import { initCode, json, KITCHEN_REPO, validateRelease, version } from './release-artifacts.mjs';
+import { sha256 } from './kitchen-release-signature.mjs';
 
 const require = createRequire(import.meta.url);
 const floors = new Map([['kitchen-evm', '1.5.0'], ['kitchen-svm', '1.1.0']]);
@@ -15,7 +15,7 @@ const floor = floors.get(pkg);
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-function plan(baseline) {
+function plan(baseline, notes = false) {
   const { valid, lt, rsort, inc } = require('semver');
   if (!stableVersion.test(baseline ?? '') || !valid(baseline)) throw new Error('Specify an approved stable baseline version');
   if (lt(baseline, floor)) throw new Error(`${pkg} baseline is below the published floor ${floor}`);
@@ -44,7 +44,18 @@ function plan(baseline) {
     const next = bump ? inc(baseline, bump) : null;
     if (bump && !next) throw new Error(`Cannot compute version from ${bump}`);
     if (next && tags().includes(`${prefix}${next}`)) throw new Error(`${prefix}${next} already exists`);
-    console.log(JSON.stringify({ baseline, version: next, commit: git('rev-parse', 'HEAD') }));
+    const commit = git('rev-parse', 'HEAD');
+
+    if (notes) {
+      if (!next) throw new Error('No candidate release to describe');
+      return analyzer.generateNotes({}, {
+        cwd: process.cwd(), env: process.env, commits, options: { repositoryUrl: `https://github.com/${KITCHEN_REPO}.git` },
+        lastRelease: { version: baseline, gitTag: `${prefix}${baseline}`, gitHead: git('rev-parse', `${tag}^{commit}`) },
+        nextRelease: { version: next, gitTag: `${prefix}${next}`, gitHead: commit, type: bump },
+      }).then(text => console.log(text));
+    }
+
+    console.log(JSON.stringify({ baseline, version: next, commit }));
   });
 }
 
@@ -59,8 +70,11 @@ function assemble(dir, programId) {
     const bytes = readFileSync(path(name));
     if (!bytes.length) throw new Error(`Empty artifact: ${name}`);
 
-    return createHash('sha256').update(bytes).digest('hex');
+    return sha256(bytes);
   };
+  const manifestIdentity = () => ({
+    ...identity, sourceTag: `${pkg}-v${identity.version}`, addressesSha256: digest('addresses.json'),
+  });
   let files;
 
   if (pkg === 'kitchen-evm') {
@@ -82,7 +96,7 @@ function assemble(dir, programId) {
       '--pot-profile', path('pot-profile.json'), '--out', path('addresses.json')], { stdio: 'inherit' });
     for (const name of ['Router', 'Kitchen']) unlinkSync(path(`${name}.creation.hex`));
     const { contracts: addresses } = json(path('addresses.json'));
-    save('manifest.json', { ...identity, routerAddressing: addresses.router.addressing,
+    save('manifest.json', { ...manifestIdentity(), routerAddressing: addresses.router.addressing,
       abis: { artifact: 'abis.json', sha256: digest('abis.json'), contracts: Object.keys(contracts) },
       potProfile: profileDescriptor(path('pot-profile.json')) });
   } else {
@@ -96,7 +110,7 @@ function assemble(dir, programId) {
 
     save('addresses.json', { ...identity, clusterIndependent: true, programs: { kitchen: { programId } } });
     save('manifest.json', {
-      ...identity,
+      ...manifestIdentity(),
       artifacts: files.map(name => ({ name, sha256: digest(name) })),
       toolchain: {
         solana: SOLANA_VERSION,
@@ -114,9 +128,10 @@ Promise.resolve().then(() => {
   if (!floor) throw new Error('Set RELEASE_PACKAGE to kitchen-evm or kitchen-svm');
   const [mode, arg, programId] = process.argv.slice(2);
   if (mode === 'plan') return plan(arg);
+  if (mode === 'notes') return plan(arg, true);
   if (mode === 'assemble' && arg) return assemble(arg, programId);
 
-  throw new Error('Usage: kitchen-release-preflight.mjs plan BASELINE | assemble DIR [PROGRAM_ID]');
+  throw new Error('Usage: kitchen-release-preflight.mjs plan BASELINE | notes BASELINE | assemble DIR [PROGRAM_ID]');
 }).catch(error => {
   console.error(error.message);
   process.exitCode = 1;

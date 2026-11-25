@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +13,8 @@ const blockscout = new Map([
 ]);
 const pollInterval = 15_000;
 const pollAttempts = 32;
+// Monotonic from CLI startup, including preparation; reserve time for the workflow's setup and teardown.
+const submitDeadline = 40 * 60_000;
 const isAddress = (value) => typeof value === "string" && /^0x[0-9a-f]{40}$/i.test(value);
 const isBytecode = (value) => typeof value === "string" && /^0x([0-9a-f]{2})+$/i.test(value);
 const matchesCreation = (bytecode, creation) =>
@@ -120,15 +123,25 @@ export async function loadCreation(targets, chainId, key, { request = fetch, pau
 function prepareContract(name, address, artifact, creation, root) {
   const args = constructorArgs(name, artifact, creation);
   const contract = `${kitchenContracts.get(name)}:${name}`;
-  const built = execFileSync("forge", ["inspect", contract, "bytecode", "--root", root], { encoding: "utf8" }).trim();
+  const inspect = (field) => {
+    try {
+      return execFileSync("forge", ["inspect", contract, field, "--root", root], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: process.env.PATH, FOUNDRY_FFI: "false" },
+      });
+    } catch {
+      throw new Error(`${name}: forge inspect ${field} failed`);
+    }
+  };
+  const built = inspect("bytecode").trim();
   if (built.toLowerCase() !== artifact.bytecode.toLowerCase()) {
     throw new Error(`${name}: tagged source does not reproduce the released creation bytecode`);
   }
 
-  const sourceCode = execFileSync("forge", ["inspect", contract, "standardJson", "--root", root], { encoding: "utf8" });
+  const sourceCode = inspect("standardJson");
   const input = JSON.parse(sourceCode);
   assertKitchenSources(input.sources);
-  const metadata = JSON.parse(execFileSync("forge", ["inspect", contract, "metadata", "--root", root], { encoding: "utf8" }));
+  const metadata = JSON.parse(inspect("metadata"));
   const compiler = /^(\d+\.\d+\.\d+\+commit\.[0-9a-f]{8})(?:\.|$)/.exec(metadata.compiler?.version)?.[1];
   if (!compiler) throw new Error(`${name}: could not determine the exact Solidity compiler build`);
 
@@ -196,23 +209,31 @@ const isThrottled = (reply) => rateLimit.test(explorerMessage(reply))
   || /^(query timeout|unexpected err, timeout occurred or server too busy)/i.test(explorerMessage(reply));
 const alreadyVerified = (result) => /^(already verified|contract source code already verified|smart-contract already verified\.?)[.!]?$/i.test(result);
 
-async function verifiedAbi(explorer, request, pause, address) {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (attempt) await pause(pollInterval);
-    const reply = await callExplorer(explorer, request, "getabi", { address });
-    if (reply.transient || isThrottled(reply)) continue;
-    if (reply.status === "1" && typeof reply.result === "string" && Array.isArray(JSON.parse(reply.result))) return true;
-    if (reply.status === "0" && /^contract source code not verified\.?$/i.test(explorerMessage(reply))) return false;
-    throw new Error(`Could not check source verification for ${address}: ${explorerMessage(reply)}`);
+async function readPublished(explorer, request, address) {
+  // Blockscout's getabi can resolve an implementation or a bytecode twin.
+  if (explorer.host) {
+    const reply = await readExplorer(request, `${explorer.host}/api/v2/smart-contracts/${address}`);
+    if (reply?.transient) return undefined;
+    if (typeof reply?.is_verified === "boolean") {
+      return reply.is_verified && !reply.verified_twin_address_hash;
+    }
+    throw new Error(`Blockscout did not return verification status for ${address}`);
   }
-  throw new Error(`Explorer ABI lookup exhausted attempts for ${address}`);
+
+  const reply = await callExplorer(explorer, request, "getabi", { address });
+  if (reply.transient || isThrottled(reply)) return undefined;
+  if (reply.status === "1" && typeof reply.result === "string" && Array.isArray(JSON.parse(reply.result))) return true;
+  if (reply.status === "0" && /^contract source code not verified\.?$/i.test(explorerMessage(reply))) return false;
+  throw new Error(`Could not check source verification for ${address}: ${explorerMessage(reply)}`);
 }
 
 async function isPublished(explorer, request, pause, address) {
-  // Blockscout's getabi can resolve an implementation or a bytecode twin.
-  return explorer.host
-    ? (await readBlockscoutContract(explorer, address, request, pause)).is_verified === true
-    : await verifiedAbi(explorer, request, pause, address);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await pause(pollInterval);
+    const published = await readPublished(explorer, request, address);
+    if (published !== undefined) return published;
+  }
+  throw new Error(`Explorer verification lookup exhausted attempts for ${address}`);
 }
 
 async function submitVerification(explorer, request, pause, contract) {
@@ -232,35 +253,71 @@ async function submitVerification(explorer, request, pause, contract) {
 }
 
 export async function verifySources(explorer, contracts, { request = fetch, pause = delay, attempts = pollAttempts,
-  verified = () => {} } = {}) {
-  const pending = [];
-  for (const contract of contracts) {
-    const address = contract.contractaddress;
-    const published = await isPublished(explorer, request, pause, address);
-    if (published) {
-      verified(contract);
-      continue;
-    }
-    const guid = await submitVerification(explorer, request, pause, contract);
-    if (guid) pending.push({ contract, guid });
-    else verified(contract);
-  }
+  verified = () => {}, deadline = Infinity, now = () => performance.now() } = {}) {
+  const pending = new Set(contracts.map((contract) => ({ contract, guid: undefined })));
+  const remaining = () => deadline - now();
+  const budgetExpired = new Error("Explorer verification deadline reached");
+  const checkBudget = () => {
+    const left = remaining();
+    if (left <= 0) throw budgetExpired;
+    return left;
+  };
+  const reportVerified = (job) => {
+    pending.delete(job);
+    verified(job.contract);
+  };
+  let expired = false;
 
-  for (let attempt = 0; pending.length && attempt < attempts; attempt++) {
-    if (attempt) await pause(pollInterval);
-    for (const job of [...pending]) {
-      const reply = await callExplorer(explorer, request, "checkverifystatus", { guid: job.guid });
-      const message = explorerMessage(reply);
-      if ((message === "Pass - Verified" && reply.status === "1") || alreadyVerified(message)) {
-        verified(job.contract);
-        pending.splice(pending.indexOf(job), 1);
-      } else if (!reply.transient && !isThrottled(reply) && message !== "Pending in queue") {
-        throw new Error(`${job.contract.contractname}: verification failed: ${message}`);
+  try {
+    const deadlineSignal = deadline === Infinity ? undefined : AbortSignal.timeout(Math.ceil(checkBudget()));
+    const boundedRequest = deadlineSignal ? (url, options) => {
+      checkBudget();
+      return request(url, { ...options, signal: AbortSignal.any([options.signal, deadlineSignal]) });
+    } : request;
+    const boundedPause = async (ms) => {
+      await pause(Math.min(ms, checkBudget()));
+      checkBudget();
+    };
+
+    for (const job of pending) {
+      const published = await isPublished(explorer, boundedRequest, boundedPause, job.contract.contractaddress);
+      checkBudget();
+      if (published) reportVerified(job);
+      else job.guid = await submitVerification(explorer, boundedRequest, boundedPause, job.contract);
+      checkBudget();
+    }
+
+    for (let attempt = 0; pending.size && attempt < attempts; attempt++) {
+      if (attempt) await boundedPause(pollInterval);
+      for (const job of pending) {
+        if (job.guid) {
+          const reply = await callExplorer(explorer, boundedRequest, "checkverifystatus", { guid: job.guid });
+          checkBudget();
+          const message = explorerMessage(reply);
+          if ((message === "Pass - Verified" && reply.status === "1") || alreadyVerified(message)) {
+            job.guid = null;
+          } else if (reply.transient || isThrottled(reply) || message === "Pending in queue") {
+            continue;
+          } else {
+            throw new Error(`${job.contract.contractname}: verification failed: ${message}`);
+          }
+        }
+        const published = await readPublished(explorer, boundedRequest, job.contract.contractaddress);
+        checkBudget();
+        if (published) reportVerified(job);
       }
     }
+  } catch (error) {
+    if (error !== budgetExpired && remaining() > 0) throw error;
+    expired = true;
   }
-  if (pending.length) {
-    throw new Error(`Explorer is still processing: ${pending.map(({ contract }) => contract.contractname).join(", ")}`);
+  if (pending.size) {
+    const targets = [...pending].map(({ contract, guid }) => {
+      const status = guid === undefined ? "submission not confirmed" : guid ? "queue pending" : "address readback pending";
+      return `${contract.contractname} ${contract.contractaddress} (${status})`;
+    });
+    const reason = expired ? "Explorer verification deadline reached; " : "";
+    throw new Error(`${reason}Explorer source not yet verified at exact addresses: ${targets.join(", ")}. Check the explorer and rerun; verified addresses are skipped.`);
   }
 }
 
@@ -300,8 +357,22 @@ function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion,
   return targets;
 }
 
+function verificationBinding(dir, recordName, targets, creation) {
+  // The manifest already binds the artifacts. Include the exact record, addresses, and original constructor bytes.
+  const hash = createHash("sha256");
+
+  for (const file of ["manifest.json", "addresses.json", recordName]) {
+    hash.update(readFileSync(join(dir, file))).update("\0");
+  }
+  for (const [, address] of targets) {
+    hash.update(creation.get(address.toLowerCase()).toLowerCase()).update("\0");
+  }
+
+  return hash.digest("hex");
+}
+
 function parseOptions(args) {
-  const switches = ["--prepare-release", "--preflight"];
+  const switches = ["--prepare-release", "--preflight", "--submit"];
   const fields = ["--version", "--chain", "--dir", "--root", "--pot"];
   const options = new Map();
 
@@ -333,7 +404,21 @@ async function main() {
 
   const prepareRelease = options.has("--prepare-release");
   const preflight = options.has("--preflight");
-  if (prepareRelease && preflight) throw new Error("--prepare-release and --preflight cannot be combined");
+  const submit = options.has("--submit");
+
+  if ((prepareRelease && preflight) || (submit && (prepareRelease || preflight))) {
+    throw new Error("--prepare-release, --preflight, and --submit cannot be combined");
+  }
+  const expectedBinding = process.env.EXPECTED_VERIFICATION_BINDING;
+
+  if (submit) {
+    if (!process.env.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN?.trim()) {
+      throw new Error("KITCHEN_EVM_VERIFICATION_WRITE_TOKEN is required for --submit");
+    }
+    if (!/^[0-9a-f]{64}$/.test(expectedBinding ?? "")) {
+      throw new Error("EXPECTED_VERIFICATION_BINDING is required for --submit");
+    }
+  }
   const root = prepareRelease ? undefined : required("--root");
 
   const networks = json(new URL("../chains.json", import.meta.url)).evm;
@@ -352,13 +437,15 @@ async function main() {
   }
 
   const release = validateRelease(dir, "kitchen-evm", releaseVersion, ["abis.json"]);
-  const targets = recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, preflight);
-  const source = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const targets = recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, preflight || submit);
+  const source = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+    encoding: "utf8", env: { PATH: process.env.PATH },
+  }).trim();
   if (source !== release.manifest.commit) throw new Error("Source checkout does not match the release manifest commit");
 
   const { contracts } = json(join(dir, "abis.json"));
   const key = process.env.ETHERSCAN_API_KEY;
-  const explorer = explorerFor(network.id, preflight ? key?.trim() : key);
+  const explorer = explorerFor(network.id, preflight || submit ? key?.trim() : key);
   const creation = explorer.host
     ? await blockscoutCreation(explorer, targets)
     : await loadCreation(targets, network.id, explorer.params.apikey);
@@ -366,11 +453,19 @@ async function main() {
     prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
 
   if (!preflight) {
-    await verifySources(explorer, prepared, { verified: ({ contractname, contractaddress }) => {
-      const message = `${contractname} \`${contractaddress}\` verified on chain ${network.id}`;
-      console.log(message);
-      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${message}\n`);
-    } });
+    if (submit && verificationBinding(dir, recordName, targets, creation) !== expectedBinding) {
+      throw new Error("Release or creation data does not match the preflight");
+    }
+
+    // An invocation without a mode flag retains the legacy local CLI behavior.
+    await verifySources(explorer, prepared, {
+      deadline: submit ? submitDeadline : undefined,
+      verified: ({ contractname, contractaddress }) => {
+        const message = `${contractname} \`${contractaddress}\` verified on chain ${network.id}`;
+        console.log(message);
+        if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${message}\n`);
+      },
+    });
 
     return;
   }
@@ -379,13 +474,20 @@ async function main() {
     const published = await isPublished(explorer, fetch, delay, contractaddress);
     console.log(`${contractname} ${contractaddress} on chain ${network.id}: ${published ? "already verified" : "not verified"}; preflight passed (${compilerversion})`);
   }
+
+  if (process.env.GITHUB_OUTPUT) {
+    const binding = verificationBinding(dir, recordName, targets, creation);
+    appendFileSync(process.env.GITHUB_OUTPUT, `binding=${binding}\n`);
+  }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await main().catch((error) => {
     let message = error.message;
-    const key = process.env.ETHERSCAN_API_KEY?.trim();
-    if (key) message = message.replaceAll(key, "[REDACTED]");
+    for (const name of ["ETHERSCAN_API_KEY", "KITCHEN_EVM_VERIFICATION_WRITE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) {
+      const secret = process.env[name]?.trim();
+      if (secret) message = message.replaceAll(secret, "[REDACTED]");
+    }
     console.error(`Explorer check failed: ${message}`);
     process.exitCode = 1;
   });

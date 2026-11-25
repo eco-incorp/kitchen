@@ -96,8 +96,7 @@ new Pots read the Kitchen default Router at creation. The Pot's changed bytecode
 changed that release's init-code hash. See the [Kitchen upgrade policy](kitchen/compatibility.md)
 before upgrading or changing the Router.
 
-Use the released `abis.json` for the target Router. Deployments require matching released
-Kitchen and execution engine artifacts and the mandatory paired cook checks.
+Use the released `abis.json` for the target Router. Follow the [Kitchen deployment guide](kitchen/deployment.md) to verify the selected release and the installed Router.
 
 ## Verification scope
 

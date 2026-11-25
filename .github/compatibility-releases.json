@@ -1,0 +1,59 @@
+{
+  "source": "https://github.com/eco-incorp/sauce/blob/1f7e2fa2be44a9350b1ff9ba18bcbc86f5e4bd2f/sdk/src/deployments/releases.json",
+  "evm": {
+    "1.0.1": {
+      "address": "0x9745fdfab1be84a0003f0472a842a0b91e5a323c"
+    },
+    "1.1.0": {
+      "address": "0x6785455aa479aa99d59357d7c9fe14cba626f175"
+    },
+    "1.2.0": {
+      "address": "0xcf7a92abcc7ede43277accbafda910b8829bf9ad"
+    },
+    "1.3.0": {
+      "address": "0x0f50e5db8d30c102f1da1301a1c8a06e06fa0f67"
+    },
+    "1.4.0": {
+      "address": "0x983c102aa6321187877530723ddf6921ab4861a6",
+      "router": "0xcc5e707d3c063faae1e0daf2c6cbc2fd076ae759"
+    },
+    "1.5.0": {
+      "address": "0x8c3df550295f0f9975c5f0f3b017ff9982456c4a",
+      "router": "0xbbbab15200b9031fb7fd31811cb62b6f83df24e6",
+      "runtimeSha256": "7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1",
+      "artifactSource": "https://www.npmjs.com/package/@eco-incorp/sauce/v/1.2.0",
+      "compiler": "2.6.4",
+      "probe": "arithmetic-v1"
+    }
+  },
+  "svm": {
+    "1.2.0": {
+      "address": "HB8b1oD5PB2ptkLH6EV56Rr9RHevutEfvG2YdA7an6rK",
+      "mainnet": "9ad752e1beb58428d66e99f00d86c24fa1c8744b2de91908ade249a90235caf9",
+      "devnet": "5e9a164ce9163f5a28018526053e9c78359c922671f9480b7eb730f6eef9fa01"
+    },
+    "1.3.0": {
+      "address": "2HH8xZ7ZN8SSDD8B3ALYANTVKBbMKGxTzjX7LTzvtSzT",
+      "mainnet": "78b3f0d231e0303464df87699cce68027ac07cac9cfa0a5843cc5a7f4fdc323b",
+      "devnet": "728cbfff88b01dc80cd9f4b422b6f29037689ec20e09887121b5bdebf2bee0a7"
+    },
+    "1.4.0": {
+      "address": "53eS7GGeU9QPaGCUmHgDSToPf61sLwGZqBGLG9JT2nSW",
+      "mainnet": "7865f4facc3d2e73d935569541e68b6b1410ddf7a50198e0a336281da7bb5f6d",
+      "devnet": "a8844f9b11662c8da8a4df5e4ce50f4469eee67d529e8b37febd0d7d595fc471",
+      "elfLengths": { "mainnet": 197168, "devnet": 197168 },
+      "artifactSource": "https://www.npmjs.com/package/@eco-incorp/sauce/v/1.0.0",
+      "compiler": "2.6.2",
+      "probe": "arithmetic-v1"
+    },
+    "1.4.1": {
+      "address": "8ukALvkKyJcyf5aEAUwTbLwSr9iMYktnRZL5if8vYBhg",
+      "mainnet": "f1dd51a82d48c00f9dbd5101332331314a6eb1a91d15b1174817c95f50cd3d7b",
+      "devnet": "3b59690b7305646ecf7553f4a54faacea5fd878554a4d231a02d8a21523e41ae",
+      "elfLengths": { "mainnet": 201440, "devnet": 201440 },
+      "artifactSource": "https://www.npmjs.com/package/@eco-incorp/sauce/v/1.2.0",
+      "compiler": "2.6.4",
+      "probe": "arithmetic-v1"
+    }
+  }
+}

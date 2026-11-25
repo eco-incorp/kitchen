@@ -10,6 +10,8 @@ Kitchen creates and manages Pots on EVM and Solana. Pots run a caller-supplied e
 
 Pin `@eco-incorp/kitchen-evm` for the EVM ABI or `@eco-incorp/kitchen-svm` for the Solana IDL to the version matching the target deployment. The historical snapshots identify original release tags and on-chain records; this repository did not host those releases. Confirm live code, account and Router identity before signing or funding.
 
-Deployments on both targets require the mandatory checks against a matching released Kitchen and execution engine. Local stand-in tests are not a substitute. Run the released-pair preflight before deployment and the paired cook check before reporting success.
+Kitchen CI and release run independently. [Deployment](docs/kitchen/deployment.md) runs the same unsigned compatibility check as the manual workflow. A successful rehearsal does not verify an installed pair.
+
+The owner-approved Solana baseline tag marks the repository import, not the deployed 1.1.0 executable. See the [Kitchen release skill](.agents/skills/kitchen-release/SKILL.md) before planning a release.
 
 See [LICENSE.md](LICENSE.md).

@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, symlinkSync } = require("node:fs");
+const { mkdtempSync, writeFileSync, rmSync, symlinkSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const library = import("../.github/scripts/evm-kitchen-profile.mjs");
 const address = (byte) => `0x${byte.repeat(20)}`;
@@ -34,6 +34,36 @@ test("canonical profile hash binds code and every immutable, independent of JSON
   const overlap = structuredClone(p);
   overlap.immutableReferences.owner = overlap.immutableReferences.kitchen;
   assert.throws(() => api.profileHash(overlap), /overlapping/);
+});
+
+test("Pot profile hashing gives cast only the tool path and hides child failures", async t => {
+  const api = await library;
+  const dir = mkdtempSync(join(tmpdir(), "kitchen-cast-env-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cast = join(dir, "cast");
+  const script = resolve(__dirname, "../.github/scripts/evm-kitchen-profile.mjs");
+  const expected = digest("12");
+  const argv = ["--input-type=module", "-e", `import { profileHash } from ${JSON.stringify(script)};
+    try { console.log(profileHash(${JSON.stringify(fixture(api))})); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }`];
+  const run = () => spawnSync(process.execPath, argv, {
+    env: { PATH: `${dir}:${dirname(process.execPath)}`, HOME: dir, KITCHEN_RELEASE_TOKEN: "fixture",
+      ENVIRONMENT_SIGNER_SECRET: "fixture", NODE_AUTH_TOKEN: "fixture" },
+    encoding: "utf8",
+  });
+  writeFileSync(cast, `#!${process.execPath}
+if (process.argv[2] !== "keccak" ||
+    ["KITCHEN_RELEASE_TOKEN", "ENVIRONMENT_SIGNER_SECRET", "NODE_AUTH_TOKEN"].some(key => key in process.env)) process.exit(1);
+console.log(${JSON.stringify(expected)});
+`, { mode: 0o700 });
+  const isolated = run();
+  assert.equal(isolated.status, 0, isolated.stderr);
+  assert.equal(isolated.stdout.trim(), expected);
+  writeFileSync(cast, "#!/bin/sh\nprintf 'untrusted child output\\n' >&2\nexit 1\n");
+  const failure = run();
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /Pot profile hash command failed/);
+  assert.doesNotMatch(failure.stderr, /untrusted child output/);
 });
 
 test("Pot runtime matches each named immutable and every copy", async () => {

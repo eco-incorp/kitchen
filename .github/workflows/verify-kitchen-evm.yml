@@ -15,35 +15,43 @@ on:
         description: Representative deployed Pot address from the release record
         type: string
         required: true
+      submit:
+        description: Submit verified Kitchen source to the explorer after preflight
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   reject-non-default-branch:
-    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "Run this preflight from the default branch" >&2
+          echo "Run this preflight from eco-incorp/kitchen on the main default branch" >&2
           exit 1
   preflight:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: kitchen-evm-verification-preflight
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      binding: ${{ steps.verification.outputs.binding }}
     env:
       VERSION: ${{ inputs.version }}
       CHAIN: ${{ inputs.chain }}
       POT: ${{ inputs.pot }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
-      - uses: foundry-rs/foundry-toolchain@v1
+          node-version: 22.22.2
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: v1.5.1
           cache: false
@@ -61,7 +69,7 @@ jobs:
           tag="refs/tags/kitchen-evm-v$VERSION"
           git check-ref-format "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: eco-incorp/kitchen
           ref: ${{ steps.release.outputs.tag }}
@@ -77,9 +85,63 @@ jobs:
           node ../.github/scripts/check-tree.mjs
           git submodule update --init
       - name: Compare release source and creation bytecode; report explorer status
+        id: verification
         env:
           ETHERSCAN_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ETHERSCAN_API_KEY }}
-          FOUNDRY_FFI: "false"
         run: |
           node .github/scripts/evm-verify-kitchen.mjs --preflight --version "$VERSION" \
+            --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm
+
+  submit:
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: kitchen-evm-verification-write
+    env:
+      VERSION: ${{ inputs.version }}
+      CHAIN: ${{ inputs.chain }}
+      POT: ${{ inputs.pot }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.5.1
+          cache: false
+      - name: Read Kitchen release and sanitized deployment record
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" == "refs/tags/kitchen-evm-v$VERSION" ]]
+          node .github/scripts/evm-verify-kitchen.mjs --prepare-release --version "$VERSION" \
+            --chain "$CHAIN" --pot "$POT" --dir kitchen-release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: eco-incorp/kitchen
+          ref: ${{ needs.preflight.outputs.tag }}
+          path: release-source
+          persist-credentials: false
+      - name: Validate Kitchen source and initialize public dependencies
+        working-directory: release-source
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.preflight.outputs.commit }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
+          node ../.github/scripts/check-tree.mjs
+          git submodule update --init
+      - name: Submit approved Kitchen source
+        env:
+          EXPECTED_VERIFICATION_BINDING: ${{ needs.preflight.outputs.binding }}
+          KITCHEN_EVM_VERIFICATION_WRITE_TOKEN: ${{ secrets.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN }}
+          ETHERSCAN_API_KEY: ${{ secrets.KITCHEN_WRITE_ETHERSCAN_API_KEY }}
+        run: |
+          node .github/scripts/evm-verify-kitchen.mjs --submit --version "$VERSION" \
             --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const { PublicKey } = require("@solana/web3.js");
+const { Keypair, PublicKey, VersionedTransaction } = require("@solana/web3.js");
 const libraries = Promise.all([
   import("../.github/scripts/kitchen-fee-quote.mjs"),
   import("../.github/scripts/evm-update-kitchen-fee.mjs"),
@@ -210,6 +210,17 @@ test("EVM dry run never writes; live update reads back and identical rerun is a 
   );
 });
 
+test("EVM fee binds the observed owner, not the deployment signer, and refuses rotation after simulation", async () => {
+  const state = await evm();
+  assert.equal((await state.run({ authority: undefined })).authority, authority);
+  const read = state.client.readContract;
+  let ownerReads = 0;
+  state.client.readContract = async args =>
+    args.functionName === "owner" && ++ownerReads === 2 ? kitchen : read(args);
+  await assert.rejects(state.run({ apply: true }), /owner or fee changed before fee signing/);
+  assert.equal(state.writes.length, 0);
+});
+
 test("EVM rejects wrong chain, absent Kitchen, wrong owner, low balance and failed simulation before sending", async () => {
   for (const change of [
     { getChainId: async () => 10 },
@@ -374,7 +385,7 @@ async function svm() {
     ],
     args: [{ name: "fee", type: "u64" }],
   });
-  const authority = { publicKey: new PublicKey("11111111111111111111111111111112") };
+  const authority = Keypair.fromSeed(Buffer.alloc(32, 12));
   const accounts = helpers.feeAccounts(idl, authority.publicKey);
   const config = (value) => ({
     owner: new PublicKey(idl.address),
@@ -440,6 +451,7 @@ async function svm() {
       );
       const simulatedFee = Buffer.from(instruction.data).readBigUInt64LE(8);
       return {
+        context: { slot: 40 },
         value: {
           err: null,
           accounts: [
@@ -462,6 +474,8 @@ async function svm() {
     connection,
     program,
     data,
+    current,
+    config,
     get writes() {
       return writes;
     },
@@ -519,6 +533,52 @@ test("Solana refuses wrong cluster, immutable/wrong authority, missing config an
     if (failure === "missing-fee-estimate")
       state.connection.getFeeForMessage = async () => ({ value: null });
     await assert.rejects(state.run());
+    assert.equal(state.writes, 0);
+  }
+});
+
+test("Solana fee waits for finalized state at the simulated slot and for anchored readback after submission", async () => {
+  const state = await svm();
+  let reads = 0;
+  let submitted = 0;
+  const waits = [];
+  state.connection.getMultipleAccountsInfoAndContext = async (_, options) => {
+    assert.deepEqual(options, { commitment: "finalized", minContextSlot: 40 });
+    if (++reads === 1) throw Object.assign(new Error("provider slot behind"), { code: -32016 });
+    const slot = reads === 2 ? 39 : 41;
+    return { context: { slot }, value: [state.program, state.data, state.current] };
+  };
+  state.connection.sendRawTransaction = async (bytes, options) => {
+    assert.deepEqual(options, { skipPreflight: false, preflightCommitment: "confirmed", minContextSlot: 40 });
+    assert.equal(reads, 3);
+    assert.ok(VersionedTransaction.deserialize(bytes).signatures[0].some(byte => byte));
+    submitted++;
+    return "synthetic";
+  };
+  state.connection.confirmTransaction = async () => ({ context: { slot: 50 }, value: { err: null } });
+  state.connection.getAccountInfoAndContext = async (_, options) => {
+    assert.deepEqual(options, { commitment: "finalized", minContextSlot: 50 });
+    return { context: { slot: 51 }, value: state.config(123n) };
+  };
+  assert.equal((await state.run({ apply: true, wait: async ms => waits.push(ms) })).status, "confirmed");
+  assert.equal(submitted, 1);
+  assert.deepEqual(waits, [500, 1000]);
+});
+
+test("Solana fee sends nothing when finality never catches up or authority or fee changes", async () => {
+  for (const change of ["lag", "authority", "fee"]) {
+    const state = await svm();
+    let reads = 0;
+    state.connection.getMultipleAccountsInfoAndContext = async () => {
+      if (++reads === 1 || change === "lag")
+        throw new Error("Minimum context slot has not been reached");
+      const data = { ...state.data, data: Buffer.from(state.data.data) };
+      if (change === "authority") data.data[13] ^= 1;
+      return { context: { slot: 40 }, value: [state.program, data, change === "fee" ? state.config(2n) : state.current] };
+    };
+    await assert.rejects(state.run({ apply: true, wait: async () => {} }),
+      change === "lag" ? /finalized fee observation did not reach/ : /authority or fee changed/);
+    assert.equal(reads, change === "lag" ? 6 : 2);
     assert.equal(state.writes, 0);
   }
 });

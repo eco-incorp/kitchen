@@ -12,6 +12,7 @@ export async function updateSvmFee({
   connection,
   chain,
   idl,
+  expectedImage,
   authority,
   quote,
   apply = false,
@@ -21,11 +22,8 @@ export async function updateSvmFee({
   if ((await connection.getGenesisHash()) !== chain.genesis)
     throw new Error("Solana genesis hash mismatch");
   const accounts = feeAccounts(idl, authority.publicKey);
-  const [program, data, config] = await connection.getMultipleAccountsInfo([
-    accounts.kitchen_program,
-    accounts.program_data,
-    accounts.fee_config,
-  ]);
+  const accountKeys = [accounts.kitchen_program, accounts.program_data, accounts.fee_config];
+  const [program, data, config] = await connection.getMultipleAccountsInfo(accountKeys);
   if (
     !program?.executable ||
     !program.owner.equals(LOADER) ||
@@ -33,6 +31,7 @@ export async function updateSvmFee({
     program.data.readUInt32LE(0) !== 2 ||
     !program.data.subarray(4).equals(accounts.program_data.toBuffer()) ||
     !data?.owner.equals(LOADER) ||
+    data.executable ||
     data.data.length < 45 ||
     data.data.readUInt32LE(0) !== 3 ||
     data.data[12] !== 1 ||
@@ -41,6 +40,12 @@ export async function updateSvmFee({
     throw new Error(
       "fee update requires a deployed Kitchen and its current upgrade authority",
     );
+  }
+  const sameExecutable = payload => payload.length >= expectedImage.length &&
+    payload.subarray(0, expectedImage.length).equals(expectedImage) &&
+    !payload.subarray(expectedImage.length).some(byte => byte !== 0);
+  if (expectedImage && !sameExecutable(data.data.subarray(45))) {
+    throw new Error("installed Kitchen executable does not match the authenticated release");
   }
   const previous = readFee(idl, config);
   const result = {
@@ -90,11 +95,20 @@ export async function updateSvmFee({
     throw new Error("insufficient SOL for the fee update");
   if (!apply)
     return { ...result, status: "simulated", transactionFeeLamports: fee };
+  const simulatedSlot = simulation.context?.slot;
+  const [liveProgram, live, liveFee] = await readFinalizedAt(
+    options => connection.getMultipleAccountsInfoAndContext(accountKeys, options), simulatedSlot, wait,
+  );
+  if (!liveProgram?.executable || !liveProgram.owner.equals(LOADER) || !liveProgram.data.equals(program.data) ||
+      !live || live.executable || !live.owner.equals(LOADER) || !live.data.equals(data.data) ||
+      readFee(idl, liveFee) !== previous) {
+    throw new Error("Kitchen release, authority or fee changed before fee signing");
+  }
   assertFreshQuote(quote);
   transaction.sign([authority]);
   const signature = await connection.sendRawTransaction(
     transaction.serialize(),
-    { skipPreflight: false, preflightCommitment: "confirmed" },
+    { skipPreflight: false, preflightCommitment: "confirmed", minContextSlot: simulatedSlot },
   );
   record({ ...result, status: "submitted", transaction: signature });
   const confirmation = await connection.confirmTransaction(
@@ -111,9 +125,8 @@ export async function updateSvmFee({
     transaction: signature,
     slot: confirmation.context.slot,
   });
-  const actual = await finalizedAccount(
-    connection,
-    accounts.fee_config,
+  const actual = await readFinalizedAt(
+    options => connection.getAccountInfoAndContext(accounts.fee_config, options),
     confirmation.context.slot,
     wait,
   );
@@ -128,21 +141,16 @@ export async function updateSvmFee({
   };
 }
 
-async function finalizedAccount(connection, address, slot, wait) {
+async function readFinalizedAt(read, slot, wait) {
+  if (!Number.isSafeInteger(slot) || slot <= 0) throw new Error("missing Solana fee observation slot");
   for (let attempt = 0; ; attempt++) {
     try {
-      return await connection.getAccountInfo(address, {
-        commitment: "finalized",
-        minContextSlot: slot,
-      });
+      const { context, value } = await read({ commitment: "finalized", minContextSlot: slot });
+      if (Number.isSafeInteger(context?.slot) && context.slot >= slot) return value;
     } catch (error) {
-      // web3.js getAccountInfo wraps the JSON-RPC error, discarding its numeric code.
-      if (
-        attempt >= 5 ||
-        !error.message?.includes("Minimum context slot has not been reached")
-      )
-        throw error;
-      await wait(1000 * 2 ** attempt);
+      if (error.code !== -32016 && !error.message?.includes("Minimum context slot has not been reached")) throw error;
     }
+    if (attempt === 5) throw new Error("Solana finalized fee observation did not reach the required slot");
+    await wait(500 * 2 ** attempt);
   }
 }

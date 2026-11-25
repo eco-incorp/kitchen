@@ -6,6 +6,7 @@ const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { createServer } = require("node:http");
 const { Keypair } = require("@solana/web3.js");
+const { createHash } = require("node:crypto");
 const { privateKeyToAccount, generatePrivateKey } = require("viem/accounts");
 const ROOT = resolve(__dirname, "..");
 const library = import("../.github/scripts/update-kitchen-fee.mjs");
@@ -22,7 +23,7 @@ function fixture(context) {
   return { root, write };
 }
 
-test("EVM dry-run authority resolves without accessing a deployer secret", async (context) => {
+test("EVM dry run derives the released Kitchen without accessing a signing key", async (context) => {
   const { resolveFeeAuthority } = await library;
   const { root } = fixture(context);
   const target = resolveFeeAuthority({
@@ -42,19 +43,15 @@ test("EVM dry-run authority resolves without accessing a deployer secret", async
       },
     },
   });
-  assert.equal(target.authority, identity.deployer);
+  assert.equal(target.kitchen, "0x19845b22989150E6B09dE55a661295Dd9188506b");
   assert.equal(target.account, undefined);
 });
 
-test("EVM requires matching published address and live key, and preserves derivation errors", async (context) => {
+test("EVM fee apply binds the approved owner independently of CREATE3 and preserves derivation errors", async (context) => {
   const { resolveFeeAuthority } = await library;
   const { root, write } = fixture(context);
   const secret = generatePrivateKey();
   const account = privateKeyToAccount(secret);
-  write(".github/evm-deploy-identity.json", {
-    ...identity,
-    deployer: account.address,
-  });
   const addresses = JSON.parse(
     execFileSync(
       process.execPath,
@@ -78,7 +75,7 @@ test("EVM requires matching published address and live key, and preserves deriva
     addresses,
     releaseVersion: "1.0.0",
     apply: true,
-    env: { EVM_DEPLOYER_PRIVATE_KEY: secret },
+    env: { EVM_DEPLOYER_PRIVATE_KEY: secret, APPROVED_EVM_FEE_OWNER: account.address, KITCHEN_AUTHENTICATED_RELEASE: "true" },
   };
   assert.equal(resolveFeeAuthority(options).authority, account.address);
   assert.throws(
@@ -89,10 +86,12 @@ test("EVM requires matching published address and live key, and preserves deriva
     () =>
       resolveFeeAuthority({
         ...options,
-        env: { EVM_DEPLOYER_PRIVATE_KEY: generatePrivateKey() },
+        env: { ...options.env, EVM_DEPLOYER_PRIVATE_KEY: generatePrivateKey() },
       }),
-    /differs from configured identity/,
+    /differs from the approved Kitchen owner/,
   );
+  assert.throws(() => resolveFeeAuthority({ ...options, env: { ...options.env, APPROVED_EVM_FEE_OWNER: "" } }),
+    /owner from fee preflight/);
   assert.throws(
     () => resolveFeeAuthority({ ...options, releaseVersion: "1.0.0-rc.1" }),
     /pre-release version has no encoding in 3 bytes/,
@@ -198,6 +197,46 @@ test("CLI rejects malformed Alchemy slugs before fetching release assets or touc
   }
 });
 
+for (const match of [false, true]) test(`Solana apply rejects ${match ? "unsigned" : "mismatched"} release metadata before RPC`, (context) => {
+  const { root, write } = fixture(context);
+  const idl = require("./fixtures/kitchen-fee-idl.json");
+  const release = { package: "kitchen-svm", version: "1.0.0", commit: "a".repeat(40) };
+  write(".github/chains.json", {
+    evm: {},
+    svm: { "solana-testnet": { publicRpc: "https://rpc.invalid" } },
+  });
+  write("kitchen-release/manifest.json", {
+    ...release,
+    artifacts: [{ name: "kitchen-idl.json", sha256: match
+      ? createHash("sha256").update(JSON.stringify(idl)).digest("hex") : "0".repeat(64) }],
+  });
+  write("kitchen-release/addresses.json", {
+    ...release,
+    programs: { kitchen: { programId: idl.address } },
+  });
+  write("kitchen-release/kitchen-idl.json", idl);
+  write("kitchen-release/deploy-release.json", { id: 1, commit: release.commit });
+  const offline = join(root, "offline.cjs");
+  writeFileSync(offline, 'globalThis.fetch = () => { throw new Error("unexpected RPC"); };');
+  const result = spawnSync(
+    process.execPath,
+    ["--require", offline, join(ROOT, ".github/scripts/update-kitchen-fee.mjs")],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 5000,
+      env: {
+        CHAIN: "solana-testnet",
+        FEE_USD: "0",
+        KITCHEN_VERSION: release.version,
+        DRY_RUN: "false",
+        SOLANA_DEPLOYER_PRIVATE_KEY: JSON.stringify([...Keypair.fromSeed(Buffer.alloc(32, 1)).secretKey]),
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, match ? /manifest\.sig/ : /digest mismatch: kitchen-idl\.json/);
+});
 
 test("receipt reads retry a transient 503, while the wallet submits only once", async (context) => {
   const { createEvmFeeClients } = await library;

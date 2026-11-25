@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { POT_PROXY_HASH, profileHash } from "./evm-kitchen-profile.mjs";
+import { childEnvironment } from "./cast-deploy.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SALT_SCRIPT = resolve(HERE, "evm-create3-salt.mjs");
@@ -67,10 +68,15 @@ const createNonceOne = (deployer) => lastTwenty(keccak("0xd694", deployer, "0x01
 // The raw salt comes from `evm-create3-salt.mjs` rather than being re-encoded here: it owns the
 // layout, refuses a name that does not fit and a `0.0.x` version, and the deploy workflows build the
 // salt they actually send with the same script. Two encoders would be two salts.
-const rawSalt = (deployer, saltArgs) =>
-  execFileSync("node", [SALT_SCRIPT, "--deployer", deployer, ...saltArgs], {
-    encoding: "utf8",
-  }).trim();
+const rawSalt = (deployer, saltArgs) => {
+  try {
+    return execFileSync(process.execPath, [SALT_SCRIPT, "--deployer", deployer, ...saltArgs], {
+      env: childEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000,
+    }).trim();
+  } catch {
+    throw new Error("Kitchen CREATE3 salt derivation failed");
+  }
+};
 
 // `deployCreate3` guards the raw salt internally; `computeCreate3Address` does not guard at all. The
 // guarded salt is what the address derives from, so both are recorded — confusing them predicts an

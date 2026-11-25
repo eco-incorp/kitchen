@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,6 +16,9 @@ import { rpcUrl } from "./chain-rpc.mjs";
 import { feeQuote, nativeFee } from "./kitchen-fee-quote.mjs";
 import { updateEvmFee } from "./evm-update-kitchen-fee.mjs";
 import { updateSvmFee } from "./svm-update-kitchen-fee.mjs";
+import { childEnvironment } from "./cast-deploy.mjs";
+import { checkedDeployRelease, prepareDeployRelease } from "./kitchen-deploy-release.mjs";
+import { releasedArtifact } from "./svm-kitchen-deploy.mjs";
 
 async function main() {
   const {
@@ -44,8 +47,8 @@ async function main() {
     throw new Error("Fee preflight is read-only; DRY_RUN must be true when set");
   if (!preflight && !(prepare && dryRun === undefined) && !["true", "false"].includes(dryRun))
     throw new Error("DRY_RUN must be true or false");
-  if (publicAuthority && (!preflight || family !== "svm"))
-    throw new Error("SOLANA_UPGRADE_AUTHORITY is only supported for Solana with --preflight");
+  if (publicAuthority && (prepare || family !== "svm"))
+    throw new Error("SOLANA_UPGRADE_AUTHORITY is only supported for a Solana fee operation");
   if (preflight && (process.env.EVM_DEPLOYER_PRIVATE_KEY || process.env.SOLANA_DEPLOYER_PRIVATE_KEY))
     throw new Error("Fee preflight does not accept deployer signing keys");
   version(releaseVersion);
@@ -55,7 +58,13 @@ async function main() {
   nativeFee(usd, "1", decimals);
   const packageName = `kitchen-${family}`;
   const files = family === "svm" ? ["kitchen-idl.json"] : [];
+  const authenticated = process.env.KITCHEN_AUTHENTICATED_RELEASE === "true" ||
+    (family === "svm" && dryRun === "false");
   if (prepare) {
+    if (authenticated) {
+      prepareDeployRelease(packageName, releaseVersion, "kitchen-release");
+      return;
+    }
     mkdirSync("kitchen-release", { recursive: true });
     execFileSync(
       "gh",
@@ -95,6 +104,14 @@ async function main() {
   const key = process.env.ALCHEMY_API_KEY;
   const rpc = rpcUrl(chain, preflight ? key?.trim() : key);
   const apply = !preflight && dryRun === "false";
+  let image;
+  if (authenticated) checkedDeployRelease(packageName, releaseVersion, "kitchen-release");
+  if (family === "svm" && authenticated) {
+    const dir = "kitchen-release";
+    const expectedProgram = readFileSync(new URL("../../svm/Anchor.toml", import.meta.url), "utf8")
+      .match(/^kitchen = "([1-9A-HJ-NP-Za-km-z]+)"$/m)?.[1];
+    ({ image } = releasedArtifact(dir, releaseVersion, expectedProgram));
+  }
   const target = resolveFeeAuthority({
     family,
     addresses,
@@ -126,6 +143,7 @@ async function main() {
       await updateSvmFee({
         ...options,
         connection: new Connection(rpc, "confirmed"),
+        expectedImage: image,
       }),
     );
   } else {
@@ -135,7 +153,10 @@ async function main() {
       name,
       account: target.account,
     });
-    record(await updateEvmFee({ ...options, ...clients }));
+    const result = await updateEvmFee({ ...options, ...clients });
+    record(result);
+    if (preflight && process.env.GITHUB_OUTPUT)
+      appendFileSync(process.env.GITHUB_OUTPUT, `evm_owner=${result.authority}\n`);
   }
 }
 
@@ -152,16 +173,16 @@ export function resolveFeeAuthority({
     const idl = json(join(root, "kitchen-release/kitchen-idl.json"));
     if (idl.address !== addresses.programs?.kitchen?.programId)
       throw new Error("Kitchen IDL address differs from the release");
-    if (preflight) {
-      const value = env.SOLANA_UPGRADE_AUTHORITY;
+    const value = env.SOLANA_UPGRADE_AUTHORITY;
+    let approved;
+    if (preflight || value || (apply && env.KITCHEN_AUTHENTICATED_RELEASE === "true")) {
       if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value ?? ""))
         throw new Error("SOLANA_UPGRADE_AUTHORITY must be a Solana public key");
-      const publicKey = new PublicKey(value);
-      if (publicKey.toBase58() !== value || publicKey.equals(PublicKey.default))
+      approved = new PublicKey(value);
+      if (approved.toBase58() !== value || approved.equals(PublicKey.default))
         throw new Error("SOLANA_UPGRADE_AUTHORITY must be a nonzero canonical Solana public key");
-
-      return { idl, authority: { publicKey } };
     }
+    if (preflight) return { idl, authority: { publicKey: approved } };
     let secret;
     try {
       secret = JSON.parse(env.SOLANA_DEPLOYER_PRIVATE_KEY ?? "null");
@@ -180,6 +201,8 @@ export function resolveFeeAuthority({
       );
     }
     const authority = Keypair.fromSecretKey(Uint8Array.from(secret));
+    if (approved && !approved.equals(authority.publicKey))
+      throw new Error("Solana signer differs from the approved upgrade authority");
 
     return { idl, authority };
   } else {
@@ -199,13 +222,15 @@ export function resolveFeeAuthority({
             "--identity",
             join(root, ".github/evm-deploy-identity.json"),
           ],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          { env: childEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000 },
         ),
       );
     } catch (error) {
-      throw new Error(
-        `Kitchen address derivation failed: ${error.stderr?.toString().trim() || error.message}`,
-      );
+      const detail = error.stderr?.toString() ?? "";
+      for (const known of ["pre-release version has no encoding in 3 bytes", "deployer in the identity file is not an address"]) {
+        if (detail.includes(known)) throw new Error(`Kitchen address derivation failed: ${known}`);
+      }
+      throw new Error("Kitchen address derivation failed; verify the release version and configured identity");
     }
     const kitchen = addresses.contracts?.kitchen?.address;
     if (
@@ -215,19 +240,19 @@ export function resolveFeeAuthority({
       throw new Error(
         "Kitchen address differs from configured CREATE3 identity",
       );
-    const { deployer: authority } = json(
-      join(root, ".github/evm-deploy-identity.json"),
-    );
-    if (!apply) return { kitchen, authority };
+    if (!apply) return { kitchen };
+    const approved = env.APPROVED_EVM_FEE_OWNER;
+    if ((approved || env.KITCHEN_AUTHENTICATED_RELEASE === "true") && !/^0x[0-9a-fA-F]{40}$/.test(approved ?? ""))
+      throw new Error("Missing or invalid EVM Kitchen owner from fee preflight");
     const secret = env.EVM_DEPLOYER_PRIVATE_KEY ?? "";
     if (!/^(0x)?[0-9a-fA-F]{64}$/.test(secret))
       throw new Error("EVM_DEPLOYER_PRIVATE_KEY must be a 32-byte hex key");
     const account = privateKeyToAccount(
       secret.startsWith("0x") ? secret : `0x${secret}`,
     );
-    if (!isAddressEqual(account.address, authority))
-      throw new Error("EVM deployer key differs from configured identity");
-    return { kitchen, authority, account };
+    if (approved && !isAddressEqual(account.address, approved))
+      throw new Error("EVM signing key differs from the approved Kitchen owner");
+    return { kitchen, authority: account.address, account };
   }
 }
 

@@ -1,4 +1,4 @@
-name: Kitchen EVM release preflight
+name: Kitchen EVM release
 
 on:
   workflow_dispatch:
@@ -11,6 +11,10 @@ on:
         description: Compute the candidate version without building
         type: boolean
         default: false
+      publish:
+        description: Publish the tagged GitHub Release and GitHub Packages mirror
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,43 +22,59 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
-    env:
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      baseline_ref: ${{ steps.plan.outputs.baseline_ref }}
+    env: &build-env
       RELEASE_PACKAGE: kitchen-evm
       FOUNDRY_VERSION: v1.5.1
-    defaults:
+    defaults: &build-defaults
       run:
         shell: bash
     steps:
-      - name: Require main
-        run: test "$GITHUB_REF" = refs/heads/main
-      - uses: actions/checkout@v4
+      - &require-main
+        name: Require main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$DEFAULT_BRANCH" = main
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - &setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
-      - run: node .github/scripts/check-tree.mjs
-      - name: Install analyzer and address dependencies
-        run: npm install --ignore-scripts --no-save --no-audit --no-fund @semantic-release/commit-analyzer @semantic-release/release-notes-generator semver@7.7.2 @noble/hashes@2.4.0
-      - name: Plan from the approved tag
+          node-version: 22.22.2
+      - &check-tree
+        run: node .github/scripts/check-tree.mjs
+      - &install-planner
+        name: Install locked release dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - &plan
+        name: Plan from the approved tag
         id: plan
         env:
           BASELINE: ${{ inputs.baseline }}
         run: |
           PLAN=$(node .github/scripts/kitchen-release-preflight.mjs plan "$BASELINE")
           jq -r '"version=\(.version // "")\ncommit=\(.commit)"' <<< "$PLAN" >> "$GITHUB_OUTPUT"
+          echo "baseline_ref=$(git rev-parse --verify "refs/tags/$RELEASE_PACKAGE-v$BASELINE")" >> "$GITHUB_OUTPUT"
           jq -r '"Baseline: \(.baseline) | Candidate: \(.version // "none") | Commit: \(.commit)"' <<< "$PLAN"
-      - name: Initialize public dependencies
-        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+      - &submodules
+        name: Initialize public dependencies
+        if: &build-if ${{ !inputs.plan_only && steps.plan.outputs.version != '' && (!inputs.publish || github.job == 'publish') }}
         run: git submodule update --init
-      - uses: foundry-rs/foundry-toolchain@v1
-        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+      - &foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        if: *build-if
         with:
           version: ${{ env.FOUNDRY_VERSION }}
           cache: false
-      - name: Build and validate local release files
-        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+      - &build
+        name: Build and validate local release files
+        if: *build-if
         working-directory: evm
         env:
           VERSION: ${{ steps.plan.outputs.version }}
@@ -71,3 +91,54 @@ jobs:
           cp release-artifacts/pot-profile.json "$STAGE/pot-profile.json"
           node ../.github/scripts/kitchen-release-preflight.mjs assemble "$STAGE"
           cat "$STAGE/manifest.json"
+
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && inputs.publish && !inputs.plan_only && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && needs.preflight.outputs.version != '' }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    environment: kitchen-evm-release
+    concurrency:
+      group: kitchen-evm-release
+      cancel-in-progress: false
+    env: *build-env
+    defaults: *build-defaults
+    steps:
+      - name: Require environment publication credentials
+        env:
+          KITCHEN_RELEASE_TOKEN: ${{ secrets.KITCHEN_RELEASE_TOKEN }}
+          KITCHEN_PACKAGES_TOKEN: ${{ secrets.KITCHEN_PACKAGES_TOKEN }}
+        run: |
+          [[ $KITCHEN_RELEASE_TOKEN =~ [^[:space:]] ]] || { echo "Missing KITCHEN_RELEASE_TOKEN" >&2; exit 1; }
+          [[ $KITCHEN_PACKAGES_TOKEN =~ [^[:space:]] ]] || { echo "Missing KITCHEN_PACKAGES_TOKEN" >&2; exit 1; }
+      - *require-main
+      - *checkout
+      - *setup-node
+      - *check-tree
+      - *install-planner
+      - *plan
+      - name: Bind the build to the approved plan
+        env:
+          CHECKED_PLAN: ${{ toJSON(needs.preflight.outputs) }}
+          BUILD_PLAN: ${{ toJSON(steps.plan.outputs) }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          jq -e --argjson checked "$CHECKED_PLAN" '$checked == .' <<< "$BUILD_PLAN" >/dev/null \
+            || { echo "Release plan moved since preflight" >&2; exit 1; }
+          node .github/scripts/kitchen-release-preflight.mjs notes "$BASELINE" > "$RUNNER_TEMP/kitchen-release-notes.md"
+      - *submodules
+      - *foundry
+      - *build
+      - name: Publish the tagged release and package mirror
+        env:
+          KITCHEN_RELEASE_TOKEN: ${{ secrets.KITCHEN_RELEASE_TOKEN }}
+          KITCHEN_PACKAGES_TOKEN: ${{ secrets.KITCHEN_PACKAGES_TOKEN }}
+          KITCHEN_RELEASE_SIGNING_KEY: ${{ secrets.KITCHEN_RELEASE_SIGNING_KEY }}
+          KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
+          PUBLISH: ${{ inputs.publish }}
+          PLAN_ONLY: ${{ inputs.plan_only }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASELINE: ${{ inputs.baseline }}
+          BASELINE_REF: ${{ steps.plan.outputs.baseline_ref }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: node .github/scripts/kitchen-release-publish.mjs "$RUNNER_TEMP/kitchen-evm-preflight" "$RUNNER_TEMP/kitchen-release-notes.md"

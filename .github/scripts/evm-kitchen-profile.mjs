@@ -7,7 +7,17 @@ import { dirname } from "node:path";
 
 export const POT_PROXY_HASH = "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f";
 export const IMMUTABLES = ["owner", "userSalt", "gateSalt", "kitchen", "fixedRouter", "domainSeparator", "domainChainId"];
-const hash = (bytes) => execFileSync("cast", ["keccak", `0x${Buffer.from(bytes).toString("hex")}`], { encoding: "utf8" }).trim();
+const hash = (bytes) => {
+  try {
+    const result = execFileSync("cast", ["keccak", `0x${Buffer.from(bytes).toString("hex")}`], {
+      env: { PATH: process.env.PATH }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000,
+    }).trim();
+    if (digest(result)) return result;
+  } catch {
+    // Child output may contain sensitive diagnostics.
+  }
+  throw new Error("Pot profile hash command failed");
+};
 const bytes = (hex) => Buffer.from(hex.slice(2), "hex");
 const word = (value, size) => value.slice(2).toLowerCase().padStart(size * 2, "0");
 const address = (value) => /^0x[0-9a-f]{40}$/i.test(value ?? "");

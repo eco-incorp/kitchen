@@ -43,20 +43,6 @@ Verify the deployment transaction and active Kitchen implementation, not just th
 
 Use the [cutover inventory](../kitchen-cutover-inventory.md) to reconcile exposure. Local fixtures do not prove a live inventory is empty or authorize any deploy.
 
-## Released-pair rollout
+## Deploy-time compatibility
 
-For an installed Kitchen switching to a new engine, prepare the exact candidate pair first.
-Deploy or verify the compatible engine before upgrading the Kitchen or switching its Router.
-Then verify the installed pair. A compatible engine that already passes candidate qualification
-does not need to be deployed again for a Kitchen-only change.
-
-Pin both releases and verify their manifest digests. EVM requires a successful candidate factory
-cook for an upgrade or Router switch. Solana checks the installed engine's authority, identity and
-cluster variant, and requires the exact-artifact candidate rehearsal before replacing Kitchen
-bytes. Verify both inline and staged cooks after installation. A missing or failed check blocks
-the next step; a candidate rehearsal is not proof that the installed pair works.
-
-On a new network, bootstrap Kitchen before installing the first engine. Without an engine, EVM
-allows only first bootstrap or finishing it with the same implementation and a zero Router.
-Solana allows only bootstrap or identical-byte fee repair. Neither exception records a verified
-pair.
+Kitchen CI and release do not resolve a counterpart. On an existing target, the manual compatibility workflow and deploy preflight use the same unsigned cook against the exact candidate Kitchen and exact deployed counterpart release. Apply rechecks both before writes and verifies installed state afterward. An eligible empty-target bootstrap or repair records no pair verification. See [deployment](deployment.md) for the check and owner setup.

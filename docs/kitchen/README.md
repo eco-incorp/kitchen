@@ -23,7 +23,7 @@ cargo build-sbf --manifest-path programs/kitchen/Cargo.toml -- --locked
 cargo test -p kitchen --locked
 ```
 
-These local tests use a stand-in execution program. They do not replace the mandatory released-pair checks for EVM and Solana deployments. Run the deployment preflight with the matching released Kitchen and execution engine, and require the post-deploy cook check before recording a successful deployment. Start rehearsals with `dry_run`. Do not infer on-chain identity from a package version.
+The local interface tests use a stand-in execution program. Deployment uses the exact Kitchen release and independently verifies the installed Kitchen. Start with the unsigned preflight in the [deployment guide](deployment.md); a package version alone does not prove on-chain identity.
 
 - [Networks](chains.md), [historical deployment snapshots](deployments/README.md), and [address identity](release-addresses.md)
 - [Compatibility](compatibility.md), [fees](../kitchen-fees.md), and [signed cooks](../signed-cooks.md)

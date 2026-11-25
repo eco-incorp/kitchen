@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { createHash, generateKeyPairSync } = require("node:crypto");
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
@@ -71,8 +71,8 @@ for (const file of files) copyFileSync(file, "kitchen-release/" + file);
   assert.equal(readFileSync(join(dir, "kitchen-release/manifest.json"), "utf8"), readFileSync(join(dir, "manifest.json"), "utf8"));
 });
 
-test("fee preflight does not need a signing key and never submits a transaction", (t) => {
-  const { write, run } = fixture(t);
+test("fee preflight does not need a signing key and never submits a transaction", async (t) => {
+  const { dir, write, run } = fixture(t);
   const signer = Keypair.fromSeed(Buffer.alloc(32, 42));
   const authority = signer.publicKey.toBase58();
   const loader = "BPFLoaderUpgradeab1e11111111111111111111111";
@@ -81,7 +81,8 @@ test("fee preflight does not need a signing key and never submits a transaction"
     owner, data: [data.toString("base64"), "base64"], executable, lamports: 1, rentEpoch: 0,
   });
   const program = Buffer.concat([Buffer.from([2, 0, 0, 0]), programData.toBuffer()]);
-  const data = Buffer.concat([Buffer.from([3, 0, 0, 0]), Buffer.alloc(8), Buffer.from([1]), new PublicKey(authority).toBuffer()]);
+  const image = Buffer.concat([Buffer.from("7f454c46", "hex"), new PublicKey(idl.address).toBuffer(), Buffer.from([1])]);
+  const data = Buffer.concat([Buffer.from([3, 0, 0, 0]), Buffer.alloc(8), Buffer.from([1]), new PublicKey(authority).toBuffer(), image]);
   const config = Buffer.concat([Buffer.from(idl.accounts.find(({ name }) => name === "ExecutionFeeConfig").discriminator), Buffer.alloc(8)]);
   const simulated = account(idl.address, config);
   config.writeBigUInt64LE(1n, 8);
@@ -90,7 +91,8 @@ test("fee preflight does not need a signing key and never submits a transaction"
   write("kitchen-release/manifest.json", { ...identity, artifacts: [{ name: "kitchen-idl.json", sha256: digest(idl) }] });
   write("kitchen-release/addresses.json", { ...identity, programs: { kitchen: { programId: idl.address } } });
   write("kitchen-release/kitchen-idl.json", idl);
-  const rpc = (accounts) => `
+  const rpc = (accounts, staleApply = false) => `
+    let accountReads = 0;
     globalThis.fetch = async (url, init) => {
       if (new URL(url).origin !== "https://rpc.invalid") throw new Error("unexpected URL: " + url);
       const { id, method, params } = JSON.parse(init.body);
@@ -99,11 +101,16 @@ test("fee preflight does not need a signing key and never submits a transaction"
         getGenesisHash: "test-genesis",
         getMultipleAccounts: { context, value: ${JSON.stringify(accounts)} },
         getLatestBlockhash: { context, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 2 } },
-        simulateTransaction: { context, value: { err: null, logs: [], accounts: [${JSON.stringify(simulated)}] } },
+        simulateTransaction: { context: { slot: ${staleApply ? 2 : 1} }, value: { err: null, logs: [], accounts: [${JSON.stringify(simulated)}] } },
         getFeeForMessage: { context, value: 5000 },
         getBalance: { context, value: 10000 },
       };
       if (!Object.hasOwn(replies, method)) throw new Error("unexpected RPC: " + method);
+      if (method === "getMultipleAccounts" && ++accountReads > 1 && ${staleApply}) {
+        if (params[1].minContextSlot !== 2 || params[1].commitment !== "finalized") throw new Error("fresh finalized slot was not requested");
+        if (accountReads === 2) return Response.json({ jsonrpc: "2.0", id, error: { code: -32016, message: "Minimum context slot has not been reached" } });
+        replies[method] = { context: { slot: 2 }, value: ${JSON.stringify([values[0], values[1], simulated])} };
+      }
       if (method === "simulateTransaction") {
         const transaction = Buffer.from(params[0], "base64");
         if (params[1].sigVerify !== false || transaction[0] !== 1 || !transaction.subarray(1, 65).equals(Buffer.alloc(64))) {
@@ -124,7 +131,6 @@ test("fee preflight does not need a signing key and never submits a transaction"
   assert.match(apply.stderr, /read-only/);
   const unsigned = { ...feeEnv, SOLANA_UPGRADE_AUTHORITY: authority };
   assert.match(run("update-kitchen-fee", ["--prepare", "--preflight"], unsigned).stderr, /cannot be combined/);
-  assert.match(run("update-kitchen-fee", [], { ...unsigned, DRY_RUN: "true" }).stderr, /SOLANA_UPGRADE_AUTHORITY.*--preflight/);
   assert.match(run("update-kitchen-fee", [], feeEnv).stderr, /DRY_RUN must be true or false/);
   assert.match(run("update-kitchen-fee", ["--preflight"], {
     ...unsigned, SOLANA_DEPLOYER_PRIVATE_KEY: "not-a-key",
@@ -134,10 +140,35 @@ test("fee preflight does not need a signing key and never submits a transaction"
   const legacyDryRun = run("update-kitchen-fee", [], { ...signerEnv, DRY_RUN: "true" }, rpc(values));
   assert.equal(legacyDryRun.status, 0, legacyDryRun.stderr);
   assert.match(legacyDryRun.stdout, /"apply":false,"status":"simulated"/);
-  const legacyApply = run("update-kitchen-fee", [], { ...signerEnv, DRY_RUN: "false" },
-    rpc([values[0], values[1], simulated]));
-  assert.equal(legacyApply.status, 0, legacyApply.stderr);
-  assert.match(legacyApply.stdout, /"apply":true,"status":"unchanged"/);
+  const { signReleaseManifest, sha256 } = await import(script("kitchen-release-signature"));
+  const addresses = { ...identity, clusterIndependent: true, programs: { kitchen: { programId: idl.address } } };
+  const addressFile = JSON.stringify(addresses);
+  const manifest = JSON.stringify({ ...identity, sourceTag: `kitchen-svm-v${identity.version}`, addressesSha256: sha256(addressFile),
+    artifacts: [{ name: "kitchen-idl.json", sha256: digest(idl) }, { name: "kitchen.so", sha256: sha256(image) }],
+    toolchain: { verifiableBuild: { executableHash: sha256(image) } } });
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  write("kitchen-release/addresses.json", addresses);
+  write("kitchen-release/deploy-release.json", { id: 1, commit: identity.commit,
+    assets: { "manifest.json": 1, "manifest.sig": 2, "addresses.json": 3, "kitchen.so": 4, "kitchen-idl.json": 5 } });
+  writeFileSync(join(dir, "kitchen-release/kitchen.so"), image);
+  writeFileSync(join(dir, "kitchen-release/manifest.json"), manifest);
+  writeFileSync(join(dir, "kitchen-release/manifest.sig"), signReleaseManifest(Buffer.from(manifest), privateKey.export({ format: "pem", type: "pkcs8" })));
+  const protectedApply = { ...signerEnv, DRY_RUN: "false", KITCHEN_AUTHENTICATED_RELEASE: "true",
+    SOLANA_UPGRADE_AUTHORITY: authority, KITCHEN_RELEASE_PUBLIC_KEY: publicKey.export({ format: "pem", type: "spki" }) };
+  const differentAuthority = Keypair.fromSeed(Buffer.alloc(32, 41)).publicKey.toBase58();
+  assert.match(run("update-kitchen-fee", [], { ...protectedApply, SOLANA_UPGRADE_AUTHORITY: differentAuthority }).stderr,
+    /Solana signer differs from the approved upgrade authority/);
+  const exact = run("update-kitchen-fee", [], protectedApply, rpc([values[0], values[1], simulated]));
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.match(exact.stdout, /"apply":true,"status":"unchanged"/);
+  const wrong = run("update-kitchen-fee", [], protectedApply,
+    rpc([values[0], account(loader, Buffer.concat([data, Buffer.from([1])])), simulated]));
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /installed Kitchen executable does not match the authenticated release/);
+  const stale = run("update-kitchen-fee", [], protectedApply, rpc(values, true));
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /Kitchen release, authority or fee changed before fee signing/);
+  assert.doesNotMatch(stale.stderr, /unexpected RPC|signing key/);
 });
 
 test("explorer CLI preflight performs GETs and leaves legacy verification submission intact", (t) => {
@@ -240,6 +271,8 @@ esac
 `, { mode: 0o700 });
   const explorer = (submit) => `
     const assert = require("node:assert/strict");
+    const queued = new Map();
+    const verified = new Set();
     globalThis.fetch = async (url, init) => {
       const endpoint = new URL(url);
       assert.equal(endpoint.origin, "https://api.etherscan.io");
@@ -247,7 +280,9 @@ esac
       if (${submit} && action === "verifysourcecode") {
         assert.equal(init.method, "POST");
         assert.ok(init.body.get("sourceCode"));
-        return Response.json({ status: "1", result: "offlineguid" });
+        const guid = "offlineguid" + queued.size;
+        queued.set(guid, init.body.get("contractaddress"));
+        return Response.json({ status: "1", result: guid });
       }
       assert.equal(init.method ?? "GET", "GET");
       assert.equal(init.body, undefined);
@@ -255,9 +290,15 @@ esac
         const result = endpoint.searchParams.get("contractaddresses").split(",").map((contractAddress) => ({ contractAddress, creationBytecode: "0x6001" }));
         return Response.json({ status: "1", result });
       }
-      if (action === "getabi") return Response.json({ status: "0", result: "Contract source code not verified" });
+      if (action === "getabi") {
+        return Response.json(verified.has(endpoint.searchParams.get("address"))
+          ? { status: "1", result: "[]" }
+          : { status: "0", result: "Contract source code not verified" });
+      }
       if (${submit} && action === "checkverifystatus") {
-        assert.equal(endpoint.searchParams.get("guid"), "offlineguid");
+        const address = queued.get(endpoint.searchParams.get("guid"));
+        assert.ok(address);
+        verified.add(address);
         return Response.json({ status: "1", result: "Pass - Verified" });
       }
       throw new Error("unexpected explorer action: " + action);
@@ -291,18 +332,23 @@ test("explorer workflow checks out only the validated Kitchen release tag", () =
   assert.match(steps.at(-1).run, /evm-verify-kitchen\.mjs --preflight /);
 });
 
-test("fee workflow only prepares metadata and runs unsigned preflight", () => {
+test("fee preflight job only prepares metadata and runs unsigned simulation", () => {
   const workflow = load(readFileSync(join(root, ".github/workflows/update-kitchen-fee.yml"), "utf8"));
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.match(workflow.jobs.preflight.if, /^github\.ref == .*default_branch/);
+  assert.match(workflow.jobs.preflight.if, /github\.ref == 'refs\/heads\/main'/);
   const calls = workflow.jobs.preflight.steps.filter(({ run }) => run?.includes("update-kitchen-fee.mjs"));
   assert.deepEqual(calls.map(({ run }) => run), [
     "node .github/scripts/update-kitchen-fee.mjs --prepare",
     "node .github/scripts/update-kitchen-fee.mjs --preflight",
   ]);
-  assert.deepEqual(calls[0].env, { GH_TOKEN: "${{ github.token }}" });
+  assert.deepEqual(calls[0].env, {
+    GH_TOKEN: "${{ github.token }}", KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
+    KITCHEN_AUTHENTICATED_RELEASE: "true",
+  });
   assert.deepEqual(calls[1].env, {
     DRY_RUN: "true",
+    KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
+    KITCHEN_AUTHENTICATED_RELEASE: "true",
     ALCHEMY_API_KEY: "${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}",
     SOLANA_UPGRADE_AUTHORITY: "${{ inputs.solana_upgrade_authority }}",
   });

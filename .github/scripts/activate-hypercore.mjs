@@ -1,11 +1,13 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
+  BaseError,
   createPublicClient,
   createTestClient,
   createWalletClient,
   getAddress,
   http,
+  isHash,
   keccak256,
   parseAbi,
   parseAbiItem,
@@ -60,6 +62,7 @@ export async function activate({
   info,
   dryRun,
   preflight = false,
+  readOnly = false,
   report,
   wait,
   pollAttempts = 24,
@@ -67,12 +70,13 @@ export async function activate({
   if (preflight && !dryRun) throw Error("PREFLIGHT requires DRY_RUN=true");
 
   const {
+    chain,
     usdc,
     depositWallet,
     implementationCodeKeccak,
     fromBlock: checkpoint,
     chainId,
-  } = networkConfig(network);
+  } = network;
   const firstBlock = BigInt(checkpoint);
   const read = (address, functionName, args = []) =>
     client.readContract({ address, abi: ABI, functionName, args });
@@ -83,12 +87,12 @@ export async function activate({
     return response.role;
   };
   if ((await client.getChainId()) !== chainId)
-    throw Error(`Wrong chain: expected ${network} (${chainId})`);
-  if (getAddress(wallet.account.address) !== DEPLOYER)
+    throw Error(`Wrong chain: expected ${chain} (${chainId})`);
+  if (!readOnly && getAddress(wallet.account.address) !== DEPLOYER)
     throw Error("Signer is not the Sauce deployer");
   if ((await role()) === "user") {
     report({ status: "already-active", depositSkipped: true });
-    return;
+    return "already-active";
   }
   const implementationSlot = await client.getStorageAt({
     address: depositWallet,
@@ -119,21 +123,21 @@ export async function activate({
     depositWallet,
     firstBlock,
     latest,
-    preflight,
+    preflight: readOnly || preflight || !dryRun,
     wait,
     report,
   });
   if (deposits.length) {
-    report({
-      status: "prior-deposit-found",
-      transactionHash: deposits.at(-1).transactionHash,
-    });
+    const { transactionHash } = deposits.at(-1);
+    if (typeof transactionHash !== "string" || !isHash(transactionHash))
+      throw Error("Prior deposit has an invalid transaction hash");
+    report({ status: "prior-deposit-found", transactionHash });
     if ((await role()) !== "user")
       throw Error(
         "Prior deposit exists but Core is not active; reconcile it before another deposit",
       );
     report({ status: "already-active", depositSkipped: true });
-    return;
+    return "already-active";
   }
   const balance = await read(usdc, "balanceOf", [DEPLOYER]);
   const remainingBudget = depositBudget(balance, fee);
@@ -156,7 +160,7 @@ export async function activate({
       "Insufficient HYPE for the bounded approval and deposit gas budget",
     );
   report({
-    status: "preflight",
+    status: readOnly ? "ready" : "preflight",
     dryRun,
     amountUsdc: "2",
     balanceUsdcBaseUnits: balance.toString(),
@@ -165,6 +169,7 @@ export async function activate({
     forwardingFeeCoreUnits: fee.toString(),
     implementation,
   });
+  if (readOnly) return "ready";
   const submit = transactionSubmitter({
     client,
     wallet,
@@ -180,7 +185,7 @@ export async function activate({
   if ((await role()) === "user") {
     await submit(usdc, "approve", [depositWallet, 0n]);
     report({ status: "already-active", depositSkipped: true });
-    return;
+    return "already-active";
   }
   const transactionHash = await submit(depositWallet, "deposit", [
     AMOUNT,
@@ -200,7 +205,7 @@ export async function activate({
       coreActivationVerified: false,
       note: "Approval and deposit passed on an Anvil fork; HyperCore is not executed by Anvil.",
     });
-    return;
+    return "dry-run-passed";
   }
   await confirmActivation({
     info,
@@ -317,7 +322,10 @@ export async function depositHistory({
           error.code === -32005 ||
           /rate limit|\b429\b/i.test(error.details ?? error.message ?? "");
         const delay = HISTORY_BACKOFF_MS[attempt];
-        if (!rateLimited || delay === undefined) throw error;
+        if (!rateLimited || delay === undefined)
+          throw Error(`Cannot read deposit history for blocks ${fromBlock}-${toBlock}`, {
+            cause: error,
+          });
         report({
           status: "history-rate-limited",
           fromBlock: fromBlock.toString(),
@@ -369,21 +377,27 @@ export async function confirmActivation({
 }
 
 async function main() {
+  const [mode, ...extra] = process.argv.slice(2);
+  if ((mode && mode !== "--preflight") || extra.length)
+    throw Error("Usage: activate-hypercore.mjs [--preflight]");
+  const readOnly = mode === "--preflight";
   const network = networkConfig(process.env.CHAIN);
   const dryRun = process.env.DRY_RUN;
   if (!["true", "false"].includes(dryRun))
     throw Error("DRY_RUN must be true or false");
   const rehearsal = dryRun === "true";
+  if (readOnly && rehearsal)
+    throw Error("--preflight requires DRY_RUN=false");
   const preflight = process.env.PREFLIGHT === "true";
   if (preflight && !rehearsal) throw Error("PREFLIGHT requires DRY_RUN=true");
-  if (!rehearsal && !process.env.ALCHEMY_API_KEY)
+  if (!rehearsal && !process.env.ALCHEMY_API_KEY?.trim())
     throw Error("Missing ALCHEMY_API_KEY");
   const rpc = rehearsal
     ? "http://127.0.0.1:8545"
     : `https://${network.rpcHost}/v2/${process.env.ALCHEMY_API_KEY}`;
   const transport = http(rpc, {
     retryCount: 0,
-    ...(preflight && { timeout: PREFLIGHT_RPC_TIMEOUT_MS }),
+    ...((preflight || !rehearsal) && { timeout: PREFLIGHT_RPC_TIMEOUT_MS }),
   });
   const client = createPublicClient({ transport });
   let account = DEPLOYER;
@@ -394,7 +408,7 @@ async function main() {
     await createTestClient({ mode: "anvil", transport }).impersonateAccount({
       address: DEPLOYER,
     });
-  } else {
+  } else if (!readOnly) {
     if (!process.env.EVM_DEPLOYER_PRIVATE_KEY)
       throw Error("Missing GitHub deployer secret");
     account = privateKeyToAccount(process.env.EVM_DEPLOYER_PRIVATE_KEY);
@@ -422,12 +436,15 @@ async function main() {
         `- ${JSON.stringify(record)}\n`,
       );
   };
-  await activate({
-    network: network.chain,
+  const status = await activate({
+    network,
     client,
-    wallet: createWalletClient({ account, transport, chain: null }),
+    wallet: readOnly
+      ? undefined
+      : createWalletClient({ account, transport, chain: null }),
     dryRun: rehearsal,
     preflight,
+    readOnly,
     report,
     wait: (milliseconds) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -439,16 +456,22 @@ async function main() {
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) throw Error(`HyperCore info HTTP ${response.status}`);
-      return response.json();
+      return response.json().catch(() => {
+        throw Error("Invalid HyperCore info response");
+      });
     },
   });
+  if ((readOnly || preflight) && process.env.GITHUB_OUTPUT)
+    appendFileSync(process.env.GITHUB_OUTPUT, `status=${status}\n`);
 }
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   main().catch((error) => {
-    let message = error.shortMessage ?? error.message;
+    let message = error instanceof BaseError
+      ? "Activation RPC or signer request failed; reconcile any submitted transaction before retrying."
+      : error.message;
     if (process.env.ALCHEMY_API_KEY)
       message = message.replaceAll(process.env.ALCHEMY_API_KEY, "[REDACTED]");
     console.error(

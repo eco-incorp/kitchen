@@ -1,6 +1,8 @@
 import {
   parseAbi,
   isAddressEqual,
+  isAddress,
+  zeroAddress,
   encodeFunctionData,
   serializeTransaction,
   size,
@@ -31,12 +33,13 @@ export async function updateEvmFee({
   if (!code || code === "0x")
     throw new Error("Kitchen is not deployed on this chain");
   const contract = { address: kitchen, abi: ABI };
-  const owner = await client.readContract({
-    ...contract,
-    functionName: "owner",
-  });
-  if (!isAddressEqual(owner, authority))
-    throw new Error("signer is not the Kitchen owner");
+  const readOwner = () => client.readContract({ ...contract, functionName: "owner" });
+  const owner = await readOwner();
+  if (!isAddress(owner) || isAddressEqual(owner, zeroAddress))
+    throw new Error("Kitchen has no valid fee owner");
+  if (authority && !isAddressEqual(owner, authority))
+    throw new Error("approved authority is not the Kitchen owner");
+  authority = owner;
   const previous = await client.readContract({
     ...contract,
     functionName: "executionFee",
@@ -104,6 +107,9 @@ export async function updateEvmFee({
       gas: gas.toString(),
       requiredBalance: requiredBalance.toString(),
     };
+  if (!isAddressEqual(await readOwner(), authority) ||
+      await client.readContract({ ...contract, functionName: "executionFee" }) !== previous)
+    throw new Error("Kitchen owner or fee changed before fee signing");
   assertFreshQuote(quote);
   if (!wallet?.account || !isAddressEqual(wallet.account.address, authority))
     throw new Error("wallet authority mismatch");
