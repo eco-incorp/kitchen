@@ -10,7 +10,7 @@ import {
   isAddressEqual,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
 import { rpcUrl } from "./chain-rpc.mjs";
 import { feeQuote, nativeFee } from "./kitchen-fee-quote.mjs";
@@ -23,6 +23,7 @@ async function main() {
     FEE_USD: usd,
     KITCHEN_VERSION: releaseVersion,
     DRY_RUN: dryRun,
+    SOLANA_UPGRADE_AUTHORITY: publicAuthority,
   } = process.env;
   const table = json(".github/chains.json");
   const family = Object.hasOwn(table.evm, name)
@@ -32,8 +33,21 @@ async function main() {
       : undefined;
   if (!family)
     throw new Error("select a configured EVM network or Solana cluster");
-  if (!["true", "false"].includes(dryRun))
+  const args = process.argv.slice(2);
+  const prepare = args.includes("--prepare");
+  const preflight = args.includes("--preflight");
+  if (prepare && preflight)
+    throw new Error("--prepare and --preflight cannot be combined");
+  if (args.length > 1 || (args.length && !prepare && !preflight))
+    throw new Error("Expected --prepare, --preflight, or no option");
+  if (preflight && dryRun !== undefined && dryRun !== "true")
+    throw new Error("Fee preflight is read-only; DRY_RUN must be true when set");
+  if (!preflight && !(prepare && dryRun === undefined) && !["true", "false"].includes(dryRun))
     throw new Error("DRY_RUN must be true or false");
+  if (publicAuthority && (!preflight || family !== "svm"))
+    throw new Error("SOLANA_UPGRADE_AUTHORITY is only supported for Solana with --preflight");
+  if (preflight && (process.env.EVM_DEPLOYER_PRIVATE_KEY || process.env.SOLANA_DEPLOYER_PRIVATE_KEY))
+    throw new Error("Fee preflight does not accept deployer signing keys");
   version(releaseVersion);
   const chain = table[family][name];
   rpcUrl(chain, "validate-endpoint");
@@ -41,7 +55,7 @@ async function main() {
   nativeFee(usd, "1", decimals);
   const packageName = `kitchen-${family}`;
   const files = family === "svm" ? ["kitchen-idl.json"] : [];
-  if (process.argv.includes("--prepare")) {
+  if (prepare) {
     mkdirSync("kitchen-release", { recursive: true });
     execFileSync(
       "gh",
@@ -78,13 +92,15 @@ async function main() {
     releaseVersion,
     files,
   );
-  const rpc = rpcUrl(chain, process.env.ALCHEMY_API_KEY);
-  const apply = dryRun === "false";
+  const key = process.env.ALCHEMY_API_KEY;
+  const rpc = rpcUrl(chain, preflight ? key?.trim() : key);
+  const apply = !preflight && dryRun === "false";
   const target = resolveFeeAuthority({
     family,
     addresses,
     releaseVersion,
     apply,
+    preflight,
   });
   const quote = await feeQuote({ usd, name, chain, family, decimals });
   const record = (result) => {
@@ -98,7 +114,7 @@ async function main() {
       `${JSON.stringify(report, null, 2)}\n`,
     );
     console.log(JSON.stringify(report));
-    if (process.env.GITHUB_STEP_SUMMARY)
+    if (!preflight && process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
         `\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`,
@@ -128,6 +144,7 @@ export function resolveFeeAuthority({
   addresses,
   releaseVersion,
   apply,
+  preflight = false,
   env = process.env,
   root = ".",
 }) {
@@ -135,6 +152,16 @@ export function resolveFeeAuthority({
     const idl = json(join(root, "kitchen-release/kitchen-idl.json"));
     if (idl.address !== addresses.programs?.kitchen?.programId)
       throw new Error("Kitchen IDL address differs from the release");
+    if (preflight) {
+      const value = env.SOLANA_UPGRADE_AUTHORITY;
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value ?? ""))
+        throw new Error("SOLANA_UPGRADE_AUTHORITY must be a Solana public key");
+      const publicKey = new PublicKey(value);
+      if (publicKey.toBase58() !== value || publicKey.equals(PublicKey.default))
+        throw new Error("SOLANA_UPGRADE_AUTHORITY must be a nonzero canonical Solana public key");
+
+      return { idl, authority: { publicKey } };
+    }
     let secret;
     try {
       secret = JSON.parse(env.SOLANA_DEPLOYER_PRIVATE_KEY ?? "null");
@@ -235,17 +262,18 @@ if (process.argv[1] && realpathSync(new URL(import.meta.url)) === realpathSync(p
   main().catch((error) => {
     // Provider errors may contain authenticated URLs or serialized requests.
     let message = error.shortMessage ?? error.message ?? "unknown error";
-    for (const name of [
-      "ALCHEMY_API_KEY",
-      "EVM_DEPLOYER_PRIVATE_KEY",
-      "SOLANA_DEPLOYER_PRIVATE_KEY",
+    for (const key of [
+      process.env.ALCHEMY_API_KEY?.trim(),
+      process.env.EVM_DEPLOYER_PRIVATE_KEY,
+      process.env.SOLANA_DEPLOYER_PRIVATE_KEY,
     ]) {
-      if (process.env[name])
-        message = message.replaceAll(process.env[name], "[REDACTED]");
+      if (key) message = message.replaceAll(key, "[REDACTED]");
     }
-    console.error(`Fee update failed: ${message}`);
-    console.error(
-      "If submission started, inspect the recorded transaction and current on-chain fee before retrying.",
-    );
+    const preflight = process.argv.includes("--preflight");
+    console.error(`Fee ${preflight ? "preflight" : "update"} failed: ${message}`);
+    if (!preflight && process.env.DRY_RUN === "false")
+      console.error(
+        "If submission started, inspect the recorded transaction and current on-chain fee before retrying.",
+      );
     process.exitCode = 1;
   });

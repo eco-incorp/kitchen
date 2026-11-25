@@ -1,0 +1,73 @@
+name: Kitchen EVM release preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Approved baseline version (latest reachable Kitchen EVM release, without the tag prefix)
+        type: string
+        required: true
+      plan_only:
+        description: Compute the candidate version without building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_PACKAGE: kitchen-evm
+      FOUNDRY_VERSION: v1.5.1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/check-tree.mjs
+      - name: Install analyzer and address dependencies
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund @semantic-release/commit-analyzer @semantic-release/release-notes-generator semver@7.7.2 @noble/hashes@2.4.0
+      - name: Plan from the approved tag
+        id: plan
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          PLAN=$(node .github/scripts/kitchen-release-preflight.mjs plan "$BASELINE")
+          jq -r '"version=\(.version // "")\ncommit=\(.commit)"' <<< "$PLAN" >> "$GITHUB_OUTPUT"
+          jq -r '"Baseline: \(.baseline) | Candidate: \(.version // "none") | Commit: \(.commit)"' <<< "$PLAN"
+      - name: Initialize public dependencies
+        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+        run: git submodule update --init
+      - uses: foundry-rs/foundry-toolchain@v1
+        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          cache: false
+      - name: Build and validate local release files
+        if: ${{ !inputs.plan_only && steps.plan.outputs.version != '' }}
+        working-directory: evm
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          forge build src/Pot.sol
+          node script/generate-kitchen-pot-profile.mjs --check
+          forge build --sizes src/Kitchen.sol src/KitchenProxy.sol src/Pot.sol src/Router.sol
+          forge test
+          forge test --isolate --match-contract '^KitchenCreate3LifecycleTest$'
+          STAGE="$RUNNER_TEMP/kitchen-evm-preflight"
+          mkdir "$STAGE"
+          node ../.github/scripts/v12-evm-abis.mjs out "$STAGE/abis.json"
+          cp release-artifacts/pot-profile.json "$STAGE/pot-profile.json"
+          node ../.github/scripts/kitchen-release-preflight.mjs assemble "$STAGE"
+          cat "$STAGE/manifest.json"

@@ -15,6 +15,12 @@ import { privateKeyToAccount } from "viem/accounts";
 export const DEPLOYER = "0x6Ab56944462222A2405ffb87d01A29e37890abC3";
 export const SYSTEM_ADDRESS = "0x2000000000000000000000000000000000000000";
 export const AMOUNT = 2_000_000n;
+const HISTORY_WINDOW = 100n;
+const HISTORY_PACING_MS = 2_000;
+const HISTORY_BACKOFF_MS = [10_000, 20_000, 40_000];
+const PREFLIGHT_RPC_TIMEOUT_MS = 10_000;
+// Reserve five minutes of the 15-minute job for setup and the local rehearsal.
+const PREFLIGHT_HISTORY_BUDGET_MS = 600_000n;
 const IMPLEMENTATION_SLOT =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 const ABI = parseAbi([
@@ -53,10 +59,13 @@ export async function activate({
   wallet,
   info,
   dryRun,
+  preflight = false,
   report,
   wait,
   pollAttempts = 24,
 }) {
+  if (preflight && !dryRun) throw Error("PREFLIGHT requires DRY_RUN=true");
+
   const {
     usdc,
     depositWallet,
@@ -110,6 +119,7 @@ export async function activate({
     depositWallet,
     firstBlock,
     latest,
+    preflight,
     wait,
     report,
   });
@@ -250,17 +260,45 @@ export async function depositHistory({
   depositWallet,
   firstBlock,
   latest,
+  preflight = false,
   wait,
   report,
 }) {
+  if (preflight) {
+    const windows = (latest - firstBlock) / HISTORY_WINDOW + 1n;
+    const minimumPacingMs = (windows - 1n) * BigInt(HISTORY_PACING_MS);
+    const worstCaseWindowMs =
+      (HISTORY_BACKOFF_MS.length + 1) * PREFLIGHT_RPC_TIMEOUT_MS +
+      HISTORY_BACKOFF_MS.reduce((sum, delay) => sum + delay, 0);
+    const projectedWorstCaseMs =
+      minimumPacingMs + windows * BigInt(worstCaseWindowMs);
+    report({
+      status: "deposit-history-preflight-estimate",
+      windows: windows.toString(),
+      minimumPacingMs: minimumPacingMs.toString(),
+      projectedWorstCaseMs: projectedWorstCaseMs.toString(),
+      budgetMs: PREFLIGHT_HISTORY_BUDGET_MS.toString(),
+    });
+    if (projectedWorstCaseMs > PREFLIGHT_HISTORY_BUDGET_MS) {
+      throw Error(
+        `Preflight cannot prove deposit-history absence: ${windows} windows project ${projectedWorstCaseMs} ms against a ${PREFLIGHT_HISTORY_BUDGET_MS} ms scan budget. Ask the activation owner to run the complete unbounded local rehearsal (DRY_RUN=true without PREFLIGHT) or review a checkpoint backed by complete prior history. Do not skip blocks.`,
+      );
+    }
+  }
+
   report({
     status: "checking-deposit-history",
     fromBlock: firstBlock.toString(),
     toBlock: latest.toString(),
   });
-  for (let fromBlock = firstBlock; fromBlock <= latest; fromBlock += 100n) {
-    const toBlock = fromBlock + 99n < latest ? fromBlock + 99n : latest;
-    if (fromBlock !== firstBlock) await wait(2_000);
+  for (
+    let fromBlock = firstBlock;
+    fromBlock <= latest;
+    fromBlock += HISTORY_WINDOW
+  ) {
+    const windowEnd = fromBlock + HISTORY_WINDOW - 1n;
+    const toBlock = windowEnd < latest ? windowEnd : latest;
+    if (fromBlock !== firstBlock) await wait(HISTORY_PACING_MS);
     for (let attempt = 0; ; attempt++) {
       try {
         const deposits = await client.getLogs({
@@ -278,8 +316,8 @@ export async function depositHistory({
         const rateLimited =
           error.code === -32005 ||
           /rate limit|\b429\b/i.test(error.details ?? error.message ?? "");
-        if (!rateLimited || attempt >= 3) throw error;
-        const delay = 10_000 * 2 ** attempt;
+        const delay = HISTORY_BACKOFF_MS[attempt];
+        if (!rateLimited || delay === undefined) throw error;
         report({
           status: "history-rate-limited",
           fromBlock: fromBlock.toString(),
@@ -336,6 +374,8 @@ async function main() {
   if (!["true", "false"].includes(dryRun))
     throw Error("DRY_RUN must be true or false");
   const rehearsal = dryRun === "true";
+  const preflight = process.env.PREFLIGHT === "true";
+  if (preflight && !rehearsal) throw Error("PREFLIGHT requires DRY_RUN=true");
   if (!rehearsal && !process.env.ALCHEMY_API_KEY)
     throw Error("Missing ALCHEMY_API_KEY");
   const rpc = rehearsal
@@ -343,6 +383,7 @@ async function main() {
     : `https://${network.rpcHost}/v2/${process.env.ALCHEMY_API_KEY}`;
   const transport = http(rpc, {
     retryCount: 0,
+    ...(preflight && { timeout: PREFLIGHT_RPC_TIMEOUT_MS }),
   });
   const client = createPublicClient({ transport });
   let account = DEPLOYER;
@@ -386,6 +427,7 @@ async function main() {
     client,
     wallet: createWalletClient({ account, transport, chain: null }),
     dryRun: rehearsal,
+    preflight,
     report,
     wait: (milliseconds) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds)),

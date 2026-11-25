@@ -3,7 +3,7 @@ import { appendFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { arg, json, validateRelease, version } from "./release-artifacts.mjs";
+import { fetchRelease, json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
 
 const api = "https://api.etherscan.io/v2/api";
 const blockscout = new Map([
@@ -144,7 +144,7 @@ function prepareContract(name, address, artifact, creation, root) {
 function explorerFor(chainId, key) {
   const host = blockscout.get(chainId);
   if (host) return { host, endpoint: `${host}/api`, params: {} };
-  if (!key) throw new Error("Set the ETHERSCAN_API_KEY repository secret");
+  if (!key) throw new Error("ETHERSCAN_API_KEY is required for this explorer");
 
   return { endpoint: api, params: { chainid: String(chainId), apikey: key } };
 }
@@ -208,6 +208,13 @@ async function verifiedAbi(explorer, request, pause, address) {
   throw new Error(`Explorer ABI lookup exhausted attempts for ${address}`);
 }
 
+async function isPublished(explorer, request, pause, address) {
+  // Blockscout's getabi can resolve an implementation or a bytecode twin.
+  return explorer.host
+    ? (await readBlockscoutContract(explorer, address, request, pause)).is_verified === true
+    : await verifiedAbi(explorer, request, pause, address);
+}
+
 async function submitVerification(explorer, request, pause, contract) {
   // The Etherscan API documents the corrected spelling. Its legacy client also sends the typo.
   const body = explorer.host ? contract : { ...contract, constructorArguements: contract.constructorArguments };
@@ -229,10 +236,7 @@ export async function verifySources(explorer, contracts, { request = fetch, paus
   const pending = [];
   for (const contract of contracts) {
     const address = contract.contractaddress;
-    // Blockscout's getabi can resolve an implementation or a bytecode twin.
-    const published = explorer.host
-      ? (await readBlockscoutContract(explorer, address, request, pause)).is_verified === true
-      : await verifiedAbi(explorer, request, pause, address);
+    const published = await isPublished(explorer, request, pause, address);
     if (published) {
       verified(contract);
       continue;
@@ -260,46 +264,129 @@ export async function verifySources(explorer, contracts, { request = fetch, paus
   }
 }
 
-function summarize(message) {
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${message}\n`);
+const recordFields = new Set([
+  "package", "version", "chain", "chainId", "smokeTested", "abisSha256",
+  "router", "implementation", "kitchen", "verificationPot",
+]);
+
+function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion, chain, chainId, pot, sanitized) {
+  const record = json(join(dir, recordName));
+  if (!record || (sanitized && Object.keys(record).some((field) => !recordFields.has(field)))) {
+    throw new Error("Deployment record is not Kitchen-only");
+  }
+
+  const targets = stackTargets(record, releaseVersion, chain, chainId);
+  if (sanitized) {
+    const releaseContracts = { Router: "router", Kitchen: "kitchenImplementation", KitchenProxy: "kitchen" };
+    for (const [name, address] of targets) {
+      const released = addresses.contracts?.[releaseContracts[name]]?.address;
+      if (!isAddress(released) || released.toLowerCase() !== address.toLowerCase()) {
+        throw new Error(`${name} address in deployment record does not match the release`);
+      }
+    }
+  }
+  if (record.abisSha256 !== manifest.abis.sha256) throw new Error("Deployment record does not match released abis.json");
+  if ((sanitized || record.verificationPot)
+      && (!isAddress(record.verificationPot) || record.verificationPot.toLowerCase() !== pot.toLowerCase())) {
+    throw new Error("Requested Pot does not match the deployment record");
+  }
+  targets.push(["Pot", pot]);
+
+  if (sanitized && (targets.some(([, address]) => /^0x0{40}$/i.test(address))
+      || new Set(targets.map(([, address]) => address.toLowerCase())).size !== targets.length)) {
+    throw new Error("Deployment record requires distinct nonzero addresses");
+  }
+
+  return targets;
+}
+
+function parseOptions(args) {
+  const switches = ["--prepare-release", "--preflight"];
+  const fields = ["--version", "--chain", "--dir", "--root", "--pot"];
+  const options = new Map();
+
+  for (let i = 0; i < args.length; i++) {
+    const name = args[i];
+    const toggle = switches.includes(name);
+    if (!toggle && !fields.includes(name)) throw new Error("Unexpected option or positional argument");
+    if (options.has(name)) throw new Error(`Duplicate ${name}`);
+    const value = toggle ? true : args[++i];
+    if (!toggle && (!value?.trim() || value.trimStart().startsWith("-"))) throw new Error(`missing ${name}`);
+    options.set(name, value);
+  }
+
+  return options;
 }
 
 async function main() {
-  const releaseVersion = version(arg("version"));
-  const chain = arg("chain");
-  const dir = arg("dir");
-  const root = arg("root");
-  const pot = arg("pot");
+  const options = parseOptions(process.argv.slice(2));
+  const required = (name) => {
+    const value = options.get(name);
+    if (value === undefined) throw new Error(`missing ${name}`);
+    return value;
+  };
+  const releaseVersion = version(required("--version"));
+  const chain = required("--chain");
+  const dir = required("--dir");
+  const pot = required("--pot");
   if (!isAddress(pot)) throw new Error("Invalid --pot address");
+
+  const prepareRelease = options.has("--prepare-release");
+  const preflight = options.has("--preflight");
+  if (prepareRelease && preflight) throw new Error("--prepare-release and --preflight cannot be combined");
+  const root = prepareRelease ? undefined : required("--root");
 
   const networks = json(new URL("../chains.json", import.meta.url)).evm;
   const network = Object.hasOwn(networks, chain) ? networks[chain] : undefined;
   if (!network) throw new Error(`Unknown EVM chain: ${chain}`);
 
-  const { manifest } = validateRelease(dir, "kitchen-evm", releaseVersion, ["abis.json"]);
-  const source = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  if (source !== manifest.commit) throw new Error("Source checkout does not match the release manifest commit");
+  const recordName = `deployment-kitchen-${chain}.json`;
+  if (prepareRelease) {
+    if (!process.env.GH_TOKEN?.trim()) throw new Error("GH_TOKEN is required to read Kitchen release assets");
+    const release = fetchRelease("kitchen-evm", releaseVersion, dir);
+    execFileSync("gh", ["release", "download", `kitchen-evm-v${releaseVersion}`,
+      "--repo", KITCHEN_REPO, "--dir", dir, "--pattern", recordName], { stdio: "inherit" });
+    recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, true);
 
-  const record = json(join(dir, `deployment-kitchen-${chain}.json`));
-  const targets = stackTargets(record, releaseVersion, chain, network.id);
-  if (record.abisSha256 !== manifest.abis.sha256) throw new Error("Deployment record does not match released abis.json");
-  if (record.verificationPot && record.verificationPot.toLowerCase() !== pot.toLowerCase()) {
-    throw new Error("Requested Pot does not match the deployment record");
+    return;
   }
-  targets.push(["Pot", pot]);
+
+  const release = validateRelease(dir, "kitchen-evm", releaseVersion, ["abis.json"]);
+  const targets = recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, preflight);
+  const source = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (source !== release.manifest.commit) throw new Error("Source checkout does not match the release manifest commit");
 
   const { contracts } = json(join(dir, "abis.json"));
-  const explorer = explorerFor(network.id, process.env.ETHERSCAN_API_KEY);
+  const key = process.env.ETHERSCAN_API_KEY;
+  const explorer = explorerFor(network.id, preflight ? key?.trim() : key);
   const creation = explorer.host
     ? await blockscoutCreation(explorer, targets)
     : await loadCreation(targets, network.id, explorer.params.apikey);
   const prepared = targets.map(([name, address]) =>
     prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
-  await verifySources(explorer, prepared, { verified: ({ contractname, contractaddress }) => {
-    const message = `${contractname} \`${contractaddress}\` verified on chain ${network.id}`;
-    console.log(message);
-    summarize(message);
-  } });
+
+  if (!preflight) {
+    await verifySources(explorer, prepared, { verified: ({ contractname, contractaddress }) => {
+      const message = `${contractname} \`${contractaddress}\` verified on chain ${network.id}`;
+      console.log(message);
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${message}\n`);
+    } });
+
+    return;
+  }
+
+  for (const { contractaddress, contractname, compilerversion } of prepared) {
+    const published = await isPublished(explorer, fetch, delay, contractaddress);
+    console.log(`${contractname} ${contractaddress} on chain ${network.id}: ${published ? "already verified" : "not verified"}; preflight passed (${compilerversion})`);
+  }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main().catch((error) => {
+    let message = error.message;
+    const key = process.env.ETHERSCAN_API_KEY?.trim();
+    if (key) message = message.replaceAll(key, "[REDACTED]");
+    console.error(`Explorer check failed: ${message}`);
+    process.exitCode = 1;
+  });
+}

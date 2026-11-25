@@ -16,26 +16,17 @@ Kitchen, not external CreateX, deploys the Pot's fixed proxy. The Pot constructo
 
 `routerAddressing: content` identifies the content scheme. Historical releases without this marker use the published generation salt. The first content-addressed release uses a new address even when it has unchanged bytes. Historical assets and deployed contracts are not rewritten.
 
-## Kitchen explorer verification
+## Kitchen explorer verification preflight
 
-Non-dry-run EVM Kitchen deployments queue explorer verification
-after publishing the smoke-tested deployment record and minting the representative Pot. If the
-mint fails, the smoke-tested record and any previously recorded Pot address are retained. Rerun
-deployment to retry the mint. Automatic verification reads an immutable record from its triggering
-deploy run; manual verification reads the latest smoke-tested record on the release. The separate
-verification workflow reports its own result and does not use the deployer key.
+The manual workflow checks a named Kitchen release and its smoke-tested deployment record.
+Supply the release version, the chain key from `.github/chains.json`, and the representative Pot
+address. The preflight binds the named tag to the release manifest commit and checks the
+deployment record against the release addresses. It checks Router, Kitchen implementation,
+KitchenProxy, and Pot against tagged Kitchen source and public creation data. The proxy's
+constructor arguments come from its original deployment, not its current implementation slot.
 
-To backfill or retry manually, supply the Kitchen release version, the chain key from
-`.github/chains.json`, and a deployed Pot address for that release. The workflow verifies Router,
-Kitchen implementation, KitchenProxy, and Pot using tagged source and actual creation data.
-The proxy's constructor args are from its original
-deployment, not the current ERC1967 implementation slot.
-
-The deploy job mints one unfunded private Pot for the Kitchen it just installed and records its
-address for explorer verification. The salt is derived from Pot creation bytecode, so retries and releases
-with unchanged Pot bytecode reuse the same address. This step does not redeploy old releases.
-Publication is limited to approved Kitchen sources and imports, excluding the execution engine.
-
-Set the repository secret `ETHERSCAN_API_KEY` for Etherscan V2 creation lookup and verification.
-Ink mainnet and Arc testnet use their Blockscout instances. Pending verification requests are
-polled by GUID. Explorer failures leave the deployed contracts available.
+The preflight does not submit source or mutate deployment records. It needs the release and its
+record in this repository; historical snapshots are not a substitute. For Etherscan V2 lookups,
+configure `KITCHEN_PREFLIGHT_ETHERSCAN_API_KEY` only in `kitchen-evm-verification-preflight`.
+Do not set it at the repository or organization level.
+Ink mainnet and Arc testnet use their Blockscout instances.

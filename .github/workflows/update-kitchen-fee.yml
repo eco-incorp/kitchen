@@ -1,0 +1,67 @@
+name: Kitchen fee preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: EVM network or Solana cluster key from .github/chains.json
+        type: string
+        required: true
+      fee_usd:
+        description: USD per cook (decimal; zero skips the market quote)
+        type: string
+        required: true
+        default: "1"
+      kitchen_version:
+        description: Kitchen release version without a v prefix
+        type: string
+        required: true
+      solana_upgrade_authority:
+        description: Current public upgrade authority (required on Solana only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-non-default-branch:
+    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this preflight from the default branch" >&2
+          exit 1
+  preflight:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: kitchen-fee-preflight
+    env:
+      CHAIN: ${{ inputs.chain }}
+      FEE_USD: ${{ inputs.fee_usd }}
+      KITCHEN_VERSION: ${{ inputs.kitchen_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: foundry-rs/foundry-toolchain@v1
+        if: ${{ !startsWith(inputs.chain, 'solana-') }}
+        with:
+          cache: false
+          version: v1.5.1
+      - name: Install preflight dependencies
+        run: npm install --no-save --no-audit --no-fund --ignore-scripts viem@2.51.0 @solana/web3.js@1.98.4 @noble/hashes@2.4.0
+      - name: Read Kitchen release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/update-kitchen-fee.mjs --prepare
+      - name: Quote and simulate without signing
+        env:
+          DRY_RUN: "true"
+          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}
+          SOLANA_UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
+        run: node .github/scripts/update-kitchen-fee.mjs --preflight
