@@ -28,14 +28,13 @@ function parseJson(text, label) {
 
 export function publishKitchen(dir, notes, env = process.env, run = execFileSync) {
   const { RELEASE_PACKAGE: pkg, BASELINE: baseline, BASELINE_REF: baselineRef, VERSION: version, COMMIT: commit,
-    KITCHEN_RELEASE_TOKEN: releaseToken, KITCHEN_PACKAGES_TOKEN: packagesToken } = env;
+    GH_TOKEN: token } = env;
   if (env.PUBLISH !== 'true' || env.PLAN_ONLY !== 'false') throw new Error('Requires an explicit publish opt-in');
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Publish requires a workflow dispatch');
   if (env.GITHUB_REF !== 'refs/heads/main' || env.DEFAULT_BRANCH !== 'main' || env.GITHUB_REPOSITORY !== KITCHEN_REPO) {
     throw new Error('Publish only from default main in the Kitchen repository');
   }
-  if (!releaseToken?.trim()) throw new Error('Missing KITCHEN_RELEASE_TOKEN');
-  if (!packagesToken?.trim()) throw new Error('Missing KITCHEN_PACKAGES_TOKEN');
+  if (!token?.trim()) throw new Error('Missing job-scoped GitHub token');
   if (!env.KITCHEN_RELEASE_SIGNING_KEY?.trim()) throw new Error('Missing KITCHEN_RELEASE_SIGNING_KEY');
   if (!env.KITCHEN_RELEASE_PUBLIC_KEY?.trim()) throw new Error('Missing KITCHEN_RELEASE_PUBLIC_KEY');
 
@@ -54,7 +53,7 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
   const tagRef = `refs/tags/${tag}`;
   const git = (...args) => local('git', args);
   const gh = (...args) => run('gh', args, {
-    env: { ...childEnv, GH_TOKEN: releaseToken, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' }, encoding: 'utf8', stdio,
+    env: { ...childEnv, GH_TOKEN: token, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' }, encoding: 'utf8', stdio,
   }).trim();
   const repo = `repos/${KITCHEN_REPO}`;
   const api = `${repo}/git`;
@@ -107,7 +106,7 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
 
     const npm = (...args) => run('npm', [...args, '--userconfig', userconfig, '--globalconfig', '/dev/null',
       '--registry', registry, '--cache', join(temp, 'cache'), '--logs-max=0', '--ignore-scripts'], {
-      cwd: stage, env: { ...childEnv, NODE_AUTH_TOKEN: packagesToken }, encoding: 'utf8', stdio,
+      cwd: stage, env: { ...childEnv, NODE_AUTH_TOKEN: token }, encoding: 'utf8', stdio,
     });
     const readRegistry = (allowMissing) => {
       let output;

@@ -314,20 +314,25 @@ test('a changed compatibility plan after buffer upload never reaches activation'
   assert.deepEqual(calls, ['before upload', 'upload', 'verify buffer', 73, 'activate']);
 });
 
-test('manual compatibility reuses the unsigned deployment preflights, never accepts write inputs', () => {
+test('manual compatibility and deployment share an unsigned workflow that cannot request write access', () => {
   const workflow = file => load(readFileSync(join(__dirname, '..', '.github/workflows', `${file}.yml`), 'utf8'));
   const manual = workflow('kitchen-compatibility');
+  const preflight = workflow('kitchen-deploy-preflight');
+  const path = './.github/workflows/kitchen-deploy-preflight.yml';
   assert.deepEqual(Object.keys(manual.on), ['workflow_dispatch']);
   assert.deepEqual(manual.permissions, { contents: 'read' });
+  assert.deepEqual(Object.keys(preflight.on), ['workflow_call']);
+  assert.deepEqual(preflight.permissions, { contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(preflight.jobs), /PRIVATE_KEY|KEYPAIR|contents":"write|packages":"write|--publish-record|--apply/);
   for (const family of ['evm', 'svm']) {
     const local = workflow(`deploy-kitchen-${family}`);
-    const inputs = local.on.workflow_call.inputs;
-    assert.ok(Object.hasOwn(inputs, 'engine_version'));
-    assert.ok(!['apply', 'publish', 'record_only'].some(name => Object.hasOwn(inputs, name)));
+    assert.deepEqual(Object.keys(local.on), ['workflow_dispatch']);
+    assert.equal(local.jobs.preflight.uses, path);
+    assert.equal(local.jobs.preflight.with.family, family);
     const job = manual.jobs[family];
-    assert.equal(job.uses, `./.github/workflows/deploy-kitchen-${family}.yml`);
-    assert.equal(job.secrets, undefined);
-    assert.ok(!Object.hasOwn(job.with, 'apply'));
+    assert.equal(job.uses, path);
+    assert.equal(job.with.family, family);
+    assert.ok(!['apply_requested', 'record_only', 'deployment_signature'].some(name => Object.hasOwn(job.with, name)));
     const writes = local.jobs.apply;
     assert.equal(writes.needs, 'preflight');
     assert.match(writes.if, /inputs\.apply == true/);
@@ -335,5 +340,25 @@ test('manual compatibility reuses the unsigned deployment preflights, never acce
     const signer = writes.steps.find(step => Object.keys(step.env ?? {}).some(key => key.endsWith('PRIVATE_KEY')));
     assert.ok(Object.entries(signer.env).filter(([key]) => key.endsWith('PRIVATE_KEY'))
       .every(([, value]) => value.includes('!inputs.record_only')));
+  }
+});
+
+test('all four preflight calls pass only the optional RPC key to the family environment', () => {
+  const workflow = file => load(readFileSync(join(__dirname, '..', '.github/workflows', `${file}.yml`), 'utf8'));
+  const called = workflow('kitchen-deploy-preflight');
+  assert.deepEqual(called.on.workflow_call.secrets, { ALCHEMY_API_KEY: { required: false } });
+  assert.equal(called.jobs.rehearse.environment, "${{ format('kitchen-{0}-deploy-preflight', inputs.family) }}");
+
+  const manual = workflow('kitchen-compatibility');
+  const rpcSecret = { ALCHEMY_API_KEY: '${{ secrets.ALCHEMY_API_KEY }}' };
+  assert.deepEqual(
+    Object.values(called.jobs).flatMap(job => job.steps.filter(step => step.env?.ALCHEMY_API_KEY).map(step => step.id)),
+    ['evm-plan', 'svm-plan'],
+  );
+  for (const family of ['evm', 'svm']) {
+    assert.deepEqual(manual.jobs[family].secrets, rpcSecret);
+    assert.deepEqual(workflow(`deploy-kitchen-${family}`).jobs.preflight.secrets, rpcSecret);
+    const plan = called.jobs.rehearse.steps.find(step => step.id === `${family}-plan`);
+    assert.equal(plan.env.ALCHEMY_API_KEY, rpcSecret.ALCHEMY_API_KEY);
   }
 });

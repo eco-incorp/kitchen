@@ -17,13 +17,13 @@ for (const target of ['evm', 'svm']) {
       type: 'boolean',
       default: false,
     });
-    assert.doesNotMatch(text, /upload-artifact|download-artifact|secrets\.GITHUB_TOKEN|:\s*write\b/);
+    assert.doesNotMatch(text, /upload-artifact|download-artifact|secrets\.GITHUB_TOKEN/);
     assert.doesNotMatch(JSON.stringify(workflow.jobs.preflight), /secrets\.|"environment"|kitchen-release-publish\.mjs/);
 
     const publish = workflow.jobs.publish;
     assert.equal(publish.needs, 'preflight');
     assert.equal(publish.environment, `kitchen-${target}-release`);
-    assert.equal(publish.permissions, undefined);
+    assert.deepEqual(publish.permissions, { actions: 'read', contents: 'write', packages: 'write' });
     assert.equal(publish.concurrency['cancel-in-progress'], false);
     assert.match(publish.if, /github\.event_name == 'workflow_dispatch'/);
     assert.match(publish.if, /github\.repository == 'eco-incorp\/kitchen'/);
@@ -31,13 +31,12 @@ for (const target of ['evm', 'svm']) {
     assert.match(publish.if, /github\.ref == 'refs\/heads\/main'/);
     assert.match(publish.if, /github\.event\.repository\.default_branch == 'main'/);
     assert.match(publish.if, /needs\.preflight\.outputs\.version != ''/);
-    for (const name of ['KITCHEN_RELEASE_TOKEN', 'KITCHEN_PACKAGES_TOKEN']) {
-      assert.equal(publish.steps[0].env[name], `\${{ secrets.${name} }}`);
-      assert.ok(publish.steps[0].run.includes(`$${name} =~ [^[:space:]]`));
-      assert.equal(publish.steps.at(-1).env[name], `\${{ secrets.${name} }}`);
-    }
-    assert.equal(publish.steps.slice(1, -1).some(step => JSON.stringify(step).includes('secrets.')), false);
+    const approval = publish.steps.find(step => step.run?.includes('kitchen-write-approval.mjs'));
+    assert.equal(approval.run, `node .github/scripts/kitchen-write-approval.mjs kitchen-${target}-release`);
+    assert.equal(approval.env.GH_TOKEN, '${{ github.token }}');
+    assert.doesNotMatch(JSON.stringify(publish.steps.slice(0, -1)), /secrets\./);
     const finalStep = publish.steps.at(-1);
+    assert.equal(finalStep.env.GH_TOKEN, '${{ github.token }}');
     assert.equal(finalStep.env.KITCHEN_RELEASE_SIGNING_KEY, '${{ secrets.KITCHEN_RELEASE_SIGNING_KEY }}');
     assert.equal(finalStep.env.KITCHEN_RELEASE_PUBLIC_KEY, '${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}');
     assert.doesNotMatch(JSON.stringify({ inputs: workflow.on.workflow_dispatch.inputs,

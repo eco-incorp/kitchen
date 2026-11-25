@@ -3,7 +3,7 @@
 Dispatch **HyperCore activation** (`activate-hypercore.yml`) from the default branch for
 `hyperevm-testnet` (the default) or `hyperevm-mainnet`. Leave `activate` off to rehearse
 the EVM approval and deposit sequence on an isolated Anvil fork. The `hypercore-activation`
-protected environment supplies `KITCHEN_PREFLIGHT_ALCHEMY_API_KEY`. The rehearsal does
+protected environment supplies `ALCHEMY_API_KEY`. The rehearsal does
 not load a deployer signing key or send a live transaction.
 
 The rehearsal checks a 2 USDC deposit; a 5 USDC fork balance leaves 3 USDC. Anvil cannot
@@ -18,12 +18,10 @@ a newer checkpoint backed by complete prior history. Neither path authorizes a l
 ## Live activation
 
 Live activation requires `eco-incorp/kitchen` to have `main` as its default branch.
-Before using `activate: true`, create the `hypercore-activation-write` environment with
-required reviewers and restrict deployments to `main`. Set
-`KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY` for the selected network's configured Alchemy RPC
-and `KITCHEN_HYPERCORE_DEPLOYER_PRIVATE_KEY` for the expected deployer. Store these only
-in the write environment. Store `KITCHEN_PREFLIGHT_ALCHEMY_API_KEY` for this workflow only
-in `hypercore-activation`. Do not set these credentials as repository or organization secrets.
+Before using `activate: true`, configure `hypercore-activation-write` as described in
+[owner setup](kitchen/deployment.md#owner-setup). Use `ALCHEMY_API_KEY` for the selected
+network and `EVM_DEPLOYER_PRIVATE_KEY` for the expected deployer. Set the signer only
+in `hypercore-activation-write`, not at repository or organization scope.
 
 Live runs first use `hypercore-activation` to check the selected live network without a signer.
 An already-active account ends the run without a deposit or a writer slot. An inactive account

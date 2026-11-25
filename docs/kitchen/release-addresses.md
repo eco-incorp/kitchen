@@ -28,18 +28,14 @@ constructor arguments come from its original deployment, not its current impleme
 
 Leave `submit` off for a read-only preflight. It does not submit source or mutate deployment records.
 The release and its record must be in this repository; historical snapshots are not a substitute.
-For Etherscan V2 lookups, configure `KITCHEN_PREFLIGHT_ETHERSCAN_API_KEY` only in
+For Etherscan V2 lookups, configure `ETHERSCAN_API_KEY` in
 `kitchen-evm-verification-preflight`.
-Do not set it at the repository or organization level.
 Ink mainnet and Arc testnet use their Blockscout instances.
 
-To enable submissions, repository owners must create `kitchen-evm-verification-write` with
-required reviewers and a deployment branch rule allowing only `main`. Add a
-nonempty random `KITCHEN_EVM_VERIFICATION_WRITE_TOKEN` as a secret in that environment only.
-Do not set this secret at the repository or organization level. The job checks it locally and
-never sends it to an explorer. This guard also covers Blockscout, which accepts anonymous
-submissions and would otherwise be reachable from an automatically created environment.
-For Etherscan, also add `KITCHEN_WRITE_ETHERSCAN_API_KEY` to the write environment only.
+Configure `kitchen-evm-verification-write` with the protections in [owner setup](deployment.md#owner-setup).
+The submission checks GitHub's recorded approval for the fresh dispatch before contacting the explorer.
+Etherscan uses `ETHERSCAN_API_KEY` in the write environment. Blockscout needs no explorer secret;
+it still requires the same protected GitHub approval.
 
 Set `submit` to true when dispatching a run that should submit source. A successful preflight and
 write-environment approval are required. The write job rechecks the tagged source, release assets,
@@ -48,7 +44,7 @@ The job reports verification only after an independent read confirms it at the e
 address. A queue success, an “already verified” submission response, or a Blockscout
 bytecode twin is not proof. If polling ends before readback confirms the address, the
 job fails and reports which addresses are still pending. Once the explorer publishes
-verification at those addresses, rerun the workflow; it skips verified addresses.
+verification at those addresses, dispatch a fresh run; it skips verified addresses.
 
 ## Recover a package mirror
 

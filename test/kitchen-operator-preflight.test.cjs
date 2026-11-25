@@ -349,7 +349,7 @@ test("fee preflight job only prepares metadata and runs unsigned simulation", ()
     DRY_RUN: "true",
     KITCHEN_RELEASE_PUBLIC_KEY: "${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}",
     KITCHEN_AUTHENTICATED_RELEASE: "true",
-    ALCHEMY_API_KEY: "${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}",
+    ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
     SOLANA_UPGRADE_AUTHORITY: "${{ inputs.solana_upgrade_authority }}",
   });
 });

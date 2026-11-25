@@ -87,7 +87,7 @@ jobs:
       - name: Compare release source and creation bytecode; report explorer status
         id: verification
         env:
-          ETHERSCAN_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ETHERSCAN_API_KEY }}
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           node .github/scripts/evm-verify-kitchen.mjs --preflight --version "$VERSION" \
             --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm
@@ -98,6 +98,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: kitchen-evm-verification-write
+    permissions:
+      actions: read
+      contents: read
     env:
       VERSION: ${{ inputs.version }}
       CHAIN: ${{ inputs.chain }}
@@ -140,8 +143,8 @@ jobs:
       - name: Submit approved Kitchen source
         env:
           EXPECTED_VERIFICATION_BINDING: ${{ needs.preflight.outputs.binding }}
-          KITCHEN_EVM_VERIFICATION_WRITE_TOKEN: ${{ secrets.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN }}
-          ETHERSCAN_API_KEY: ${{ secrets.KITCHEN_WRITE_ETHERSCAN_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           node .github/scripts/evm-verify-kitchen.mjs --submit --version "$VERSION" \
             --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm

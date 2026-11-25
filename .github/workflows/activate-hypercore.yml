@@ -69,7 +69,7 @@ jobs:
           PREFLIGHT: "true" # Ten-minute scan budget, including RPC timeouts, pacing and retries.
           RPC_HOST: ${{ steps.network.outputs.rpc_host }}
           FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: &rehearse-fork |
           test -n "${ALCHEMY_API_KEY:-}" || { echo "Missing ALCHEMY_API_KEY" >&2; exit 1; }
           FORK_RPC="https://$RPC_HOST/v2/$ALCHEMY_API_KEY"
@@ -121,7 +121,7 @@ jobs:
         id: check
         env:
           DRY_RUN: "false"
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: node .github/scripts/activate-hypercore.mjs --preflight
       - uses: *foundry-action
         if: steps.check.outputs.status == 'ready'
@@ -136,7 +136,7 @@ jobs:
           PREFLIGHT: "true"
           RPC_HOST: ${{ steps.network.outputs.rpc_host }}
           FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: *rehearse-fork
   activate:
     needs: preflight
@@ -144,6 +144,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: hypercore-activation-write
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: kitchen-production-writes
       cancel-in-progress: false
@@ -155,6 +158,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/activate-hypercore.mjs
+            .github/scripts/kitchen-write-approval.mjs
             .github/chains.json
             package.json
             package-lock.json
@@ -162,6 +166,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.22.2
+      - name: Verify protected activation approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs hypercore-activation-write
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: *foundry-action
         with: *foundry-config
@@ -174,15 +182,15 @@ jobs:
           PREFLIGHT: "true"
           RPC_HOST: ${{ steps.network.outputs.rpc_host }}
           FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: *rehearse-fork
       - name: Recheck activation readiness, activate, and confirm
         if: steps.replay.outputs.status == 'dry-run-passed'
         timeout-minutes: 40
         env:
           DRY_RUN: "false"
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY }}
-          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.KITCHEN_HYPERCORE_DEPLOYER_PRIVATE_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}
         run: |
           [[ "${ALCHEMY_API_KEY:-}" =~ [^[:space:]] ]] || { echo "Missing ALCHEMY_API_KEY" >&2; exit 1; }
           [[ "${EVM_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || { echo "Missing EVM_DEPLOYER_PRIVATE_KEY" >&2; exit 1; }

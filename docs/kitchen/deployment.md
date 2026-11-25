@@ -48,12 +48,30 @@ On EVM, the RPC must support `eth_call` state overrides on a pinned block. Only 
 
 ## Owner setup
 
-Protect `main`. Restrict these unsigned environments to `main`, require approval, and keep all write credentials out of them: `kitchen-evm-deploy-preflight`, `kitchen-svm-deploy-preflight`, `kitchen-fee-preflight`, `kitchen-evm-verification-preflight`, and `hypercore-activation`. Apply the same branch and reviewer protections to each named write environment. Verify these protections are available for this repository's visibility and GitHub plan. Pin `KITCHEN_RELEASE_PUBLIC_KEY` and approve counterpart target and authority records. Keep signing, release, package, and explorer write credentials only in their protected write environments. Routine PR CI receives none of them.
+Protect `main`. Create each environment explicitly with a `main`-only deployment branch rule. A workflow reference alone can create an unprotected environment. Require reviewers and disable administrator bypass on **write** environments. Enable **Prevent self-review** if the owner wants to require a different reviewer. Reviewer approval is optional on unsigned **read-only** environments. Check that the repository's GitHub plan supports the required rules.
 
-`kitchen-evm-deploy-preflight` needs `KITCHEN_PREFLIGHT_ALCHEMY_API_KEY`. The protected `kitchen-evm-deploy-apply` environment needs `KITCHEN_EVM_DEPLOY_ALCHEMY_API_KEY` and `KITCHEN_EVM_DEPLOY_RECORD_TOKEN` with Kitchen contents write access. `KITCHEN_EVM_DEPLOYER_PRIVATE_KEY` must match the published issuance identity for component deployment. Supply `KITCHEN_EVM_OWNER_PRIVATE_KEY` when a different owner must authorize updates. On HyperEVM, each signer used for a write needs a funded HyperCore identity and big-block opt-in.
+Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHub approval for that run and environment. Bypassing the waiting jobs is not approval. If GitHub does not report a valid approval or policy, the job stops. This also gates record-only recovery and anonymous Blockscout submission; neither needs another secret. Redispatch for a fresh approval instead of using **Re-run failed jobs**.
 
-`kitchen-svm-deploy-preflight` needs `KITCHEN_PREFLIGHT_ALCHEMY_API_KEY` for mainnet and devnet only. The protected `kitchen-svm-deploy` environment needs `KITCHEN_DEPLOY_RECORD_TOKEN` with Kitchen contents write access and `KITCHEN_DEPLOY_ALCHEMY_API_KEY` for mainnet and devnet. Use `SOLANA_DEPLOYER_PRIVATE_KEY` for the funded authority when writing chain state, and `SOLANA_KITCHEN_PROGRAM_KEYPAIR` only when bootstrapping. Both keys use the Solana CLI JSON keypair format.
+| Environment | Access | Secrets |
+| --- | --- | --- |
+| `kitchen-evm-deploy-preflight` | Read-only | `ALCHEMY_API_KEY` |
+| `kitchen-svm-deploy-preflight` | Read-only | `ALCHEMY_API_KEY` on mainnet and devnet; none on testnet |
+| `kitchen-fee-preflight` | Read-only | `ALCHEMY_API_KEY` for Alchemy-backed networks |
+| `kitchen-evm-verification-preflight` | Read-only | `ETHERSCAN_API_KEY` for Etherscan; none for Blockscout |
+| `hypercore-activation` | Read-only | `ALCHEMY_API_KEY` |
+| `kitchen-evm-release`, `kitchen-svm-release` | Write | `KITCHEN_RELEASE_SIGNING_KEY` |
+| `kitchen-evm-deploy-apply` | Write | `ALCHEMY_API_KEY`; `EVM_DEPLOYER_PRIVATE_KEY` for component deployment; `EVM_OWNER_PRIVATE_KEY` only when a distinct owner must sign |
+| `kitchen-svm-deploy` | Write | `ALCHEMY_API_KEY` on mainnet and devnet; `SOLANA_DEPLOYER_PRIVATE_KEY` for chain writes and `SOLANA_KITCHEN_PROGRAM_KEYPAIR` only for bootstrap |
+| `kitchen-fee-apply` | Write | `ALCHEMY_API_KEY` for Alchemy-backed networks; `EVM_DEPLOYER_PRIVATE_KEY` for the EVM Kitchen owner or `SOLANA_DEPLOYER_PRIVATE_KEY` for the Solana upgrade authority |
+| `hypercore-activation-write` | Write | `ALCHEMY_API_KEY` and `EVM_DEPLOYER_PRIVATE_KEY` |
+| `kitchen-evm-verification-write` | Write | `ETHERSCAN_API_KEY` for Etherscan; none for Blockscout |
 
-Seed no tag from a workflow. Repository owners must select and approve real baseline tags before release planning can advance. Configure package access and the environments before exercising a protected job. Local fixtures do not test credentials, provider access, a published release, or an installed deployment.
+`KITCHEN_RELEASE_PUBLIC_KEY` and `KITCHEN_COMPATIBILITY_TARGETS` are public repository variables used to pin the release key and approve compatible targets. Store signing secrets only in the listed write environments, with no repository or organization fallback. The `main`-only Router archive job needs `ALCHEMY_API_KEY` at repository scope or scoped organization access. Both deploy and both manual compatibility callers pass only that named credential to the reusable preflight. GitHub selects the preflight environment's value over a shared value. Without either value, Alchemy targets fail; public Solana testnet needs no key. No PR CI job receives a provider key or signer.
+
+The EVM deployer must match the published issuance identity. When the deployer is also the owner, as in the recorded deployments, do not configure `EVM_OWNER_PRIVATE_KEY`. Use it only if a distinct owner must also sign in the same locked deploy. Fund the EVM deployment caller and the Solana authority for simulation. On HyperEVM, prepare each write signer's required HyperCore identity and big-block opt-in. Solana keys use CLI JSON keypair format. Record recovery uses no chain signing key.
+
+GitHub supplies a short-lived, job-scoped `GITHUB_TOKEN`, not an environment secret. Deployment record upload uses `contents: write`; publishing uses `contents: write` and `packages: write`. Only protected writer jobs get those scopes. The manual compatibility and deploy preflights share the same separate read-only workflow. Grant this repository **Write** Actions access to each existing package; that grant does not create a token. Tag and release operations using `GITHUB_TOKEN` do not trigger additional Actions runs.
+
+Seed no tag from a workflow. Repository owners must select and approve real baseline tags before release planning can advance. Configure package access and environments before exercising a protected job. In the first authorized preflight, confirm credential resolution for both Alchemy and public testnet. Before exercising a writer, confirm its built-in token can read the run, environment rule, and recorded approval in GitHub. Offline fixtures cannot prove either hosted behavior.
 
 Deployment records are appended to the corresponding Kitchen release without replacing artifacts. If an immutable release is missing the record, the workflow refuses before any deployment. Reconcile the record policy with the release owner; do not replace tagged assets.

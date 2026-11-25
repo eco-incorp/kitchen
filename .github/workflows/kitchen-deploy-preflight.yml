@@ -1,0 +1,128 @@
+name: Rehearse Kitchen deployment
+
+on:
+  workflow_call:
+    secrets:
+      ALCHEMY_API_KEY:
+        required: false
+    inputs:
+      family:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      engine_version:
+        type: string
+      target:
+        type: string
+        required: true
+      authority:
+        type: string
+        required: true
+      initial_fee:
+        type: string
+        required: true
+      apply_requested:
+        type: boolean
+      record_only:
+        type: boolean
+      pot_hash_change_acknowledged:
+        type: boolean
+      deployment_signature:
+        type: string
+    outputs:
+      release_binding:
+        value: ${{ jobs.rehearse.outputs.release_binding }}
+      plan:
+        value: ${{ jobs.rehearse.outputs.plan }}
+      compatibility:
+        value: ${{ jobs.rehearse.outputs.compatibility }}
+      compatibility_status:
+        value: ${{ jobs.rehearse.outputs.compatibility_status }}
+      installed_status:
+        value: ${{ jobs.rehearse.outputs.installed_status }}
+      installed_compatibility:
+        value: ${{ jobs.rehearse.outputs.installed_compatibility }}
+      block:
+        value: ${{ jobs.rehearse.outputs.block }}
+      slot:
+        value: ${{ jobs.rehearse.outputs.slot }}
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.family == 'evm' || inputs.family == 'svm')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ format('kitchen-{0}-deploy-preflight', inputs.family) }}
+    outputs:
+      release_binding: ${{ steps.evm-release.outputs.binding || steps.svm-release.outputs.binding }}
+      plan: ${{ steps.evm-plan.outputs.binding || steps.svm-plan.outputs.digest }}
+      compatibility: ${{ steps.evm-plan.outputs.compatibility || steps.svm-plan.outputs.compatibility }}
+      compatibility_status: ${{ steps.evm-plan.outputs.compatibility_status || steps.svm-plan.outputs.compatibility_status }}
+      installed_status: ${{ steps.evm-plan.outputs.installed_status || steps.svm-plan.outputs.installed_status }}
+      installed_compatibility: ${{ steps.evm-plan.outputs.installed_compatibility || steps.svm-plan.outputs.installed_compatibility }}
+      block: ${{ steps.evm-plan.outputs.block }}
+      slot: ${{ steps.svm-plan.outputs.slot }}
+    env:
+      VERSION: ${{ inputs.version }}
+      COUNTERPART_VERSION: ${{ inputs.engine_version }}
+      REQUIRE_PAIRED: ${{ github.workflow_ref != format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-{0}.yml@refs/heads/main', inputs.family) }}
+      KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
+      KITCHEN_COMPATIBILITY_TARGETS: ${{ vars.KITCHEN_COMPATIBILITY_TARGETS }}
+      RECORD_ONLY: ${{ inputs.record_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        if: inputs.family == 'evm'
+        with:
+          version: v1.5.1
+          cache: false
+      - uses: ./.github/actions/setup-kitchen-agave
+        if: inputs.family == 'svm'
+      - name: Check the exact Kitchen EVM release and source tag
+        if: inputs.family == 'evm'
+        id: evm-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --prepare
+      - name: Rehearse the EVM release without a signer
+        if: inputs.family == 'evm'
+        id: evm-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DEPLOY_BINDING: ${{ steps.evm-release.outputs.binding }}
+          CHAIN: ${{ inputs.target }}
+          KITCHEN_OWNER: ${{ inputs.authority }}
+          INITIAL_EXECUTION_FEE_WEI: ${{ inputs.initial_fee }}
+          POT_CHANGE_ACK: ${{ inputs.pot_hash_change_acknowledged }}
+          APPLY_REQUESTED: ${{ inputs.apply_requested }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --preflight
+      - name: Check the exact Kitchen SVM release and source tag
+        if: inputs.family == 'svm'
+        id: svm-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs prepare
+      - name: Rehearse the SVM release without a signer
+        if: inputs.family == 'svm'
+        id: svm-plan
+        env:
+          CLUSTER: ${{ inputs.target }}
+          UPGRADE_AUTHORITY: ${{ inputs.authority }}
+          INITIAL_FEE: ${{ inputs.initial_fee }}
+          RECOVERY_SIGNATURE: ${{ inputs.deployment_signature }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          RELEASE_BINDING: ${{ steps.svm-release.outputs.binding }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs preflight

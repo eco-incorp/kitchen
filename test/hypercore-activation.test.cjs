@@ -43,7 +43,7 @@ test("activation is manual, default-off, and confined to the protected write job
   assert.equal(check.run, `node ${scriptPath} --preflight`);
   assert.deepEqual(check.env, {
     DRY_RUN: "false",
-    ALCHEMY_API_KEY: "${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}",
+    ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
   });
   const replay = preflight.steps.find((step) => step.id === "replay");
   assert.equal(replay.if, "steps.check.outputs.status == 'ready'");
@@ -77,22 +77,18 @@ test("activation is manual, default-off, and confined to the protected write job
   assert.equal(replayUnderLock.run, replay.run);
   assert.deepEqual(replayUnderLock.env, {
     ...replay.env,
-    ALCHEMY_API_KEY: "${{ secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY }}",
+    ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
   });
   assert.equal(step.if, "steps.replay.outputs.status == 'dry-run-passed'");
   assert.equal(step["timeout-minutes"], 40);
   assert.deepEqual(step.env, {
     DRY_RUN: "false",
-    ALCHEMY_API_KEY: "${{ secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY }}",
-    EVM_DEPLOYER_PRIVATE_KEY: "${{ secrets.KITCHEN_HYPERCORE_DEPLOYER_PRIVATE_KEY }}",
+    ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
+    EVM_DEPLOYER_PRIVATE_KEY: "${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}",
   });
   assert.deepEqual(source.match(/secrets\.\w+/g), [
-    "secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY",
-    "secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY",
-    "secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY",
-    "secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY",
-    "secrets.KITCHEN_HYPERCORE_WRITE_ALCHEMY_API_KEY",
-    "secrets.KITCHEN_HYPERCORE_DEPLOYER_PRIVATE_KEY",
+    ...Array(5).fill("secrets.ALCHEMY_API_KEY"),
+    "secrets.EVM_DEPLOYER_PRIVATE_KEY",
   ]);
   assert.doesNotMatch(source, /upload-artifact|GITHUB_STEP_SUMMARY/);
 });

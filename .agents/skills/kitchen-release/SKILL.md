@@ -12,6 +12,6 @@ description: Use when planning, validating, or publishing a standalone Kitchen E
 
 ## Owner setup
 
-Create `kitchen-evm-release` and `kitchen-svm-release` with required reviewers and a `main` branch restriction. Only those environments get the Kitchen release and package write credentials and `KITCHEN_RELEASE_SIGNING_KEY`. Pin the matching Ed25519 public key in `KITCHEN_RELEASE_PUBLIC_KEY`; never take a verification key from release contents. Confirm package ownership, repository linkage and consumer read access. The approved baseline tags must already exist in Kitchen.
+Configure `kitchen-evm-release` and `kitchen-svm-release` per [owner setup](../../../docs/kitchen/deployment.md#owner-setup). Store `KITCHEN_RELEASE_SIGNING_KEY` only in those protected environments. Set the repository variable `KITCHEN_RELEASE_PUBLIC_KEY` to the matching Ed25519 public key; never take it from a release. The protected publish job supplies the built-in token. Grant the repository Write Actions access to each existing package, confirm consumer read access, and approve existing baseline tags before publishing.
 
 Use [release address identity](../../../docs/kitchen/release-addresses.md) for package inputs. Release and CI do not depend on a counterpart or compatibility check. Do not dispatch from a review task.

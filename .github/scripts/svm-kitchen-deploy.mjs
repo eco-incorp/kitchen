@@ -398,6 +398,15 @@ export async function installedLoaderSignature(connection, signature, state) {
   return signature;
 }
 
+export function assertInstalledDeployment(installed, programSlot, existingFee) {
+  if (installed.state !== 'current' || installed.existingFee !== existingFee) {
+    throw new Error('Kitchen loader or fee state does not match the approved deployment after finality');
+  }
+  if (installed.programSlot !== programSlot) {
+    throw new Error('Kitchen finalized deployment slot no longer matches the verified loader signature');
+  }
+}
+
 function releaseInputs() {
   const { VERSION: version, CLUSTER: cluster, INITIAL_FEE: initialFee, UPGRADE_AUTHORITY: authorityText } = process.env;
   const dir = process.env.ARTIFACT_DIR ?? join(process.env.RUNNER_TEMP, 'kitchen-svm-artifact');
@@ -569,9 +578,7 @@ async function main() {
   const deployedSlot = signature ? await confirmedDeploy(connection, signature, slot, accounts, program ? 2 : 3) : slot;
   if (signature) console.log(`Kitchen loader finalized: ${signature} at slot ${deployedSlot}`);
   const installed = await inspect(connection, artifact, authority, Math.max(deployedSlot, observationSlot));
-  if (installed.state !== 'current' || (deploy && installed.programSlot !== deployedSlot) || installed.existingFee !== before.existingFee) {
-    throw new Error('loader or fee state does not match the approved deployment after finality');
-  }
+  assertInstalledDeployment(installed, deploy ? deployedSlot : before.programSlot, before.existingFee);
   await smoke(connection, artifact, authority, initialFee, installed.existingFee === null, installed.slot);
   if (installed.existingFee === null) {
     const fresh = await inspect(connection, artifact, authority, Math.max(installed.slot, observationSlot));

@@ -157,8 +157,8 @@ export async function publishDeploymentRecord(pkg, ver, dir, expectedBinding, re
   const { releaseId, alreadyPublished } = assertDeploymentRecordSlot(pkg, ver, dir, expectedBinding, recordName, recordBytes);
   if (alreadyPublished) return;
 
-  const token = process.env.KITCHEN_DEPLOY_RECORD_TOKEN;
-  if (!token?.trim()) throw new Error('Missing protected Kitchen deployment record token');
+  const token = process.env.GH_TOKEN;
+  if (!token?.trim()) throw new Error('Missing job-scoped GitHub token');
   const response = await fetch(`https://uploads.github.com/repos/${KITCHEN_REPO}/releases/${releaseId}/assets?name=${recordName}`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000), body: recordBytes,
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/vnd.github+json' },

@@ -146,22 +146,23 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     environment: kitchen-svm-release
+    permissions:
+      actions: read
+      contents: write
+      packages: write
     concurrency:
       group: kitchen-svm-release
       cancel-in-progress: false
     env: *build-env
     defaults: *build-defaults
     steps:
-      - name: Require environment publication credentials
-        env:
-          KITCHEN_RELEASE_TOKEN: ${{ secrets.KITCHEN_RELEASE_TOKEN }}
-          KITCHEN_PACKAGES_TOKEN: ${{ secrets.KITCHEN_PACKAGES_TOKEN }}
-        run: |
-          [[ $KITCHEN_RELEASE_TOKEN =~ [^[:space:]] ]] || { echo "Missing KITCHEN_RELEASE_TOKEN" >&2; exit 1; }
-          [[ $KITCHEN_PACKAGES_TOKEN =~ [^[:space:]] ]] || { echo "Missing KITCHEN_PACKAGES_TOKEN" >&2; exit 1; }
       - *require-main
       - *checkout
       - *setup-node
+      - name: Verify protected publication approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs kitchen-svm-release
       - *check-tree
       - *install-planner
       - *plan
@@ -178,8 +179,7 @@ jobs:
       - *build
       - name: Publish the tagged release and package mirror
         env:
-          KITCHEN_RELEASE_TOKEN: ${{ secrets.KITCHEN_RELEASE_TOKEN }}
-          KITCHEN_PACKAGES_TOKEN: ${{ secrets.KITCHEN_PACKAGES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           KITCHEN_RELEASE_SIGNING_KEY: ${{ secrets.KITCHEN_RELEASE_SIGNING_KEY }}
           KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
           PUBLISH: ${{ inputs.publish }}

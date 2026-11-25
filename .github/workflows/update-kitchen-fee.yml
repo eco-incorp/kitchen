@@ -80,7 +80,7 @@ jobs:
           DRY_RUN: "true"
           KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
           KITCHEN_AUTHENTICATED_RELEASE: "true"
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
           SOLANA_UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
         run: node .github/scripts/update-kitchen-fee.mjs --preflight
   apply:
@@ -89,6 +89,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: kitchen-fee-apply
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: kitchen-production-writes
       cancel-in-progress: false
@@ -103,6 +106,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.22.2
+      - name: Verify protected fee approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs kitchen-fee-apply
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         if: ${{ !startsWith(inputs.chain, 'solana-') }}
         with:
@@ -137,12 +144,12 @@ jobs:
           DRY_RUN: "false"
           KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
           KITCHEN_AUTHENTICATED_RELEASE: "true"
-          ALCHEMY_API_KEY: ${{ secrets.KITCHEN_FEE_APPLY_ALCHEMY_API_KEY }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
           APPROVED_EVM_FEE_OWNER: ${{ needs.preflight.outputs.evm_owner }}
-          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.KITCHEN_FEE_EVM_DEPLOYER_PRIVATE_KEY }}
+          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}
         run: |
           [[ "${EVM_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
-            echo "Missing KITCHEN_FEE_EVM_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
+            echo "Missing EVM_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
             exit 1
           }
           node .github/scripts/update-kitchen-fee.mjs
@@ -154,11 +161,11 @@ jobs:
           KITCHEN_RELEASE_PUBLIC_KEY: ${{ vars.KITCHEN_RELEASE_PUBLIC_KEY }}
           KITCHEN_AUTHENTICATED_RELEASE: "true"
           SOLANA_UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
-          ALCHEMY_API_KEY: ${{ inputs.chain != 'solana-testnet' && secrets.KITCHEN_FEE_APPLY_ALCHEMY_API_KEY || '' }}
-          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.KITCHEN_FEE_SOLANA_DEPLOYER_PRIVATE_KEY }}
+          ALCHEMY_API_KEY: ${{ inputs.chain != 'solana-testnet' && secrets.ALCHEMY_API_KEY || '' }}
+          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
         run: |
           [[ "${SOLANA_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
-            echo "Missing KITCHEN_FEE_SOLANA_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
+            echo "Missing SOLANA_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
             exit 1
           }
           node .github/scripts/update-kitchen-fee.mjs

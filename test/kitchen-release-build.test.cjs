@@ -240,9 +240,9 @@ const releaseFixture = async (t, setup = {}) => {
   const env = {
     PATH: process.env.PATH, RUNNER_TEMP: dir, RELEASE_PACKAGE: pkg, GITHUB_REPOSITORY: 'eco-incorp/kitchen',
     GITHUB_REF: 'refs/heads/main', GITHUB_SHA: commit, GITHUB_EVENT_NAME: 'workflow_dispatch', DEFAULT_BRANCH: 'main',
-    PUBLISH: 'true', PLAN_ONLY: 'false', KITCHEN_RELEASE_TOKEN: 'fixture-release', KITCHEN_PACKAGES_TOKEN: 'fixture-packages',
+    PUBLISH: 'true', PLAN_ONLY: 'false',
     KITCHEN_RELEASE_SIGNING_KEY: signingKey, KITCHEN_RELEASE_PUBLIC_KEY: publicKey.export({ format: 'der', type: 'spki' }).toString('hex'),
-    GH_TOKEN: 'ambient-gh', GITHUB_TOKEN: 'ambient-github', NODE_AUTH_TOKEN: 'ambient-npm',
+    GH_TOKEN: 'fixture-job-token', GITHUB_TOKEN: 'ambient-github', NODE_AUTH_TOKEN: 'ambient-npm',
     OTHER_WRITE_SECRET: 'fixture-cannot-leak', NPM_CONFIG_REGISTRY: 'https://example.invalid',
     BASELINE: '1.1.0', BASELINE_REF: baselineRef, VERSION: version, COMMIT: commit,
     ...setup.env,
@@ -252,12 +252,12 @@ const releaseFixture = async (t, setup = {}) => {
   const run = (command, args, options) => {
     calls.push([command, ...args]);
     assert.equal(options.env.PATH, env.PATH);
-    for (const key of ['GITHUB_TOKEN', 'KITCHEN_RELEASE_TOKEN', 'KITCHEN_PACKAGES_TOKEN', 'KITCHEN_RELEASE_SIGNING_KEY',
+    for (const key of ['GITHUB_TOKEN', 'KITCHEN_RELEASE_SIGNING_KEY',
       'KITCHEN_RELEASE_PUBLIC_KEY', 'OTHER_WRITE_SECRET', 'NPM_CONFIG_REGISTRY']) {
       assert.equal(options.env[key], undefined);
     }
-    assert.equal(options.env.GH_TOKEN, command === 'gh' ? env.KITCHEN_RELEASE_TOKEN : undefined);
-    assert.equal(options.env.NODE_AUTH_TOKEN, command === 'npm' ? env.KITCHEN_PACKAGES_TOKEN : undefined);
+    assert.equal(options.env.GH_TOKEN, command === 'gh' ? env.GH_TOKEN : undefined);
+    assert.equal(options.env.NODE_AUTH_TOKEN, command === 'npm' ? env.GH_TOKEN : undefined);
     assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
 
     if (command === 'git') {
@@ -349,14 +349,13 @@ const releaseFixture = async (t, setup = {}) => {
   return { publish, calls, writes, dir, files, commit, tag, tagRef };
 };
 
-test('publisher checks opt-in, event, branch and distinct credentials before invoking children', async t => {
+test('publisher checks opt-in, event, branch and job token and signing key before invoking children', async t => {
   for (const [env, problem] of [
     [{ PUBLISH: 'false' }, /explicit publish/],
     [{ PLAN_ONLY: 'true' }, /explicit publish/],
     [{ GITHUB_EVENT_NAME: 'push' }, /dispatch/],
     [{ DEFAULT_BRANCH: 'other' }, /main/],
-    [{ KITCHEN_RELEASE_TOKEN: '' }, /KITCHEN_RELEASE_TOKEN/],
-    [{ KITCHEN_PACKAGES_TOKEN: ' ' }, /KITCHEN_PACKAGES_TOKEN/],
+    [{ GH_TOKEN: ' ' }, /job-scoped GitHub token/],
     [{ KITCHEN_RELEASE_SIGNING_KEY: '' }, /KITCHEN_RELEASE_SIGNING_KEY/],
     [{ KITCHEN_RELEASE_PUBLIC_KEY: '' }, /KITCHEN_RELEASE_PUBLIC_KEY/],
   ]) {

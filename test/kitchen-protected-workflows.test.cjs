@@ -15,12 +15,17 @@ const workflows = [
   ['verify-kitchen-evm', 'submit', 'submit', false],
 ];
 const readOnly = { contents: 'read' };
-const signingOrPublishingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR|[A-Z_]*WRITE_TOKEN|[A-Z_]*RECORD_TOKEN|KITCHEN_RELEASE_TOKEN|KITCHEN_PACKAGES_TOKEN)\b/;
+const signingOrPublishingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR|KITCHEN_RELEASE_SIGNING_KEY)\b/;
+const permissionsFor = file => ({
+  actions: 'read',
+  contents: /^(release|deploy)-/.test(file) ? 'write' : 'read',
+  ...(file.startsWith('release-') ? { packages: 'write' } : {}),
+});
 
 for (const [file, jobName, input, chainWriter] of workflows) {
   test(`${file} opts in from trusted main and keeps credentials out of read-only jobs`, () => {
     const { on, permissions, jobs } = load(readFileSync(join(root, '.github/workflows', `${file}.yml`), 'utf8'));
-    assert.deepEqual(Object.keys(on), file.startsWith('deploy-') ? ['workflow_dispatch', 'workflow_call'] : ['workflow_dispatch']);
+    assert.deepEqual(Object.keys(on), ['workflow_dispatch']);
     assert.deepEqual(permissions, readOnly);
     assert.equal(on.workflow_dispatch.inputs[input].type, 'boolean');
     assert.equal(on.workflow_dispatch.inputs[input].default, false);
@@ -30,6 +35,13 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
     assert.match(writer.if, new RegExp(`\\binputs\\.${input}\\b`));
     assert.ok(writer.needs, 'write depends on successful read-only preflight');
+    if (file !== 'verify-kitchen-evm') {
+      const approval = writer.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs'));
+      const sensitive = writer.steps.findIndex(step => signingOrPublishingSecret.test(JSON.stringify(step)));
+      assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signer access');
+      assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
+      assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
+    }
     if (chainWriter) assert.deepEqual(writer.concurrency, {
       group: 'kitchen-production-writes', 'cancel-in-progress': false,
     });
@@ -43,8 +55,8 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       }
     }
     for (const [name, job] of Object.entries(jobs)) {
-      if (job.permissions) assert.deepEqual(job.permissions, readOnly, name);
-      for (const step of job.steps) {
+      assert.deepEqual(job.permissions ?? permissions, name === jobName ? permissionsFor(file) : readOnly, name);
+      for (const step of job.steps ?? []) {
         if (step.uses?.startsWith('actions/checkout@')) assert.equal(step.with['persist-credentials'], false, name);
       }
       if (name !== jobName) assert.doesNotMatch(JSON.stringify(job), signingOrPublishingSecret, name);

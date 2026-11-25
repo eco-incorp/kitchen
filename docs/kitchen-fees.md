@@ -28,8 +28,8 @@ older `max_execution_fee` limit to revert until callers refresh their fee quote.
 
 ## Unsigned preflight
 
-Configure `KITCHEN_PREFLIGHT_ALCHEMY_API_KEY` only in `kitchen-fee-preflight`.
-Do not set it at the repository or organization level.
+Configure `ALCHEMY_API_KEY` for Alchemy-backed networks as described in
+[owner setup](kitchen/deployment.md#owner-setup).
 Solana testnet uses a public RPC. Preflight validates chain ID or genesis hash,
 Kitchen identity and authority. On EVM, it reads the live Kitchen owner; the
 CREATE3 deployer is not assumed to own it. On Solana it checks the supplied
@@ -42,15 +42,14 @@ does not submit a transaction, initialize a missing deployment or publish a reco
 
 ## Protected apply
 
-Configure `kitchen-fee-apply` with required reviewers, prevent self-review, and
-restrict deployments to the default branch. Set these secrets only in that
-environment, never at repository or organization level:
+Configure `kitchen-fee-apply` per [owner setup](kitchen/deployment.md#owner-setup).
+Set the applicable signer only in that environment, never at repository or organization level:
 
 | Secret | Used by |
 | --- | --- |
-| `KITCHEN_FEE_EVM_DEPLOYER_PRIVATE_KEY` | EVM Kitchen owner; 32-byte hex key |
-| `KITCHEN_FEE_SOLANA_DEPLOYER_PRIVATE_KEY` | Current Solana upgrade authority; JSON keypair |
-| `KITCHEN_FEE_APPLY_ALCHEMY_API_KEY` | Alchemy-backed networks; not used for Solana testnet |
+| `EVM_DEPLOYER_PRIVATE_KEY` | EVM Kitchen owner; 32-byte hex key |
+| `SOLANA_DEPLOYER_PRIVATE_KEY` | Current Solana upgrade authority; JSON keypair |
+| `ALCHEMY_API_KEY` | Alchemy-backed networks; not used for Solana testnet |
 
 Set `apply` to `true` only when you intend to send a transaction. After approval,
 apply rechecks the same release and authority, re-quotes, and re-simulates.

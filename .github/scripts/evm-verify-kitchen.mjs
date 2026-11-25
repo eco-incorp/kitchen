@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { fetchRelease, json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
+import { requireWriteApproval } from "./kitchen-write-approval.mjs";
 
 const api = "https://api.etherscan.io/v2/api";
 const blockscout = new Map([
@@ -412,12 +413,10 @@ async function main() {
   const expectedBinding = process.env.EXPECTED_VERIFICATION_BINDING;
 
   if (submit) {
-    if (!process.env.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN?.trim()) {
-      throw new Error("KITCHEN_EVM_VERIFICATION_WRITE_TOKEN is required for --submit");
-    }
     if (!/^[0-9a-f]{64}$/.test(expectedBinding ?? "")) {
       throw new Error("EXPECTED_VERIFICATION_BINDING is required for --submit");
     }
+    await requireWriteApproval("kitchen-evm-verification-write");
   }
   const root = prepareRelease ? undefined : required("--root");
 
@@ -484,7 +483,7 @@ async function main() {
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await main().catch((error) => {
     let message = error.message;
-    for (const name of ["ETHERSCAN_API_KEY", "KITCHEN_EVM_VERIFICATION_WRITE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) {
+    for (const name of ["ETHERSCAN_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) {
       const secret = process.env[name]?.trim();
       if (secret) message = message.replaceAll(secret, "[REDACTED]");
     }

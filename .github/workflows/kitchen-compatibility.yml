@@ -42,19 +42,25 @@ jobs:
           exit 1
   evm:
     if: inputs.family == 'evm' && github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
-    uses: ./.github/workflows/deploy-kitchen-evm.yml
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
     with:
+      family: evm
       version: ${{ inputs.version }}
       engine_version: ${{ inputs.engine_version }}
-      chain: ${{ inputs.target }}
-      kitchen_owner: ${{ inputs.authority }}
-      initial_execution_fee_wei: ${{ inputs.initial_fee }}
+      target: ${{ inputs.target }}
+      authority: ${{ inputs.authority }}
+      initial_fee: ${{ inputs.initial_fee }}
   svm:
     if: inputs.family == 'svm' && github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
-    uses: ./.github/workflows/deploy-kitchen-svm.yml
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
     with:
+      family: svm
       version: ${{ inputs.version }}
       engine_version: ${{ inputs.engine_version }}
-      cluster: ${{ inputs.target }}
-      solana_upgrade_authority: ${{ inputs.authority }}
-      initial_execution_fee_lamports: ${{ inputs.initial_fee }}
+      target: ${{ inputs.target }}
+      authority: ${{ inputs.authority }}
+      initial_fee: ${{ inputs.initial_fee }}

@@ -13,15 +13,15 @@ const signerSteps = [
   {
     condition: "${{ !startsWith(inputs.chain, 'solana-') }}",
     envName: "EVM_DEPLOYER_PRIVATE_KEY",
-    secretName: "KITCHEN_FEE_EVM_DEPLOYER_PRIVATE_KEY",
-    rpcKey: "${{ secrets.KITCHEN_FEE_APPLY_ALCHEMY_API_KEY }}",
+    secretName: "EVM_DEPLOYER_PRIVATE_KEY",
+    rpcKey: "${{ secrets.ALCHEMY_API_KEY }}",
     chain: "base-testnet",
   },
   {
     condition: "${{ startsWith(inputs.chain, 'solana-') }}",
     envName: "SOLANA_DEPLOYER_PRIVATE_KEY",
-    secretName: "KITCHEN_FEE_SOLANA_DEPLOYER_PRIVATE_KEY",
-    rpcKey: "${{ inputs.chain != 'solana-testnet' && secrets.KITCHEN_FEE_APPLY_ALCHEMY_API_KEY || '' }}",
+    secretName: "SOLANA_DEPLOYER_PRIVATE_KEY",
+    rpcKey: "${{ inputs.chain != 'solana-testnet' && secrets.ALCHEMY_API_KEY || '' }}",
     chain: "solana-devnet",
   },
 ];
@@ -45,7 +45,7 @@ test("fee apply validates release metadata before exposing the selected signer t
   const { apply: writeJob, ...readOnlyJobs } = jobs;
   assert.deepEqual(
     JSON.stringify({ workflowSettings, readOnlyJobs }).match(/secrets\.\w+/g),
-    ["secrets.KITCHEN_PREFLIGHT_ALCHEMY_API_KEY"],
+    ["secrets.ALCHEMY_API_KEY"],
   );
   const calls = writeJob.steps.filter(({ run }) => run?.includes(feeCommand));
   assert.deepEqual(writeJob.steps.slice(-2), calls.slice(1));

@@ -114,3 +114,15 @@ test('binds loader confirmation to exact operation, accounts, signer and a fresh
   await assert.rejects(confirmedDeploy(connection, 'synthetic', 99, accounts, 3), /expected Kitchen loader/);
   await assert.rejects(installedLoaderSignature(connection, signature, current), /expected Kitchen loader/);
 });
+
+test('record recovery rejects an identical program reinstalled after its loader signature was proven', async () => {
+  const { assertInstalledDeployment } = await deploy;
+  const { classify, program, programData, fee } = await deploymentFixture();
+  const exact = classify(program, programData(), fee(17));
+  assertInstalledDeployment(exact, 100, '17');
+  const reinstalled = programData();
+  reinstalled.data.writeBigUInt64LE(101n, 4);
+  const observed = classify(program, reinstalled, fee(17));
+  assert.equal(observed.state, 'current');
+  assert.throws(() => assertInstalledDeployment(observed, 100, '17'), /deployment slot/);
+});

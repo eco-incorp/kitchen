@@ -13,7 +13,7 @@ test('unsigned deployment is the default and every registered EVM network is rea
   assert.doesNotMatch(JSON.stringify(workflow.jobs.preflight), /PRIVATE_KEY|DEPLOY_RECORD_TOKEN/);
 });
 
-test('chain and release writes use separate secrets and require an approved default-main apply', () => {
+test('chain and release writes keep signer and job token scoped to the approved default-main apply', () => {
   const { apply } = workflow.jobs;
   assert.equal(apply.needs, 'preflight');
   for (const guard of ["github.repository == 'eco-incorp/kitchen'", "github.ref == 'refs/heads/main'", "github.event.repository.default_branch == 'main'", "github.event_name == 'workflow_dispatch'", 'inputs.apply == true', 'inputs.dry_run == false']) {
@@ -22,14 +22,15 @@ test('chain and release writes use separate secrets and require an approved defa
   assert.doesNotMatch(apply.if, /pot_hash_change_acknowledged/);
   assert.deepEqual(apply.concurrency, { group: 'kitchen-production-writes', 'cancel-in-progress': false });
   assert.equal(apply.environment, 'kitchen-evm-deploy-apply');
-  assert.ok(!apply.permissions || apply.permissions.contents === 'read');
+  assert.deepEqual(apply.permissions, { actions: 'read', contents: 'write' });
   const signed = apply.steps.find(step => step.env?.EVM_DEPLOYER_PRIVATE_KEY);
-  const record = apply.steps.find(step => step.env?.KITCHEN_DEPLOY_RECORD_TOKEN && step.run.includes('--publish-record'));
+  const record = apply.steps.find(step => step.run?.includes('--publish-record'));
   assert.match(signed.run, /--apply/);
   assert.match(record.run, /--publish-record/);
-  assert.ok(!signed.env.KITCHEN_DEPLOY_RECORD_TOKEN && !record.env.EVM_DEPLOYER_PRIVATE_KEY);
-  assert.match(signed.env.EXPECTED_DEPLOY_BINDING, /needs.preflight.outputs.binding/);
-  assert.match(signed.env.EXPECTED_REHEARSAL_BINDING, /needs.preflight.outputs.rehearsal/);
+  assert.equal(record.env.GH_TOKEN, '${{ github.token }}');
+  assert.ok(!record.env.EVM_DEPLOYER_PRIVATE_KEY);
+  assert.match(signed.env.EXPECTED_DEPLOY_BINDING, /needs.preflight.outputs.release_binding/);
+  assert.match(signed.env.EXPECTED_REHEARSAL_BINDING, /needs.preflight.outputs.plan/);
   const setup = apply.steps.find(step => /npm ci/.test(step.run ?? ''));
   assert.ok(setup && !setup.env);
 });

@@ -328,7 +328,7 @@ test("Blockscout requires exact-address readback after queue success or already 
   }
 });
 
-test("protected submission requires a credential and the approved release and creation bytes", (t) => {
+test("protected submission requires recorded environment approval and the approved release and creation bytes", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kitchen-explorer-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = join(__dirname, "..", "evm");
@@ -357,7 +357,7 @@ test("protected submission requires a credential and the approved release and cr
   writeFileSync(join(dir, "abis.json"), abis);
   writeFileSync(join(dir, "forge"), `#!/bin/sh
 [ "\${FOUNDRY_FFI-unset}" = "false" ] || exit 1
-[ -z "\${KITCHEN_EVM_VERIFICATION_WRITE_TOKEN+x}\${ETHERSCAN_API_KEY+x}\${GH_TOKEN+x}\${GITHUB_TOKEN+x}\${FOUNDRY_RPC_URL+x}\${EXPECTED_VERIFICATION_BINDING+x}\${NODE_OPTIONS+x}" ] || exit 1
+[ -z "\${ETHERSCAN_API_KEY+x}\${GH_TOKEN+x}\${GITHUB_TOKEN+x}\${FOUNDRY_RPC_URL+x}\${EXPECTED_VERIFICATION_BINDING+x}\${NODE_OPTIONS+x}" ] || exit 1
 case "$3" in
 bytecode) printf '0x6001\\n';;
 standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{}},"settings":{}}';;
@@ -375,6 +375,23 @@ const { appendFileSync } = require("node:fs");
 const verifiedAddresses = new Set();
 globalThis.fetch = async (url, options) => {
   const { origin, pathname, searchParams } = new URL(url);
+  if (origin === "https://api.github.com") {
+    assert.equal(options.headers.authorization, "Bearer synthetic-gh-token");
+    assert.equal(options.method ?? "GET", "GET");
+    const name = "kitchen-evm-verification-write";
+    const policy = { id: 17, name, protection_rules: [
+      { type: "required_reviewers", prevent_self_review: true, reviewers: [{ reviewer: { id: 2 } }] },
+    ] };
+    const replies = {
+      ["/repos/eco-incorp/kitchen/environments/" + name]: policy,
+      "/repos/eco-incorp/kitchen/actions/runs/31": { id: 31, run_attempt: 1, event: "workflow_dispatch",
+        head_branch: "main", head_sha: "${release.commit}", actor: { id: 1 } },
+      "/repos/eco-incorp/kitchen/actions/runs/31/approvals": process.env.NO_APPROVAL ? [] :
+        [{ state: "approved", user: { id: 2 }, environments: [{ id: 17, name }] }],
+    };
+    assert.ok(Object.hasOwn(replies, pathname));
+    return Response.json(replies[pathname]);
+  }
   appendFileSync(${JSON.stringify(trace)}, options.method + "\\n");
   assert.equal(origin, "https://explorer.inkonchain.com");
   assert.deepEqual([...searchParams.keys()].sort(),
@@ -393,7 +410,7 @@ globalThis.fetch = async (url, options) => {
     assert.equal(options.body.get("constructorArguments"), address === "${deployment.kitchen}" ? "${argsWord}" : "");
     assert.equal(options.body.get("compilerversion"), "v0.8.27+commit.12345678");
     assert.ok(JSON.parse(options.body.get("sourceCode")).sources["src/Router.sol"]);
-    assert.doesNotMatch(options.body.toString(), /synthetic-write-token/);
+    assert.doesNotMatch(options.body.toString(), /synthetic-gh-token/);
     appendFileSync(${JSON.stringify(trace)}, address + "\\n");
     if (process.env.EXPLORER_REJECT) {
       return Response.json({ status: "0", result: "Rejected " + process.env.ETHERSCAN_API_KEY });
@@ -414,7 +431,7 @@ globalThis.fetch = async (url, options) => {
     writeFileSync(trace, "");
     return spawnSync(process.execPath, ["--require", preload, script, ...flags, ...args], {
       encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: "",
-        ETHERSCAN_API_KEY: "", KITCHEN_EVM_VERIFICATION_WRITE_TOKEN: "", EXPECTED_VERIFICATION_BINDING: "",
+        ETHERSCAN_API_KEY: "", GH_TOKEN: "", EXPECTED_VERIFICATION_BINDING: "",
         GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "", CHANGED_CREATION: "", ...env },
     });
   };
@@ -423,16 +440,16 @@ globalThis.fetch = async (url, options) => {
   assert.equal(preflight.status, 0, preflight.stderr);
   assert.doesNotMatch(readFileSync(trace, "utf8"), /POST/);
   const binding = /^binding=([0-9a-f]{64})\n$/.exec(readFileSync(output, "utf8"))[1];
-  const authorized = { KITCHEN_EVM_VERIFICATION_WRITE_TOKEN: "synthetic-write-token", EXPECTED_VERIFICATION_BINDING: binding,
+  const authorized = { EXPECTED_VERIFICATION_BINDING: binding,
     ETHERSCAN_API_KEY: "synthetic-explorer-key", GH_TOKEN: "synthetic-gh-token", GITHUB_TOKEN: "synthetic-github-token",
+    GITHUB_REPOSITORY: "eco-incorp/kitchen", GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main", GITHUB_RUN_ID: "31", GITHUB_RUN_ATTEMPT: "1", GITHUB_SHA: release.commit,
     FOUNDRY_RPC_URL: "synthetic-rpc-url", FOUNDRY_FFI: "true" };
 
-  for (const token of ["", "  "]) {
-    const refused = run(["--submit"], { ...authorized, KITCHEN_EVM_VERIFICATION_WRITE_TOKEN: token });
-    assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /KITCHEN_EVM_VERIFICATION_WRITE_TOKEN is required/);
-    assert.equal(readFileSync(trace, "utf8"), "");
-  }
+  const refused = run(["--submit"], { ...authorized, NO_APPROVAL: "1" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /no valid GitHub approval/);
+  assert.equal(readFileSync(trace, "utf8"), "");
   const noBinding = run(["--submit"], { ...authorized, EXPECTED_VERIFICATION_BINDING: "" });
   assert.equal(noBinding.status, 1);
   assert.match(noBinding.stderr, /EXPECTED_VERIFICATION_BINDING is required/);
@@ -486,7 +503,7 @@ test("explorer workflow confines submission and its credentials to the opted-in 
   assert.equal(submitDefault, false);
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.equal(preflight.permissions, undefined);
-  assert.equal(submit.permissions, undefined);
+  assert.deepEqual(submit.permissions, { actions: "read", contents: "read" });
   assert.equal(preflight.environment, "kitchen-evm-verification-preflight");
   assert.equal(submit.environment, "kitchen-evm-verification-write");
   assert.equal(submit.needs, "preflight");
@@ -504,7 +521,7 @@ test("explorer workflow confines submission and its credentials to the opted-in 
   const writes = submit.steps.filter(({ run }) => run?.includes(" --submit "));
   assert.equal(writes.length, 1);
   assert.equal(writes[0].env.EXPECTED_VERIFICATION_BINDING, "${{ needs.preflight.outputs.binding }}");
-  assert.equal(writes[0].env.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN, "${{ secrets.KITCHEN_EVM_VERIFICATION_WRITE_TOKEN }}");
-  assert.equal(writes[0].env.ETHERSCAN_API_KEY, "${{ secrets.KITCHEN_WRITE_ETHERSCAN_API_KEY }}");
-  assert.doesNotMatch(JSON.stringify(preflight), /WRITE_TOKEN|WRITE_ETHERSCAN_API_KEY| --submit /);
+  assert.equal(writes[0].env.GH_TOKEN, "${{ github.token }}");
+  assert.equal(writes[0].env.ETHERSCAN_API_KEY, "${{ secrets.ETHERSCAN_API_KEY }}");
+  assert.doesNotMatch(JSON.stringify(preflight), / --submit /);
 });
