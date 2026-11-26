@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const registry = JSON.parse(readFileSync(new URL('../compatibility-releases.json', import.meta.url)));
+const tracked = name => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url)));
+const registry = tracked('compatibility-releases');
+const networks = tracked('chains');
 const exactVersion = value => typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const addressShape = (family, value) => typeof value === 'string' && (family === 'evm'
@@ -16,40 +18,15 @@ export const programs = Object.freeze({
 });
 const answer = Buffer.from('90'.padStart(64, '0'), 'hex');
 
-export function compatibilityRules(target, config) {
-  let entries;
-  try { entries = JSON.parse(config ?? 'null'); } catch { fail('invalid reviewed target configuration'); }
-  if (!Array.isArray(entries)) fail('missing reviewed target configuration');
-  const matches = entries.filter(entry => entry?.family === target.family && entry.name === target.name);
-  if (!Object.hasOwn(programs, target.family)) fail('unknown target family');
-  if (matches.length !== 1 || matches[0].identity !== target.identity) fail('no reviewed canonical target');
-  const supplemental = matches[0];
-  if (!supplemental.releases || Array.isArray(supplemental.releases) || typeof supplemental.releases !== 'object') {
-    fail('invalid reviewed target release configuration');
-  }
-  const known = registry[target.family];
-  const knownAddresses = new Set(Object.values(known).map(release => release.address));
-  const releases = Object.entries(supplemental.releases).map(([version, proof]) => {
-    if (!Object.hasOwn(known, version) || !proof || Array.isArray(proof) || typeof proof !== 'object') {
-      fail('target configuration must name a known public release version');
-    }
-    const pinned = known[version];
-    if (target.family === 'evm') {
-      if (Object.keys(proof).length !== 0) fail('EVM target configuration can approve only release versions, not identity pins');
-
-      return { version, ...pinned };
-    }
-    if (Object.keys(proof).length !== 1 || !(proof.authority === null || addressShape('svm', proof.authority))) {
-      fail('Solana target configuration can approve only loader authority for each release version');
-    }
-    const variant = target.name === 'solana-mainnet' ? 'mainnet' : 'devnet';
-
-    return { version, ...pinned, runtimeSha256: pinned[variant], elfLength: pinned.elfLengths?.[variant], authority: proof.authority };
-  });
-  const absence = supplemental.absence ?? [];
-  if (!Array.isArray(absence) || absence.some(at => !addressShape(target.family, at))) fail('invalid public absence inventory');
-  if (absence.length && [...knownAddresses].some(at => !absence.includes(at))) fail('incomplete public absence inventory');
-  return { ...target, releases, absence };
+// A target is a tracked network; its releases and absence inventory are every tracked public release.
+export function compatibilityRules(target) {
+  const { family, name } = target;
+  const network = Object.hasOwn(programs, family) && Object.hasOwn(networks[family], name) ? networks[family][name] : undefined;
+  if (!network || target.identity !== (family === 'evm' ? String(network.id) : network.genesis)) fail('no tracked canonical target');
+  const variant = name === 'solana-mainnet' ? 'mainnet' : 'devnet';
+  const releases = Object.entries(registry[family]).map(([version, pinned]) => (family === 'evm' ? { version, ...pinned }
+    : { version, ...pinned, runtimeSha256: pinned[variant], elfLength: pinned.elfLengths?.[variant] }));
+  return { ...target, releases, absence: releases.map(release => release.address) };
 }
 
 export async function requireCounterpart(rules, version, inspect, exception, inspectAbsence) {
@@ -93,6 +70,11 @@ export async function checkCompatibility({ target, rules, kitchen, version, plan
     if (family === 'evm' && (!addressShape(family, kitchen.router) || kitchen.router !== selected.release.router)) {
       fail('Kitchen fixed Router does not match the counterpart release');
     }
+    // Solana loader authority is read from the finalized ProgramData snapshot, never supplied. A mainnet counterpart
+    // must be immutable; elsewhere the only other accepted holder is the public Kitchen authority.
+    const { authority } = selected.installed;
+    if (family === 'svm' && authority !== null && !(name !== 'solana-mainnet' && addressShape(family, authority) &&
+        authority === kitchen.authority)) fail('counterpart loader authority is not permitted on this cluster');
     let result;
     try { result = await runCook(selected.release, selected.installed, programs[family]); }
     catch { fail('required unsigned cook against candidate Kitchen could not be proven'); }
@@ -102,7 +84,14 @@ export async function checkCompatibility({ target, rules, kitchen, version, plan
   const proof = selected?.release;
   const pairBinding = sha256(JSON.stringify([family, name, identity, kitchenVersion, manifestSha256, artifactSha256,
     addressesSha256, plan, kitchen.router, kitchen.program,
-    proof ? [proof.version, proof.address, proof.runtimeSha256, proof.probe, proof.authority, proof.elfLength]
+    proof ? [proof.version, proof.address, proof.runtimeSha256, proof.probe, selected.installed.authority, proof.elfLength]
       : [exception, rules.absence]]));
   return { status, pairBinding, binding: sha256(JSON.stringify([pairBinding, phase, status])) };
+}
+
+// A manual run reports a rehearsal and an installed pair; both must bind the same counterpart observation.
+export function requireSamePair(rehearsal, installed) {
+  if (rehearsal?.status !== 'rehearsal' || installed?.status !== 'installed-pair' ||
+      installed.pairBinding !== rehearsal.pairBinding) fail('installed pair differs from the rehearsed counterpart');
+  return installed;
 }

@@ -82,7 +82,6 @@ permissions:
 env:
   VERSION: ${{ inputs.version }}
   COUNTERPART_VERSION: ${{ inputs.engine_version }}
-  KITCHEN_COMPATIBILITY_TARGETS: ${{ vars.KITCHEN_COMPATIBILITY_TARGETS }}
   CHAIN: ${{ inputs.chain }}
   KITCHEN_OWNER: ${{ inputs.kitchen_owner }}
   INITIAL_EXECUTION_FEE_WEI: ${{ inputs.initial_execution_fee_wei }}

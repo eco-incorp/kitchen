@@ -13,7 +13,7 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { validateInitialExecutionFee } from './evm-kitchen-initial-fee.mjs';
 import { predictPot, predictPotProxy, requireCreate3Activation, validatePotRuntime } from './evm-kitchen-profile.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
-import { checkCompatibility, compatibilityRules, sha256 } from './kitchen-local-compatibility.mjs';
+import { checkCompatibility, compatibilityRules, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
 import { initCode, json, version } from './release-artifacts.mjs';
 
 const pkg = 'kitchen-evm';
@@ -642,7 +642,7 @@ async function main() {
     const selectedVersion = env.COUNTERPART_VERSION;
     if (manual && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
     const compatibilityTarget = { family: 'evm', name: chain, identity: String(net.id) };
-    const rules = compatibilityRules(compatibilityTarget, env.KITCHEN_COMPATIBILITY_TARGETS);
+    const rules = compatibilityRules(compatibilityTarget);
     const exception = recordOnly ? 'record-recovery' : kitchenEmpty ? 'bootstrap' : kitchenRepair ? 'repair' : undefined;
     const reserved = [target.router, target.implementation, target.kitchen, target.verificationPot, factory, deployer];
     const verifyPair = (at, approved = rehearsal, installed = false) => checkCompatibility({
@@ -661,7 +661,7 @@ async function main() {
         if (rehearsal.actions.length) {
           console.log('Installed pair: not verified; the exact released stack or fixed verification Pot is not installed');
         } else {
-          const installed = await verifyPair(view, rehearsal, true);
+          const installed = requireSamePair(candidate, await verifyPair(view, rehearsal, true));
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
           console.log(`Kitchen compatibility: ${installed.status} (unsigned fixed-Router Pot cook passed without overrides)`);

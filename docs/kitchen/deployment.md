@@ -20,7 +20,7 @@ An installed-state mismatch or inconclusive rehearsal fails the workflow. EVM re
 
 ### Unpaired bootstrap and repair
 
-Omit the counterpart version only after verified absence on an eligible first bootstrap, narrow repair, or record-only recovery. EVM can resume bootstrap with byte-identical Router or implementation components already installed. If its exact proxy is present, repair can finish a zero Router, or mint only the missing fixed verification Pot when the exact released Router is already active. Solana repair only initializes a missing fee account on identical installed bytes. These operations do not verify a pair. Run the compatibility check after the counterpart is installed.
+Omit the counterpart version only after verified absence on an eligible first bootstrap, narrow repair, or record-only recovery. Absence means every counterpart address in the tracked release registry is unoccupied on the target, at the pinned EVM block or in one finalized Solana snapshot. If any tracked address is occupied, select and prove its exact version. A counterpart that is not in the registry is not detected; track its release before relying on absence. EVM can resume bootstrap with byte-identical Router or implementation components already installed. If its exact proxy is present, repair can finish a zero Router, or mint only the missing fixed verification Pot when the exact released Router is already active. Solana repair only initializes a missing fee account on identical installed bytes. These operations do not verify a pair. Run the compatibility check after the counterpart is installed.
 
 ### Recover a deployment record
 
@@ -44,15 +44,17 @@ function main(seed: Uint256): Uint256 {
 }
 ```
 
-Set `KITCHEN_COMPATIBILITY_TARGETS` to a JSON array of approved target records: `family` (`evm` or `svm`), registered target `name`, canonical `identity` (EVM chain ID string or Solana genesis), and `releases` keyed by exact approved version. An EVM value is `{}`; a Solana value contains only `authority` (the approved loader public key or `null` for immutable). The optional `absence` array must cover every known and any other managed counterpart address. On Solana all counterpart program and ProgramData accounts are checked in one finalized response; an inventory that cannot fit or an incomplete snapshot fails. A version without tracked runtime identity and a reviewed probe cannot pass regardless of target configuration.
+No repository variable or per-target approval list is used. The target must be a network in the tracked [registry](chains.md), and the provider must report its chain ID or Solana genesis. Any tracked target accepts a counterpart version whose registry entry carries a runtime digest and a reviewed probe. Earlier tracked releases without those pins deliberately stop the run, whether selected or found installed when the version is omitted.
+
+On Solana, the counterpart loader authority (a public key, or none when immutable) is read from the same finalized ProgramData snapshot that proves the exact ELF. A mainnet counterpart must be immutable. On devnet and testnet it must be immutable or held by the supplied Kitchen upgrade authority. Any other authority stops the run, before a write and on the installed pair. The observed authority is bound into the preflight and apply digests and read again before each write, so a change stops the run. The manual check reports an installed pair only when its digest matches the rehearsal. Dispatch inputs never supply counterpart identity; the Kitchen authority input only limits which observed authority is acceptable. All tracked counterpart program and ProgramData accounts are checked in one finalized response when the version is omitted; an incomplete snapshot fails.
 
 On EVM, the RPC must support `eth_call` state overrides on a pinned block. Only candidate Kitchen accounts are overlaid. On Solana, identical Kitchen bytes can use an unsigned finalized RPC simulation. Changed bytes need an isolated loopback validator. An immutable counterpart uses explicit genesis accounts, and readback must prove no authority and the exact ELF. The validator holds authenticated public chain bytes in private ephemeral scratch. Never log, cache, upload, or commit them. These checks trust the approved chain RPC and the isolated runner. No counterpart package is fetched by a workflow, and no simulation signs or broadcasts.
 
 ## Owner setup
 
-Protect `main`. Create the single `release-deploy` environment explicitly. Restrict it to the `main` branch, require reviewers, and disable administrator bypass. This is one reviewer policy for all write jobs. Enable **Prevent self-review** if a different reviewer is required. A workflow reference alone can create an unprotected environment; check that the repository's GitHub plan supports the required rules.
+Protect `main`. Create the single `release-deploy` environment explicitly. Restrict it to the `main` branch and require reviewers. This is one reviewer policy for all write jobs. Administrator bypass may stay enabled: a write job still requires a GitHub-recorded approval for the same run from a configured reviewer, so a bypassed wait without that approval stops the job before any write. Enable **Prevent self-review** if a different reviewer is required. A workflow reference alone can create an unprotected environment; check that the repository's GitHub plan supports the required rules.
 
-Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHub approval for that run and `release-deploy`. If GitHub does not report valid approval or policy, the job stops. Release publishing, record-only recovery, and anonymous Blockscout submission also require approval; they need no chain signer. Redispatch for a fresh approval instead of using **Re-run failed jobs**.
+Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHub-recorded approval for that run and `release-deploy`. If GitHub does not report valid approval or policy, the job stops. Release publishing, record-only recovery, and anonymous Blockscout submission also require approval; they need no chain signer. Redispatch for a fresh approval instead of using **Re-run failed jobs**.
 
 | Secret | Scope | Used by |
 | --- | --- | --- |
@@ -62,7 +64,7 @@ Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHu
 | `SOLANA_DEPLOYER_PRIVATE_KEY` | `release-deploy` only | Solana deployment or fee change by the confirmed upgrade authority |
 | `SOLANA_KITCHEN_PROGRAM_KEYPAIR` | `release-deploy` only | Initial Solana deployment for the released program ID |
 
-`KITCHEN_COMPATIBILITY_TARGETS` is a public repository variable used to approve compatible targets. Do not define chain signing keys at repository or organization scope. Read-only jobs do not use an environment. Both deploy and both manual compatibility callers pass only the named `ALCHEMY_API_KEY` to the reusable preflight. No PR CI job receives a provider key or signer.
+These workflows read no repository variable. Do not define chain signing keys at repository or organization scope. Read-only jobs do not use an environment. Both deploy and both manual compatibility callers pass only the named `ALCHEMY_API_KEY` to the reusable preflight. No PR CI job receives a provider key or signer.
 
 Fund the EVM deployment caller and Solana authority for simulation. On HyperEVM, prepare the authorized signer for the required HyperCore identity and big-block opt-in. The shared EVM key must match the issuance deployer for deployment and the live Kitchen owner for fee apply. The fee workflow refuses if that key does not match the owner. Solana keys use CLI JSON keypair format. Record recovery uses no chain signing key.
 

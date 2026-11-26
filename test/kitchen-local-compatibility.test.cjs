@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
@@ -61,30 +61,85 @@ test('only eligible bootstrap or repair with complete public absence inventory c
   await assert.rejects(checked({ ...options, exception: 'repair', rules: { ...rules, absence: [`0x${'2'.repeat(40)}`] } }), /absence inventory/);
 });
 
-test('runtime identity and Solana ELF length cannot be supplied by target configuration', async () => {
+const solanaTestnet = { family: 'svm', name: 'solana-testnet', identity: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' };
+const solanaKitchen = { ...kitchen, router: undefined, program: new PublicKey(Buffer.alloc(32, 6)).toBase58() };
+
+test('targets, release pins and the absence inventory come only from tracked registries', async () => {
   const { compatibilityRules } = await library;
-  const config = record => JSON.stringify([record]);
-  assert.throws(() => compatibilityRules(target, config({ ...target, releases: { '1.5.0': { runtimeSha256 } } })), /only release versions/);
-  const result = compatibilityRules(target, config({ ...target, releases: { '1.5.0': {} } }));
-  assert.equal(result.releases[0].address, '0x8c3df550295f0f9975c5f0f3b017ff9982456c4a');
-  assert.equal(result.releases[0].runtimeSha256, '7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1');
-  assert.throws(() => compatibilityRules(target, config({ ...target, releases: {}, absence: [result.releases[0].address] })), /incomplete public absence/);
-  const svm = { family: 'svm', name: 'solana-testnet', identity: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' };
-  assert.throws(() => compatibilityRules(svm, config({ ...svm, releases: { '1.4.1': { authority: null, elfLength: 64 } } })), /only loader authority/);
-  const rules = compatibilityRules(svm, config({ ...svm, releases: { '1.4.0': { authority: null } } }));
-  assert.equal(rules.releases[0].runtimeSha256, 'a8844f9b11662c8da8a4df5e4ce50f4469eee67d529e8b37febd0d7d595fc471');
-  assert.equal(rules.releases[0].elfLength, 197168);
-  const current = compatibilityRules(svm, config({ ...svm, releases: { '1.4.1': { authority: null } } })).releases[0];
+  const registry = require('../.github/compatibility-releases.json');
+  const result = compatibilityRules(target);
+  assert.deepEqual(result.releases.map(item => item.version), Object.keys(registry.evm));
+  assert.deepEqual(result.absence, Object.values(registry.evm).map(item => item.address));
+  const evm = result.releases.find(item => item.version === '1.5.0');
+  assert.equal(evm.address, '0x8c3df550295f0f9975c5f0f3b017ff9982456c4a');
+  assert.equal(evm.runtimeSha256, '7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1');
+  // The retired per-target approval list can neither add identity pins nor shrink the inventory.
+  const retired = JSON.stringify([{ ...target, releases: { '1.4.0': { runtimeSha256 } }, absence: [address] }]);
+  assert.deepEqual(compatibilityRules(target, retired), result);
+  for (const wrong of [{ identity: '8453' }, { name: 'unlisted' }, { name: 'constructor' }, { family: 'other' }, { family: 'svm' }]) {
+    assert.throws(() => compatibilityRules({ ...target, ...wrong }), /canonical target/);
+  }
+  const testnet = compatibilityRules(solanaTestnet);
+  assert.deepEqual(testnet.absence, Object.values(registry.svm).map(item => item.address));
+  assert.ok(testnet.releases.every(item => !Object.hasOwn(item, 'authority')));
+  const previous = testnet.releases.find(item => item.version === '1.4.0');
+  assert.equal(previous.runtimeSha256, 'a8844f9b11662c8da8a4df5e4ce50f4469eee67d529e8b37febd0d7d595fc471');
+  assert.equal(previous.elfLength, 197168);
+  const current = testnet.releases.find(item => item.version === '1.4.1');
   assert.equal(current.elfLength, 201440);
   assert.equal(current.runtimeSha256, '3b59690b7305646ecf7553f4a54faacea5fd878554a4d231a02d8a21523e41ae');
   assert.equal(current.probe, 'arithmetic-v1');
-  assert.throws(() => compatibilityRules(svm, config({ ...svm, identity: 'wrong', releases: {} })), /canonical target/);
+  const mainnet = compatibilityRules({ family: 'svm', name: 'solana-mainnet', identity: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' });
+  assert.equal(mainnet.releases.find(item => item.version === '1.4.1').runtimeSha256,
+    'f1dd51a82d48c00f9dbd5101332331314a6eb1a91d15b1174817c95f50cd3d7b');
+  assert.throws(() => compatibilityRules({ ...solanaTestnet, identity: 'wrong' }), /canonical target/);
+});
+
+test('a version without a tracked runtime digest and probe cannot pair on any tracked target', async () => {
+  const { checkCompatibility, compatibilityRules } = await library;
+  const runCook = async () => assert.fail('an unsupported version cannot cook');
+  const evm = compatibilityRules(target);
+  for (const version of ['1.4.0', '1.3.0', '1.5.1', '1.5', 'latest', 'constructor']) {
+    await assert.rejects(checked({ rules: evm, version, runCook }), /no reviewed public identity/);
+  }
+  const solana = { target: solanaTestnet, rules: compatibilityRules(solanaTestnet), kitchen: solanaKitchen, plan: 'e'.repeat(64), inspect, runCook };
+  for (const version of ['1.3.0', '1.2.0', '1.4.2']) {
+    await assert.rejects(checkCompatibility({ ...solana, version }), /no reviewed public identity/);
+  }
+});
+
+test('an omitted version must prove every tracked release address absent and never claims a pair', async () => {
+  const { checkCompatibility, compatibilityRules } = await library;
+  const derived = compatibilityRules(target);
+  const runCook = async () => assert.fail('an absence check cannot cook');
+  const seen = [];
+  const options = { rules: derived, version: '', exception: 'bootstrap', runCook, inspect: async at => { seen.push(at); return null; } };
+  assert.equal((await checked(options)).status, 'bootstrap');
+  assert.deepEqual(seen.sort(), [...derived.absence].sort());
+  assert.equal((await checked({ ...options, phase: 'installed', verifyInstalled: async () => {} })).status, 'bootstrap');
+  for (const occupied of derived.absence) {
+    await assert.rejects(checked({ ...options, inspect: async at => (at === occupied ? { occupied: true } : null) }), /occupied/);
+  }
+  await assert.rejects(checked({ ...options, exception: undefined }), /requires an exact counterpart version/);
+  const pinned = derived.releases.find(item => item.version === '1.5.0');
+  const paired = await checked({ rules: derived, version: '1.5.0', kitchen: { ...kitchen, router: pinned.router },
+    inspect: async () => ({ runtimeSha256: pinned.runtimeSha256 }), runCook: async () => Buffer.from('90'.padStart(64, '0'), 'hex') });
+  assert.equal(paired.status, 'rehearsal');
+
+  const solana = { target: solanaTestnet, rules: compatibilityRules(solanaTestnet), kitchen: solanaKitchen, version: '',
+    exception: 'repair', plan: 'e'.repeat(64), runCook, inspect: async () => null };
+  await assert.rejects(checkCompatibility(solana), /single finalized snapshot/);
+  let asked;
+  const repaired = await checkCompatibility({ ...solana, inspectAbsence: async addresses => { asked = addresses; return true; } });
+  assert.equal(repaired.status, 'repair');
+  assert.deepEqual(asked, solana.rules.absence);
+  await assert.rejects(checkCompatibility({ ...solana, inspectAbsence: async () => false }), /occupied/);
 });
 
 test('a newer Kitchen release can qualify only with the reviewed counterpart identity and fixed Router', async t => {
   const { compatibilityRules } = await library;
-  const rules = compatibilityRules(target, JSON.stringify([{ ...target, releases: { '1.5.0': {} } }]));
-  const release = rules.releases[0];
+  const rules = compatibilityRules(target);
+  const release = rules.releases.find(item => item.version === '1.5.0');
   const { checkedDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const { sha256 } = await import('../.github/scripts/release-artifacts.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'kitchen-newer-release-'));
@@ -195,10 +250,15 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
       return { context: { slot: 11 }, value: { err: null, returnData } };
     },
   };
-  const spec = { authority: owner.toBase58(), elfLength: image.length };
+  const spec = { elfLength: image.length };
   const installed = await svmCounterpart(connection, 9)(engine.toBase58(), spec);
   assert.equal(installed.runtimeSha256, sha256(image));
-  await assert.rejects(svmCounterpart(connection, 9)(engine.toBase58(), { ...spec, authority: null }), /authority/);
+  assert.equal(installed.authority, owner.toBase58());
+  data.data[12] = 0;
+  assert.equal((await svmCounterpart(connection, 9)(engine.toBase58(), spec)).authority, null);
+  data.data[12] = 2;
+  await assert.rejects(svmCounterpart(connection, 9)(engine.toBase58(), spec), /loader identity/);
+  data.data[12] = 1;
   data.data[data.data.length - 1] = 1;
   await assert.rejects(svmCounterpart(connection, 9)(engine.toBase58(), spec), /ELF length/);
   const idl = require('./fixtures/kitchen-fee-idl.json');
@@ -208,9 +268,9 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
   assert.deepEqual(await cook(), { result: answer, slot: 11 });
   const { checkCompatibility, compatibilityRules } = await library;
   const target = { family: 'svm', name: 'solana-testnet', identity: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' };
-  const rules = compatibilityRules(target, JSON.stringify([{ ...target, releases: { '1.4.1': { authority: owner.toBase58() } } }]));
-  const release = rules.releases[0];
-  const candidate = { ...kitchen, router: undefined, program: idl.address, version: '1.2.0' };
+  const rules = compatibilityRules(target);
+  const release = rules.releases.find(item => item.version === '1.4.1');
+  const candidate = { ...kitchen, router: undefined, program: idl.address, version: '1.2.0', authority: owner.toBase58() };
   const options = { target, rules, kitchen: candidate, version: release.version, plan: 'e'.repeat(64),
     inspect: async () => ({ ...installed, runtimeSha256: release.runtimeSha256 }),
     runCook: async selected => {
@@ -226,8 +286,62 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
   assert.equal(actual.status, 'installed-pair');
   assert.equal(actual.pairBinding, rehearsal.pairBinding);
   assert.notEqual(actual.binding, rehearsal.binding);
+  // The loader authority comes from the finalized snapshot; a change between preflight and apply changes both digests.
+  const drifted = await checkCompatibility({ ...options,
+    inspect: async () => ({ ...installed, authority: null, runtimeSha256: release.runtimeSha256 }) });
+  assert.notEqual(drifted.pairBinding, rehearsal.pairBinding);
+  assert.notEqual(drifted.binding, rehearsal.binding);
+  await assert.rejects(checkCompatibility({ ...options, inspect: async () => ({ runtimeSha256: release.runtimeSha256 }) }),
+    /loader authority/);
   returnData.programId = owner.toBase58();
   await assert.rejects(cook, /wrong program/);
+});
+
+const solanaKey = seed => new PublicKey(Buffer.alloc(32, seed)).toBase58();
+const kitchenAuthority = solanaKey(3);
+const installedPhase = { phase: 'installed', verifyInstalled: async () => {} };
+async function solanaPair(name, authority, extra = {}) {
+  const { checkCompatibility, compatibilityRules } = await library;
+  const target = { family: 'svm', name, identity: require('../.github/chains.json').svm[name].genesis };
+  const rules = compatibilityRules(target);
+  const { runtimeSha256 } = rules.releases.find(item => item.version === '1.4.1');
+  return checkCompatibility({ target, rules, version: '1.4.1', plan: 'e'.repeat(64),
+    kitchen: { ...solanaKitchen, authority: kitchenAuthority }, inspect: async () => ({ runtimeSha256, authority }),
+    runCook: async () => Buffer.from('90'.padStart(64, '0'), 'hex'), ...extra });
+}
+
+test('a Solana counterpart must be immutable on mainnet, and immutable or held by the Kitchen authority elsewhere', async () => {
+  const refused = { runCook: async () => assert.fail('a refused authority cannot cook') };
+  for (const name of ['solana-mainnet', 'solana-devnet', 'solana-testnet']) {
+    assert.equal((await solanaPair(name, null)).status, 'rehearsal');
+    assert.equal((await solanaPair(name, null, installedPhase)).status, 'installed-pair');
+    for (const phase of [{}, installedPhase]) {
+      await assert.rejects(solanaPair(name, solanaKey(4), { ...phase, ...refused }), /loader authority/);
+      await assert.rejects(solanaPair(name, undefined, { ...phase, ...refused }), /loader authority/);
+    }
+  }
+  for (const phase of [{}, installedPhase]) {
+    await assert.rejects(solanaPair('solana-mainnet', kitchenAuthority, { ...phase, ...refused }), /loader authority/);
+  }
+  for (const name of ['solana-devnet', 'solana-testnet']) {
+    assert.equal((await solanaPair(name, kitchenAuthority)).status, 'rehearsal');
+    assert.equal((await solanaPair(name, kitchenAuthority, installedPhase)).status, 'installed-pair');
+    await assert.rejects(solanaPair(name, kitchenAuthority, { ...refused, kitchen: solanaKitchen }), /loader authority/);
+  }
+});
+
+test('a manual check reports one pair only when its rehearsal and installed digests agree', async () => {
+  const { requireSamePair } = await library;
+  const rehearsal = await solanaPair('solana-devnet', kitchenAuthority);
+  const installed = await solanaPair('solana-devnet', kitchenAuthority, installedPhase);
+  assert.equal(requireSamePair(rehearsal, installed), installed);
+  // The counterpart became immutable between the two finalized snapshots: each passes alone, together they refuse.
+  const changed = await solanaPair('solana-devnet', null, installedPhase);
+  assert.equal(changed.status, 'installed-pair');
+  assert.throws(() => requireSamePair(rehearsal, changed), /installed pair differs/);
+  assert.throws(() => requireSamePair(rehearsal, rehearsal), /installed pair differs/);
+  assert.throws(() => requireSamePair(installed, installed), /installed pair differs/);
+  assert.throws(() => requireSamePair(undefined, installed), /installed pair differs/);
 });
 
 test('immutable Solana counterpart genesis keeps authority absent and exact ELF bytes', async t => {
@@ -239,9 +353,11 @@ test('immutable Solana counterpart genesis keeps authority absent and exact ELF 
   const address = new PublicKey(Buffer.alloc(32, 9)).toBase58();
   const image = Buffer.alloc(64);
   image.writeUInt32BE(0x7f454c46);
-  const release = { address, authority: null, elfLength: image.length };
+  const release = { address, elfLength: image.length };
+  assert.throws(() => immutableCounterpartGenesis(scratch, release, { authority: address, image }), /immutable genesis/);
+  assert.throws(() => immutableCounterpartGenesis(scratch, release, { authority: null, image: image.subarray(1) }), /immutable genesis/);
   const [programFlag, programId, programFile, dataFlag, dataId, dataFile] =
-    immutableCounterpartGenesis(scratch, release, image);
+    immutableCounterpartGenesis(scratch, release, { authority: null, image });
   const files = [programFile, dataFile];
   const accounts = files.map(path => {
     assert.equal(statSync(path).mode & 0o777, 0o600);
@@ -261,6 +377,7 @@ test('immutable Solana counterpart genesis keeps authority absent and exact ELF 
   const selected = await svmCounterpart(connection, 1)(address, release);
   assert.equal(selected.runtimeSha256, sha256(image));
   assert.equal(selected.programSlot, 0n);
+  assert.equal(selected.authority, null);
 });
 
 test('Solana absence reads the entire counterpart and ProgramData inventory at one finalized slot', async () => {
@@ -355,4 +472,11 @@ test('all four preflight calls pass only the optional RPC key without an environ
     const plan = called.jobs.rehearse.steps.find(step => step.id === `${family}-plan`);
     assert.equal(plan.env.ALCHEMY_API_KEY, rpcSecret.ALCHEMY_API_KEY);
   }
+});
+
+test('no workflow or composite action reads a repository variable', () => {
+  const root = join(__dirname, '..', '.github');
+  const files = readdirSync(root, { recursive: true }).filter(name => /\.ya?ml$/.test(name));
+  assert.ok(files.includes(join('workflows', 'kitchen-deploy-preflight.yml')));
+  for (const name of files) assert.doesNotMatch(readFileSync(join(root, name), 'utf8'), /\bvars\s*[.[]/, name);
 });

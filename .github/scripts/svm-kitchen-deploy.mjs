@@ -10,7 +10,7 @@ import bs58 from 'bs58';
 import { rpcUrl } from './chain-rpc.mjs';
 import { json, validateRelease } from './release-artifacts.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
-import { checkCompatibility, compatibilityRules, requireCounterpart } from './kitchen-local-compatibility.mjs';
+import { checkCompatibility, compatibilityRules, requireCounterpart, requireSamePair } from './kitchen-local-compatibility.mjs';
 import { ensureFee, feeAccountAbsent, requireUpgradeAuthority } from './svm-execution-fee.mjs';
 import { feeAccounts, ix, LOADER, pda, pdaWithBump, readFee, uint } from './svm-kitchen-instructions.mjs';
 
@@ -107,13 +107,12 @@ export function svmCounterpart(connection, minContextSlot, reserved = []) {
     }
     const authority = data.data[12] === 0 ? null : new PublicKey(data.data.subarray(13, HEADER)).toBase58();
     const programSlot = data.data.readBigUInt64LE(4);
-    if (authority !== release.authority || programSlot > BigInt(slot) ||
-        data.data.subarray(HEADER + release.elfLength).some(byte => byte !== 0)) {
-      throw new Error('Compatibility: deployed counterpart authority, slot, or ELF length mismatch');
+    if (programSlot > BigInt(slot) || data.data.subarray(HEADER + release.elfLength).some(byte => byte !== 0)) {
+      throw new Error('Compatibility: deployed counterpart slot or ELF length mismatch');
     }
     const image = data.data.subarray(HEADER, HEADER + release.elfLength);
     if (!image.subarray(0, 4).equals(Buffer.from([127, 69, 76, 70]))) throw new Error('Compatibility: expected deployed ELF');
-    return { image, runtimeSha256: hash(image), slot, programSlot };
+    return { image, runtimeSha256: hash(image), slot, programSlot, authority };
   };
 }
 
@@ -204,8 +203,8 @@ export async function svmCompatibilityCook(connection, { idl }, authority, { exi
   return { result, slot: checkedSlot };
 }
 
-export function immutableCounterpartGenesis(scratch, release, image) {
-  if (release.authority !== null || image.length !== release.elfLength) throw new Error('Compatibility: unexpected immutable genesis identity');
+export function immutableCounterpartGenesis(scratch, release, { authority, image }) {
+  if (authority !== null || image.length !== release.elfLength) throw new Error('Compatibility: unexpected immutable genesis identity');
   const program = new PublicKey(release.address);
   const [programData] = PublicKey.findProgramAddressSync([program.toBuffer()], LOADER);
   const write = (pubkey, data, executable) => {
@@ -230,14 +229,14 @@ async function rehearse(dir, artifact, authority, initialFee, counterpart, candi
   const running = () => validator && !failed && validator.exitCode === null && validator.signalCode === null;
   try {
     const programs = ['--upgradeable-program', artifact.idl.address, realpathSync(join(dir, ARTIFACTS[0])), authority.toBase58()];
-    if (counterpart?.release.authority === null) {
+    if (counterpart?.installed.authority === null) {
       // Agave's upgradeable-program shorthand can assign the default authority for `none`.
-      programs.push(...immutableCounterpartGenesis(scratch, counterpart.release, counterpart.installed.image));
+      programs.push(...immutableCounterpartGenesis(scratch, counterpart.release, counterpart.installed));
     } else if (counterpart) {
       // Only authenticated deployed bytes enter this ephemeral loopback ledger.
       const image = join(scratch, 'counterpart.so');
       writeFileSync(image, counterpart.installed.image, { flag: 'wx', mode: 0o600 });
-      programs.push('--upgradeable-program', counterpart.release.address, image, counterpart.release.authority);
+      programs.push('--upgradeable-program', counterpart.release.address, image, counterpart.installed.authority);
     }
     validator = spawn('solana-test-validator', ['--ledger', join(scratch, 'ledger'), '--bind-address', '127.0.0.1',
       '--mint', authority.toBase58(), ...programs],
@@ -262,7 +261,8 @@ async function rehearse(dir, artifact, authority, initialFee, counterpart, candi
     if (counterpart) {
       const { release, payload } = counterpart;
       const local = await svmCounterpart(connection, state.slot)(release.address, release);
-      if (local?.runtimeSha256 !== release.runtimeSha256 || local.programSlot !== 0n) {
+      if (local?.runtimeSha256 !== release.runtimeSha256 || local.programSlot !== 0n ||
+          local.authority !== counterpart.installed.authority) {
         throw new Error('Compatibility: isolated validator did not load the reviewed deployed counterpart');
       }
       return (await svmCompatibilityCook(connection, artifact, authority, { ...state, slot: local.slot },
@@ -466,7 +466,7 @@ async function main() {
     throw new Error('release or on-chain state changed since unsigned preflight');
   }
   const target = { family: 'svm', name: cluster, identity: chain.genesis };
-  const rules = compatibilityRules(target, process.env.KITCHEN_COMPATIBILITY_TARGETS);
+  const rules = compatibilityRules(target);
   const selectedVersion = process.env.COUNTERPART_VERSION;
   if (process.env.REQUIRE_PAIRED === 'true' && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
   const exception = recordOnly ? 'record-recovery' : before.state === 'absent' ? 'bootstrap' :
@@ -484,7 +484,8 @@ async function main() {
     return snapshot.absent;
   };
   const recheck = at => requireCounterpart(rules, selectedVersion, observedCounterpart(at), exception, absence(at));
-  const verifyPair = (state, installed = false) => checkCompatibility({ target, rules, kitchen: { ...pins, program: artifact.idl.address },
+  const verifyPair = (state, installed = false) => checkCompatibility({ target, rules,
+    kitchen: { ...pins, program: artifact.idl.address, authority: authority.toBase58() },
     version: selectedVersion, plan: digest, exception, inspect: observedCounterpart(state.slot), inspectAbsence: absence(state.slot),
     phase: installed ? 'installed' : 'rehearsal',
     verifyInstalled: async () => {
@@ -505,7 +506,8 @@ async function main() {
       const later = await recheck(cooked.slot);
       const kitchen = await inspect(connection, artifact, authority, observationSlot);
       observe(kitchen.slot);
-      if (later.installed.programSlot !== counterpart.programSlot || planBinding(kitchen) !== planBinding(state)) {
+      if (later.installed.programSlot !== counterpart.programSlot || later.installed.authority !== counterpart.authority ||
+          planBinding(kitchen) !== planBinding(state)) {
         throw new Error('Kitchen or counterpart changed during simulation');
       }
       return cooked.result;
@@ -518,7 +520,7 @@ async function main() {
     let installedOutput = 'installed_status=not-verified\n';
     if (process.env.REQUIRE_PAIRED === 'true') {
       if (before.state === 'current' && before.existingFee !== null) {
-        const installed = await verifyPair(before, true);
+        const installed = requireSamePair(candidate, await verifyPair(before, true));
         installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
         console.log(`Kitchen compatibility: ${installed.status} (unsigned finalized cook passed)`);
       } else {
