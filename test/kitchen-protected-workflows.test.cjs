@@ -30,7 +30,10 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     assert.equal(on.workflow_dispatch.inputs[input].type, 'boolean');
     assert.equal(on.workflow_dispatch.inputs[input].default, false);
     const writer = jobs[jobName];
-    assert.ok(writer.environment, 'protected write environment');
+    assert.deepEqual(
+      Object.entries(jobs).filter(([, job]) => job.environment !== undefined).map(([name, job]) => [name, job.environment]),
+      [[jobName, 'release-deploy']],
+    );
     assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
     assert.match(writer.if, new RegExp(`\\binputs\\.${input}\\b`));

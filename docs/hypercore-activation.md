@@ -2,9 +2,9 @@
 
 Dispatch **HyperCore activation** (`activate-hypercore.yml`) from the default branch for
 `hyperevm-testnet` (the default) or `hyperevm-mainnet`. Leave `activate` off to rehearse
-the EVM approval and deposit sequence on an isolated Anvil fork. The `hypercore-activation`
-protected environment supplies `ALCHEMY_API_KEY`. The rehearsal does
-not load a deployer signing key or send a live transaction.
+the EVM approval and deposit sequence on an isolated Anvil fork using the repository's
+`ALCHEMY_API_KEY`. The rehearsal uses no environment and loads no signing key.
+It sends no live transaction.
 
 The rehearsal checks a 2 USDC deposit; a 5 USDC fork balance leaves 3 USDC. Anvil cannot
 execute HyperCore, so the result is not proof of Core activation or credit.
@@ -18,19 +18,18 @@ a newer checkpoint backed by complete prior history. Neither path authorizes a l
 ## Live activation
 
 Live activation requires `eco-incorp/kitchen` to have `main` as its default branch.
-Before using `activate: true`, configure `hypercore-activation-write` as described in
-[owner setup](kitchen/deployment.md#owner-setup). Use `ALCHEMY_API_KEY` for the selected
-network and `EVM_DEPLOYER_PRIVATE_KEY` for the expected deployer. Set the signer only
-in `hypercore-activation-write`, not at repository or organization scope.
+Before using `activate: true`, configure `release-deploy` as described in
+[owner setup](kitchen/deployment.md#owner-setup). Keep `ALCHEMY_API_KEY` at repository
+scope and `EVM_DEPLOYER_PRIVATE_KEY` only in `release-deploy`.
 
-Live runs first use `hypercore-activation` to check the selected live network without a signer.
+Live runs first check the selected network without an environment or signer.
 An already-active account ends the run without a deposit or a writer slot. An inactive account
 needs a complete, bounded deposit-history scan from the configured checkpoint. Once the
 read-only check passes, the job rehearses the approval and deposit on an isolated Anvil fork.
 Only a successful rehearsal of the deposit queues for protected approval and the shared
 `kitchen-production-writes` lock.
 
-Under the lock, the write job repeats the rehearsal on a fresh fork with the write environment's
+Under the lock, the write job repeats the rehearsal on a fresh fork with the repository's
 RPC credential but without the signing key. Only a successful rehearsal enables the signing
 step, which rechecks the live chain, role, deposit history, and balances before any approval or
 deposit. The run stops if the history now exceeds the budget or a rehearsal fails, and skips

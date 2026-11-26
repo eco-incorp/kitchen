@@ -12,6 +12,6 @@ description: Use when planning, validating, or publishing a standalone Kitchen E
 
 ## Owner setup
 
-Configure `kitchen-evm-release` and `kitchen-svm-release` per [owner setup](../../../docs/kitchen/deployment.md#owner-setup). The protected publish job uses the built-in token; it needs no custom signing key. Grant the repository Write Actions access to each existing package, confirm consumer read access, and approve existing baseline tags before publishing.
+Configure `release-deploy` per [owner setup](../../../docs/kitchen/deployment.md#owner-setup). It uses one reviewer policy for all writes; the publish job uses the built-in token and no signing key. Grant the repository Write Actions access to each existing package, confirm consumer read access, and approve existing baseline tags before publishing.
 
 Use [release address identity](../../../docs/kitchen/release-addresses.md) for package inputs. Release and CI do not depend on a counterpart or compatibility check. Do not dispatch from a review task.

@@ -28,13 +28,12 @@ constructor arguments come from its original deployment, not its current impleme
 
 Leave `submit` off for a read-only preflight. It does not submit source or mutate deployment records.
 The release and its record must be in this repository; historical snapshots are not a substitute.
-For Etherscan V2 lookups, configure `ETHERSCAN_API_KEY` in
-`kitchen-evm-verification-preflight`.
+For Etherscan V2, configure the repository secret `ETHERSCAN_API_KEY`.
 Ink mainnet and Arc testnet use their Blockscout instances.
 
-Configure `kitchen-evm-verification-write` with the protections in [owner setup](deployment.md#owner-setup).
+Configure `release-deploy` with the protections in [owner setup](deployment.md#owner-setup).
 The submission checks GitHub's recorded approval for the fresh dispatch before contacting the explorer.
-Etherscan uses `ETHERSCAN_API_KEY` in the write environment. Blockscout needs no explorer secret;
+Etherscan uses the same repository key for submission. Blockscout needs no explorer secret;
 it still requires the same protected GitHub approval.
 
 Set `submit` to true when dispatching a run that should submit source. A successful preflight and

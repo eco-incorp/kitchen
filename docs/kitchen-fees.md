@@ -42,12 +42,12 @@ does not submit a transaction, initialize a missing deployment or publish a reco
 
 ## Protected apply
 
-Configure `kitchen-fee-apply` per [owner setup](kitchen/deployment.md#owner-setup).
-Set the applicable signer only in that environment, never at repository or organization level:
+Configure `release-deploy` per [owner setup](kitchen/deployment.md#owner-setup).
+Store chain signers only there. Set `ALCHEMY_API_KEY` at repository scope.
 
 | Secret | Used by |
 | --- | --- |
-| `EVM_DEPLOYER_PRIVATE_KEY` | EVM Kitchen owner; 32-byte hex key |
+| `EVM_DEPLOYER_PRIVATE_KEY` | Shared EVM key; the fee workflow requires it to match the live Kitchen owner |
 | `SOLANA_DEPLOYER_PRIVATE_KEY` | Current Solana upgrade authority; JSON keypair |
 | `ALCHEMY_API_KEY` | Alchemy-backed networks; not used for Solana testnet |
 

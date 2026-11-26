@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const helper = import('../.github/scripts/kitchen-write-approval.mjs');
-const environment = 'kitchen-evm-verification-write';
+const environment = 'release-deploy';
 const branch = 'refs/heads/main';
 const sha = 'b'.repeat(40);
 const env = {
@@ -56,6 +56,7 @@ test('auto-created environment, unavailable API, and unrelated or stale approval
     { reviews: [{ ...approval, user: null }] },
     { reviews: [{ ...approval, user: run.actor }] },
     { reviews: [{ ...approval, environments: [{ ...approval.environments[0], id: 74 }] }] },
+    { reviews: [{ ...approval, environments: [{ ...approval.environments[0], name: 'different-environment' }] }] },
     { variables: { ...env, GITHUB_RUN_ATTEMPT: '2' } },
     { variables: { ...env, GITHUB_EVENT_NAME: 'pull_request' } },
     { job: { ...run, head_sha: 'a'.repeat(40) } },

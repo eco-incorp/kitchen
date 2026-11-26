@@ -334,11 +334,12 @@ test('manual compatibility and deployment share an unsigned workflow that cannot
   }
 });
 
-test('all four preflight calls pass only the optional RPC key to the family environment', () => {
+test('all four preflight calls pass only the optional RPC key without an environment', () => {
   const workflow = file => load(readFileSync(join(__dirname, '..', '.github/workflows', `${file}.yml`), 'utf8'));
   const called = workflow('kitchen-deploy-preflight');
   assert.deepEqual(called.on.workflow_call.secrets, { ALCHEMY_API_KEY: { required: false } });
-  assert.equal(called.jobs.rehearse.environment, "${{ format('kitchen-{0}-deploy-preflight', inputs.family) }}");
+  assert.equal(called.jobs.rehearse.environment, undefined);
+  assert.doesNotMatch(JSON.stringify(called.on.workflow_call.outputs), /secrets\./);
 
   const manual = workflow('kitchen-compatibility');
   const rpcSecret = { ALCHEMY_API_KEY: '${{ secrets.ALCHEMY_API_KEY }}' };
@@ -347,8 +348,10 @@ test('all four preflight calls pass only the optional RPC key to the family envi
     ['evm-plan', 'svm-plan'],
   );
   for (const family of ['evm', 'svm']) {
-    assert.deepEqual(manual.jobs[family].secrets, rpcSecret);
-    assert.deepEqual(workflow(`deploy-kitchen-${family}`).jobs.preflight.secrets, rpcSecret);
+    for (const call of [manual.jobs[family], workflow(`deploy-kitchen-${family}`).jobs.preflight]) {
+      assert.equal(call.environment, undefined);
+      assert.deepEqual(call.secrets, rpcSecret);
+    }
     const plan = called.jobs.rehearse.steps.find(step => step.id === `${family}-plan`);
     assert.equal(plan.env.ALCHEMY_API_KEY, rpcSecret.ALCHEMY_API_KEY);
   }

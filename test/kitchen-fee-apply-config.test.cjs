@@ -35,8 +35,8 @@ test("fee apply needs explicit opt-in, passed preflight and environment approval
   assert.equal(preflight.if, "github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'");
   assert.equal(apply.if, `${preflight.if} && inputs.apply == true`);
   assert.equal(apply.needs, "preflight");
-  assert.equal(preflight.environment, "kitchen-fee-preflight");
-  assert.equal(apply.environment, "kitchen-fee-apply");
+  assert.equal(preflight.environment, undefined);
+  assert.equal(apply.environment, "release-deploy");
   assert.deepEqual(apply.concurrency, { group: "kitchen-production-writes", "cancel-in-progress": false });
 });
 

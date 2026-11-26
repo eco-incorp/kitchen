@@ -22,7 +22,7 @@ for (const target of ['evm', 'svm']) {
 
     const publish = workflow.jobs.publish;
     assert.equal(publish.needs, 'preflight');
-    assert.equal(publish.environment, `kitchen-${target}-release`);
+    assert.equal(publish.environment, 'release-deploy');
     assert.deepEqual(publish.permissions, { actions: 'read', contents: 'write', packages: 'write' });
     assert.equal(publish.concurrency['cancel-in-progress'], false);
     assert.match(publish.if, /github\.event_name == 'workflow_dispatch'/);
@@ -32,7 +32,7 @@ for (const target of ['evm', 'svm']) {
     assert.match(publish.if, /github\.event\.repository\.default_branch == 'main'/);
     assert.match(publish.if, /needs\.preflight\.outputs\.version != ''/);
     const approval = publish.steps.find(step => step.run?.includes('kitchen-write-approval.mjs'));
-    assert.equal(approval.run, `node .github/scripts/kitchen-write-approval.mjs kitchen-${target}-release`);
+    assert.equal(approval.run, 'node .github/scripts/kitchen-write-approval.mjs release-deploy');
     assert.equal(approval.env.GH_TOKEN, '${{ github.token }}');
     assert.doesNotMatch(JSON.stringify(publish.steps.slice(0, -1)), /secrets\./);
     const finalStep = publish.steps.at(-1);

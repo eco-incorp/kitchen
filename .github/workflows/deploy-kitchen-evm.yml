@@ -119,7 +119,7 @@ jobs:
     if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@refs/heads/main' && inputs.apply == true && inputs.dry_run == false
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    environment: kitchen-evm-deploy-apply
+    environment: release-deploy
     permissions:
       actions: read
       contents: write
@@ -136,7 +136,7 @@ jobs:
       - name: Verify protected deployment approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs kitchen-evm-deploy-apply
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: v1.5.1

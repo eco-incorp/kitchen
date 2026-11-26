@@ -21,7 +21,7 @@ test('chain and release writes keep signer and job token scoped to the approved 
   }
   assert.doesNotMatch(apply.if, /pot_hash_change_acknowledged/);
   assert.deepEqual(apply.concurrency, { group: 'kitchen-production-writes', 'cancel-in-progress': false });
-  assert.equal(apply.environment, 'kitchen-evm-deploy-apply');
+  assert.equal(apply.environment, 'release-deploy');
   assert.deepEqual(apply.permissions, { actions: 'read', contents: 'write' });
   const signed = apply.steps.find(step => step.env?.EVM_DEPLOYER_PRIVATE_KEY);
   const record = apply.steps.find(step => step.run?.includes('--publish-record'));

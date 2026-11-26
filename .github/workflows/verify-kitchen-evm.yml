@@ -35,7 +35,6 @@ jobs:
     if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: kitchen-evm-verification-preflight
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.release.outputs.commit }}
@@ -97,7 +96,7 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: kitchen-evm-verification-write
+    environment: release-deploy
     permissions:
       actions: read
       contents: read

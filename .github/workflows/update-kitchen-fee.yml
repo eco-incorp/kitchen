@@ -40,7 +40,6 @@ jobs:
     if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: kitchen-fee-preflight
     outputs:
       release_binding: ${{ steps.release-binding.outputs.digest }}
       evm_owner: ${{ steps.fee.outputs.evm_owner }}
@@ -86,7 +85,7 @@ jobs:
     if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.apply == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: kitchen-fee-apply
+    environment: release-deploy
     permissions:
       actions: read
       contents: read
@@ -107,7 +106,7 @@ jobs:
       - name: Verify protected fee approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs kitchen-fee-apply
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         if: ${{ !startsWith(inputs.chain, 'solana-') }}
         with:
@@ -145,7 +144,7 @@ jobs:
           EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}
         run: |
           [[ "${EVM_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
-            echo "Missing EVM_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
+            echo "Missing EVM_DEPLOYER_PRIVATE_KEY in release-deploy" >&2
             exit 1
           }
           node .github/scripts/update-kitchen-fee.mjs
@@ -160,7 +159,7 @@ jobs:
           SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
         run: |
           [[ "${SOLANA_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
-            echo "Missing SOLANA_DEPLOYER_PRIVATE_KEY in kitchen-fee-apply" >&2
+            echo "Missing SOLANA_DEPLOYER_PRIVATE_KEY in release-deploy" >&2
             exit 1
           }
           node .github/scripts/update-kitchen-fee.mjs

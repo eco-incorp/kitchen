@@ -378,7 +378,7 @@ globalThis.fetch = async (url, options) => {
   if (origin === "https://api.github.com") {
     assert.equal(options.headers.authorization, "Bearer synthetic-gh-token");
     assert.equal(options.method ?? "GET", "GET");
-    const name = "kitchen-evm-verification-write";
+    const name = "release-deploy";
     const policy = { id: 17, name, protection_rules: [
       { type: "required_reviewers", prevent_self_review: true, reviewers: [{ reviewer: { id: 2 } }] },
     ] };
@@ -504,8 +504,8 @@ test("explorer workflow confines submission and its credentials to the opted-in 
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.equal(preflight.permissions, undefined);
   assert.deepEqual(submit.permissions, { actions: "read", contents: "read" });
-  assert.equal(preflight.environment, "kitchen-evm-verification-preflight");
-  assert.equal(submit.environment, "kitchen-evm-verification-write");
+  assert.equal(preflight.environment, undefined);
+  assert.equal(submit.environment, "release-deploy");
   assert.equal(submit.needs, "preflight");
   assert.match(submit.if, /github\.repository == 'eco-incorp\/kitchen'/);
   assert.match(submit.if, /github\.event_name == 'workflow_dispatch'/);

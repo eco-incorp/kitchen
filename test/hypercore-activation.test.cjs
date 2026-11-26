@@ -27,7 +27,7 @@ test("activation is manual, default-off, and confined to the protected write job
   assert.match(rejection.steps[0].run, /exit 1/);
   const job = workflow.jobs.rehearse;
   assert.match(job.if, /github\.ref == .*default_branch.*!inputs\.activate/);
-  assert.equal(job.environment, "hypercore-activation");
+  assert.equal(job.environment, undefined);
   assert.equal(job.env.CHAIN, "${{ inputs.chain }}");
   assert.equal(job.steps[0].with["persist-credentials"], false);
   const preflight = workflow.jobs.preflight;
@@ -35,7 +35,7 @@ test("activation is manual, default-off, and confined to the protected write job
   assert.match(preflight.if, /github\.event_name == 'workflow_dispatch'/);
   assert.match(preflight.if, /github\.ref == 'refs\/heads\/main'/);
   assert.match(preflight.if, /default_branch.*inputs\.activate == true/);
-  assert.equal(preflight.environment, "hypercore-activation");
+  assert.equal(preflight.environment, undefined);
   assert.equal(preflight.concurrency, undefined);
   assert.equal(preflight.outputs.status, "${{ steps.replay.outputs.status }}");
   assert.equal(preflight.steps[0].with["persist-credentials"], false);
@@ -56,7 +56,7 @@ test("activation is manual, default-off, and confined to the protected write job
   assert.match(write.if, /github\.ref == 'refs\/heads\/main'/);
   assert.match(write.if, /needs\.preflight\.outputs\.status == 'dry-run-passed'/);
   assert.match(write.if, /github\.ref == .*default_branch.*inputs\.activate == true/);
-  assert.equal(write.environment, "hypercore-activation-write");
+  assert.equal(write.environment, "release-deploy");
   assert.equal(write["timeout-minutes"], 45);
   assert.deepEqual(write.concurrency, {
     group: "kitchen-production-writes",

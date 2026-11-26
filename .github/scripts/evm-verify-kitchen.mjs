@@ -416,7 +416,7 @@ async function main() {
     if (!/^[0-9a-f]{64}$/.test(expectedBinding ?? "")) {
       throw new Error("EXPECTED_VERIFICATION_BINDING is required for --submit");
     }
-    await requireWriteApproval("kitchen-evm-verification-write");
+    await requireWriteApproval("release-deploy");
   }
   const root = prepareRelease ? undefined : required("--root");
 
