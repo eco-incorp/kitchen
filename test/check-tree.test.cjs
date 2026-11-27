@@ -59,3 +59,29 @@ test('rejects unapproved dependency URLs without printing the value', t => {
   assert.match(result.stderr, /dependency configuration/);
   assert.doesNotMatch(result.stdout + result.stderr, /example\.invalid|elsewhere/);
 });
+
+test('accepts the two Claude Code aliases to tracked Kitchen skills', t => {
+  const { add, scan } = repository(t);
+  for (const name of ['kitchen-deploy', 'kitchen-release']) {
+    add(`.agents/skills/${name}/SKILL.md`, '# Kitchen skill\n');
+    add(`.claude/skills/${name}`, `../../.agents/skills/${name}`, '120000');
+  }
+  assert.equal(scan().status, 0);
+
+  add('docs/extra.md', '../README.md', '120000');
+  assert.match(scan().stderr, /path or file mode/);
+});
+
+test('rejects a Claude Code alias with a missing or redirected target', t => {
+  const { add, scan } = repository(t);
+  const alias = '.claude/skills/kitchen-deploy';
+  add(alias, '../../.agents/skills/kitchen-deploy', '120000');
+  assert.match(scan().stderr, /path or file mode/);
+
+  add('.agents/skills/kitchen-deploy/SKILL.md', '# Kitchen skill\n');
+  add(alias, '../../.agents/skills/other-skill', '120000');
+  const result = scan();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /path or file mode/);
+  assert.doesNotMatch(result.stdout + result.stderr, /other-skill/);
+});

@@ -14,6 +14,11 @@ const topLevel = new Set([
   'evm/release-artifacts/pot-profile.json',
   'svm/Anchor.toml', 'svm/Cargo.lock', 'svm/Cargo.toml', 'svm/rust-toolchain.toml', 'svm/rustfmt.toml',
 ]);
+// Only these Claude Code aliases may be tracked as symlinks.
+const skillLinks = new Map([
+  ['.claude/skills/kitchen-deploy', '.agents/skills/kitchen-deploy'],
+  ['.claude/skills/kitchen-release', '.agents/skills/kitchen-release'],
+]);
 const fixture = 'evm/test/kitchen/fixtures/kitchen-evm-1.1.0-implementation.runtime.hex';
 const fixtureDigest = '058c48955d4f85912774979dd204b2e327435d31b1a1087e60517afdd4efe214';
 const textTree = /^(?:\.github\/(?:actions\/|scripts\/|workflows\/)?|\.agents\/skills\/|docs\/|test\/|evm\/(?:src|test|script)\/|svm\/programs\/kitchen\/)(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:cjs|js|json|md|mjs|rs|sh|sol|toml|txt|yaml|yml)$/;
@@ -29,9 +34,10 @@ function checkTree() {
   const entries = records(git(['ls-files', '--stage', '-z']));
   const blobs = [];
   const gitlinks = new Set();
+  const regularFiles = new Set();
   let config;
   for (const entry of entries) {
-    const match = /^(100644|100755|160000) ([0-9a-f]{40,64}) 0\t([^\r\n]+)$/.exec(entry);
+    const match = /^(100644|100755|120000|160000) ([0-9a-f]{40,64}) 0\t([^\r\n]+)$/.exec(entry);
     if (!match) reject('path or file mode');
     const [, mode, oid, path] = match;
     if (mode === '160000') {
@@ -39,9 +45,14 @@ function checkTree() {
       gitlinks.add(path);
       continue;
     }
-    if (!topLevel.has(path) && path !== fixture && !textTree.test(path)) reject('path or file mode');
+    if (mode === '120000') {
+      if (!skillLinks.has(path)) reject('path or file mode');
+    } else {
+      if (!topLevel.has(path) && path !== fixture && !textTree.test(path)) reject('path or file mode');
+      regularFiles.add(path);
+    }
     if (path === '.gitmodules') config = oid;
-    blobs.push({ oid, path });
+    blobs.push({ oid, path, mode });
   }
 
   if (config || gitlinks.size) {
@@ -57,7 +68,7 @@ function checkTree() {
 
   const bytes = git(['cat-file', '--batch'], blobs.map(({ oid }) => `${oid}\n`).join(''));
   let offset = 0;
-  for (const { oid, path } of blobs) {
+  for (const { oid, path, mode } of blobs) {
     const end = bytes.indexOf(10, offset);
     const [name, type, size] = bytes.toString('ascii', offset, end).split(' ');
     const length = Number(size);
@@ -65,7 +76,12 @@ function checkTree() {
         || length < 0 || bytes[end + 1 + length] !== 10) reject('invalid Git blob');
     const blob = bytes.subarray(end + 1, end + 1 + length);
     offset = end + 2 + length;
-    if (path === fixture) {
+    if (mode === '120000') {
+      const target = skillLinks.get(path);
+      if (!regularFiles.has(`${target}/SKILL.md`) || !blob.equals(Buffer.from(`../../${target}`))) {
+        reject('path or file mode');
+      }
+    } else if (path === fixture) {
       if (createHash('sha256').update(blob).digest('hex') !== fixtureDigest) reject('fixture digest');
     } else if (!isUtf8(blob) || blob.includes(0)) {
       reject('expected UTF-8 text');
