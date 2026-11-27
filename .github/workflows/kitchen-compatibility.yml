@@ -1,0 +1,66 @@
+name: Check Kitchen compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Kitchen execution family
+        type: choice
+        options: [evm, svm]
+        required: true
+      target:
+        description: Exact chain or cluster name from the Kitchen registry
+        type: string
+        required: true
+      version:
+        description: Exact Kitchen release version
+        type: string
+        required: true
+      engine_version:
+        description: Exact installed counterpart release version
+        type: string
+        required: true
+      authority:
+        description: Public EVM Kitchen owner or Solana upgrade authority
+        type: string
+        required: true
+      initial_fee:
+        description: Initial execution fee in wei or lamports; ignored if already set
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  reject-untrusted-dispatch:
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'Run the manual compatibility check on the default main branch of eco-incorp/kitchen.' >&2
+          exit 1
+  evm:
+    if: inputs.family == 'evm' && github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+    with:
+      family: evm
+      version: ${{ inputs.version }}
+      engine_version: ${{ inputs.engine_version }}
+      target: ${{ inputs.target }}
+      authority: ${{ inputs.authority }}
+      initial_fee: ${{ inputs.initial_fee }}
+  svm:
+    if: inputs.family == 'svm' && github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+    with:
+      family: svm
+      version: ${{ inputs.version }}
+      engine_version: ${{ inputs.engine_version }}
+      target: ${{ inputs.target }}
+      authority: ${{ inputs.authority }}
+      initial_fee: ${{ inputs.initial_fee }}

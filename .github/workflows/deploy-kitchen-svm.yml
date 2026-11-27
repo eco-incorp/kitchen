@@ -1,0 +1,135 @@
+name: Deploy Kitchen SVM
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact Kitchen SVM release version (without the tag prefix)
+        type: string
+        required: true
+      engine_version:
+        description: Exact counterpart release version; omit only for an eligible unpaired operation
+        type: string
+        required: false
+      cluster:
+        description: Target Solana cluster
+        type: choice
+        options:
+          - solana-devnet
+          - solana-testnet
+          - solana-mainnet
+        default: solana-devnet
+      initial_execution_fee_lamports:
+        description: Positive fee for initialization only; an existing canonical fee is preserved
+        type: string
+        required: true
+      solana_upgrade_authority:
+        description: Public Kitchen upgrade authority and funded fee payer
+        type: string
+        required: true
+      apply:
+        description: Deploy or repair after unsigned preflight and approval
+        type: boolean
+        default: false
+      record_only:
+        description: Recover the release record for the exact installed program and fee; never submit a chain write
+        type: boolean
+        default: false
+      deployment_signature:
+        description: Finalized loader signature for the installed release when no published record supplies it
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION: ${{ inputs.version }}
+  COUNTERPART_VERSION: ${{ inputs.engine_version }}
+  CLUSTER: ${{ inputs.cluster }}
+  INITIAL_FEE: ${{ inputs.initial_execution_fee_lamports }}
+  UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
+  RECORD_ONLY: ${{ inputs.record_only }}
+  RECOVERY_SIGNATURE: ${{ inputs.deployment_signature }}
+
+jobs:
+  reject-non-default-branch:
+    if: github.event_name == 'workflow_dispatch' && (github.repository != 'eco-incorp/kitchen' || github.event.repository.full_name != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this workflow from the default branch" >&2
+          exit 1
+  preflight:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+    with:
+      family: svm
+      version: ${{ inputs.version }}
+      engine_version: ${{ inputs.engine_version }}
+      target: ${{ inputs.cluster }}
+      authority: ${{ inputs.solana_upgrade_authority }}
+      initial_fee: ${{ inputs.initial_execution_fee_lamports }}
+      record_only: ${{ inputs.record_only }}
+      deployment_signature: ${{ inputs.deployment_signature }}
+
+  apply:
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.apply == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    env:
+      APPROVED_RELEASE_BINDING: ${{ needs.preflight.outputs.release_binding }}
+      APPROVED_PREFLIGHT_DIGEST: ${{ needs.preflight.outputs.plan }}
+      EXPECTED_COMPATIBILITY: ${{ needs.preflight.outputs.compatibility }}
+      APPROVED_SVM_SLOT: ${{ needs.preflight.outputs.slot }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify protected deployment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - name: Install locked script dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: ./.github/actions/setup-kitchen-agave
+      - name: Resolve exact same-repository Kitchen release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs prepare
+      - name: Recheck the unsigned cook, bound plan, and release record slot without signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          RELEASE_BINDING: ${{ steps.release.outputs.binding }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs authorize
+      - name: Deploy or upgrade, verify exact code, and initialize or preserve fee
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ !inputs.record_only && secrets.SOLANA_DEPLOYER_PRIVATE_KEY || '' }}
+          SOLANA_KITCHEN_PROGRAM_KEYPAIR: ${{ !inputs.record_only && secrets.SOLANA_KITCHEN_PROGRAM_KEYPAIR || '' }}
+          RELEASE_BINDING: ${{ steps.release.outputs.binding }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs apply
+      - name: Publish and confirm sanitized deployment record on the approved release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BINDING: ${{ steps.release.outputs.binding }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs publish

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "cluster": "solana-mainnet",
+  "genesisHash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "kitchen": {
+    "version": "1.1.0",
+    "release": "kitchen-svm-v1.1.0",
+    "programId": "SauceYLdWyabKFwtevSAgsSDoMjCoTKtx1HTb63eJot",
+    "soSha256": "2f880b3ec4dc1e5675bad3705fba8d89537cf6621dc583360b76e0b0e2a33ef1",
+    "upgradeAuthority": "AAtikhEUPsLnCjvgBmV4oJrz9jdZxU6RwUUKoJQfYAY5",
+    "feeConfig": "DRBtuXHdgM2qjkC6rfZn6s1cMeU6rxauV5K9TVX5DpFs",
+    "executionFeeLamports": "85672",
+    "deploymentSignature": "3yNg8WJnBmwNqGbb64AoYVVXFxqXDzHeYVtFMhw4BeX2wMnCZNvfCSAawpLvLgwaZZJdQHyCnMbGCEdEMcmkD821",
+    "upgrades": {
+      "1.1.0": {
+        "deploymentSignature": "32bMvC51dG4MTqNPhEopfbG8vtPKcQV73LidgNyoKUkf24JhRNbck2ainmxjycy3rWBCBYFie6qHbMY7E4uZtKyX"
+      }
+    }
+  },
+  "readback": {
+    "checkedAt": "2026-11-20T19:09:24.885Z",
+    "slot": 471849229,
+    "kitchenVersion": "1.1.0",
+    "kitchenProgramDataAddress": "CGjQomnpQjXNZjQurHYaptvtPqunGCDmjnJntLV9nc5B"
+  },
+  "provenance": "historical-release"
+}

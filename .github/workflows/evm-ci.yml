@@ -1,0 +1,244 @@
+name: EVM Kitchen CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FOUNDRY_VERSION: 'v1.5.1'
+
+jobs:
+  build-and-test:
+    name: Build, test and generated artifacts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: evm
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and initialize public dependencies
+        working-directory: ${{ github.workspace }}
+        run: |
+          node .github/scripts/check-tree.mjs
+          git submodule update --init
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: forge fmt --check
+      - name: Build and verify the committed Pot profile
+        run: |
+          forge build src/Pot.sol
+          node script/generate-kitchen-pot-profile.mjs --check
+          forge build --sizes
+      - run: forge test
+      - run: forge test --isolate --match-contract '^KitchenCreate3LifecycleTest$'
+      - name: Reject sequential storage in the Kitchen, Pot and Router
+        run: |
+          for contract in Kitchen Pot Router; do
+            forge inspect "$contract" storageLayout --json | jq -e '.storage == []'
+          done
+      - name: Extract the release ABI bundle
+        env:
+          VERSION: '0.0.0-ci'
+          COMMIT: ${{ github.sha }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/v12-evm-abis.mjs" out "$RUNNER_TEMP/abis.json"
+
+  router-fork:
+    name: Router fork suites (Base + BSC + Ethereum + HyperEVM)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # `bash` and not GitHub's implicit default, which is `bash -e` — errexit without pipefail.
+        # Every `run:` below pipes or captures, and a pipeline whose left side dies must not be
+        # rescued by a succeeding right side. Scoped to this job so the `evm` job above keeps
+        # the shell it was written against.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+
+      # Main-only archive credentials. The suite inventory selects chains and RPC variables.
+      - name: Resolve the chains' endpoints
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          if [ -z "$ALCHEMY_API_KEY" ]; then
+            echo "::error::ALCHEMY_API_KEY is not set, so the Router fork suites cannot run."
+            echo "REFUSING: ALCHEMY_API_KEY is not set." >&2
+            echo "Configure archive RPC credentials before expecting this main-only check to pass." >&2
+            exit 1
+          fi
+
+          # `chain.mjs` per network rather than a `case` here: it refuses an unknown name and lists
+          # the known ones, and it is the same reader the deploy workflows use — so a network is
+          # configured in `.github/chains.json` once, for everything.
+          while IFS='=' read -r VAR CHAIN; do
+            HOST=$(node .github/scripts/chain.mjs --target evm --chain "$CHAIN" --field host)
+            RPC="https://$HOST/v2/$ALCHEMY_API_KEY"
+            # Actions masks the key itself; mask the assembled URL too so the whole string cannot
+            # surface in a forge trace, an error body, or a step output.
+            echo "::add-mask::$RPC"
+            echo "$VAR=$RPC" >> "$GITHUB_ENV"
+            echo "$VAR -> $CHAIN via $HOST"
+          done < <(node -e '
+            const m = require("./.github/router-fork-coverage.json");
+            for (const s of Object.values(m.suites)) console.log(`${s.rpcEnv}=${s.chain}`);
+          ')
+
+      # A PINNED BLOCK IS WHAT MAKES THIS CACHEABLE. Forked state at a fixed height never changes, so
+      # a hit is always correct — and the BSC pin is ~15M blocks back, where an archive read is the
+      # slow and rate-limited part of this job.
+      #
+      # `restore-keys` DELIBERATELY restores the previous pin's cache, and that is safe because of
+      # where the block number sits: foundry files rpc state under `<chain>/<block>`, so a restored
+      # entry cannot answer for a pin it does not contain — it only carries the blocks it already
+      # had. The key tracks the manifest so a moved pin gets its own entry; the prefix restore is
+      # what keeps a pin move from paying full archive cost for everything else the job reads.
+      - name: Cache forked chain state
+        uses: actions/cache@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: router-fork-rpc-${{ hashFiles('.github/router-fork-coverage.json') }}
+          restore-keys: router-fork-rpc-
+
+      # Run all suites and retain each failure's output before deciding the job result.
+      #
+      # The VERDICT is not this step's. It belongs to the guard below, because a zero exit here means
+      # only "forge had no complaint", which is exactly what a wholly-skipped run also produces.
+      - name: Run the Router fork suites
+        working-directory: evm
+        env:
+          RUN_FORK_TESTS: "true"
+        run: |
+          mkdir -p "$RUNNER_TEMP/fork-reports"
+          while IFS='=' read -r KEY SOURCE; do
+            echo "::group::$SOURCE"
+            status=0
+            forge test --match-path "$SOURCE" --json \
+              > "$RUNNER_TEMP/fork-reports/$KEY.out" 2> "$RUNNER_TEMP/fork-reports/$KEY.err" || status=$?
+            # `--json` puts the report on stdout and the human-readable run on stderr. It is NOT the
+            # only thing on stdout: foundry's tracing writes there too, so an endpoint that cannot
+            # serve the pinned block prints `ERROR sharedbackend: Failed to send/recv` INTO the
+            # report stream and the whole thing stops being JSON. Observed, not hypothetical — it is
+            # what a public BSC node does at this suite's archive-depth pin.
+            #
+            # So the report is taken as the last line that IS a JSON object, and everything else is
+            # forwarded to the log where it can be read. When there is no such line the extraction is
+            # empty, and the guard below refuses that as "produced no report" — which names the run
+            # rather than blaming `JSON.parse` for noise it was handed.
+            cat "$RUNNER_TEMP/fork-reports/$KEY.err" || true
+            grep -av '^{' "$RUNNER_TEMP/fork-reports/$KEY.out" >&2 || true
+            grep -a '^{' "$RUNNER_TEMP/fork-reports/$KEY.out" | tail -1 \
+              > "$RUNNER_TEMP/fork-reports/$KEY.json" || true
+            echo "forge exited $status"
+            echo "::endgroup::"
+          done < <(node -e '
+            const m = require("../.github/router-fork-coverage.json");
+            for (const s of Object.values(m.suites)) console.log(`${s.chain}=${s.path}`);
+          ')
+
+      # THE VERDICT. Refuses unless every case named in `.github/router-fork-coverage.json` came back
+      # `Success` — a skip, a rename, a deletion, an unregistered addition and a failure are five
+      # different ways for coverage to leave quietly, and all five are red here. On success it writes
+      # the suites, chains, pinned blocks and case counts into the job summary, so "the Router fork
+      # tests ran" is a claim with numbers attached rather than a green tick.
+      - name: Assert the fork suites actually ran
+        run: |
+          # One invocation per suite, each naming the suite it is the report for: a combined call
+          # could not tell "suite B is missing from the report" from "suite B was never asked for".
+          FAILED=0
+          CHECKED=0
+          while IFS='=' read -r KEY ID; do
+            echo "::group::coverage — $ID"
+            node .github/scripts/router-fork-coverage.mjs "$RUNNER_TEMP/fork-reports/$KEY.json" --suite "$ID" || FAILED=1
+            CHECKED=$((CHECKED + 1))
+            echo "::endgroup::"
+          done < <(node -e '
+            const m = require("./.github/router-fork-coverage.json");
+            for (const [id, s] of Object.entries(m.suites)) console.log(`${s.chain}=${id}`);
+          ')
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::Router fork coverage is not what .github/router-fork-coverage.json says it is."
+            exit 1
+          fi
+          # A failed manifest reader can leave the loop empty without setting FAILED.
+          EXPECTED=$(node -e '
+            process.stdout.write(String(Object.keys(require("./.github/router-fork-coverage.json").suites).length));
+          ')
+          if [ "$CHECKED" -ne "$EXPECTED" ]; then
+            echo "::error::Checked $CHECKED of $EXPECTED suites."
+            echo "REFUSING: expected $EXPECTED suites, $CHECKED were checked — the manifest reader" >&2
+            echo "produced nothing, so a green result here would mean nothing was verified." >&2
+            exit 1
+          fi
+          echo "checked $CHECKED of $EXPECTED suites in .github/router-fork-coverage.json"
+
+      # With no fork credentials, Foundry exits zero for a skipped suite. Check that the
+      # coverage guard still rejects that report specifically as a skip.
+      - name: Check the coverage guard can still fire
+        if: always()
+        working-directory: evm
+        run: |
+          # Use the manifest so every registered suite exercises the skip path.
+          CHECKED=0
+          while IFS='=' read -r KEY SOURCE ID; do
+            echo "::group::guard self-test — $ID"
+            status=0
+            forge test --match-path "$SOURCE" --json > "$RUNNER_TEMP/skipped-$KEY.out" 2>/dev/null || status=$?
+            grep -a '^{' "$RUNNER_TEMP/skipped-$KEY.out" | tail -1 > "$RUNNER_TEMP/skipped-$KEY.json" || true
+            if [ "$status" -ne 0 ]; then
+              echo "::error::\`forge test\` exited $status for skipped suite $ID; expected exit 0."
+              echo "Check whether Foundry changed its skip exit status before updating the guard." >&2
+              exit 1
+            fi
+            echo "confirmed: \`forge test\` exits 0 over a wholly-skipped $ID"
+            if node "${{ github.workspace }}/.github/scripts/router-fork-coverage.mjs" \
+                "$RUNNER_TEMP/skipped-$KEY.json" --suite "$ID" > "$RUNNER_TEMP/guard-$KEY.out" 2> "$RUNNER_TEMP/guard-$KEY.err"; then
+              echo "::error::The coverage guard ACCEPTED a run in which $ID skipped."
+              echo "REFUSING: the guard must reject a skipped suite. Check how it handles skipped setUp reports." >&2
+              exit 1
+            fi
+            # Distinguish a recognized skip from other errors such as a malformed report.
+            if ! grep -q 'SKIPPED ENTIRELY' "$RUNNER_TEMP/guard-$KEY.err"; then
+              echo "::error::The guard refused $ID, but not as a skip — so this step proves nothing about the skip path."
+              cat "$RUNNER_TEMP/guard-$KEY.err" >&2
+              exit 1
+            fi
+            echo "confirmed: the guard refuses $ID as SKIPPED ENTIRELY"
+            CHECKED=$((CHECKED + 1))
+            echo "::endgroup::"
+          done < <(node -e '
+            const m = require("../.github/router-fork-coverage.json");
+            for (const [id, s] of Object.entries(m.suites)) console.log(`${s.chain}=${s.path}=${id}`);
+          ')
+          # The loop has to have run, for the reason the verdict step above spells out: a manifest
+          # reader that dies feeds the loop nothing and every counter stays at its initial value.
+          EXPECTED=$(node -e '
+            process.stdout.write(String(Object.keys(require("../.github/router-fork-coverage.json").suites).length));
+          ')
+          if [ "$CHECKED" -ne "$EXPECTED" ]; then
+            echo "::error::Self-tested the guard against $CHECKED of $EXPECTED suites."
+            echo "REFUSING: the manifest reader produced nothing, so a green result here would mean" >&2
+            echo "the guard was never exercised." >&2
+            exit 1
+          fi
+          echo "confirmed: the guard refuses a skipped run, for all $CHECKED suites in the manifest"

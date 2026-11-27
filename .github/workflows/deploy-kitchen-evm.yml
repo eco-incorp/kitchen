@@ -1,0 +1,172 @@
+name: Deploy Kitchen EVM
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact published Kitchen EVM release version without the v prefix
+        type: string
+        required: true
+      engine_version:
+        description: Exact counterpart release version; omit only for an eligible unpaired operation
+        type: string
+        required: false
+      chain:
+        description: Target network
+        type: choice
+        required: true
+        default: base-testnet
+        options:
+          - arbitrum-mainnet
+          - arc-mainnet
+          - base-mainnet
+          - bsc-mainnet
+          - celo-mainnet
+          - ethereum-mainnet
+          - hyperevm-mainnet
+          - ink-mainnet
+          - monad-mainnet
+          - optimism-mainnet
+          - plasma-mainnet
+          - polygon-mainnet
+          - robinhood-mainnet
+          - sonic-mainnet
+          - tempo-mainnet
+          - unichain-mainnet
+          - worldchain-mainnet
+          - arbitrum-testnet
+          - arc-testnet
+          - base-testnet
+          - bsc-testnet
+          - celo-testnet
+          - ethereum-testnet
+          - hyperevm-testnet
+          - ink-testnet
+          - monad-testnet
+          - optimism-testnet
+          - plasma-testnet
+          - polygon-testnet
+          - robinhood-testnet
+          - sonic-testnet
+          - tempo-testnet
+          - unichain-testnet
+          - worldchain-testnet
+      kitchen_owner:
+        description: Public Kitchen owner; must match the issuance deployer for chain writes
+        type: string
+        required: true
+      initial_execution_fee_wei:
+        description: Positive fee in wei for a fresh proxy; an existing fee is preserved
+        type: string
+        required: true
+      pot_hash_change_acknowledged:
+        description: Stop stale factory callers and retain deployed Pots and their existing bindings before using this CREATE3 release
+        type: boolean
+        default: false
+      dry_run:
+        description: Force an unsigned simulation even if apply is selected
+        type: boolean
+        default: false
+      apply:
+        description: Apply after unsigned preflight and environment approval
+        type: boolean
+        default: false
+      record_only:
+        description: Recover the release record with an already installed exact Kitchen and fixed Pot; never submit a chain write
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  COUNTERPART_VERSION: ${{ inputs.engine_version }}
+  CHAIN: ${{ inputs.chain }}
+  KITCHEN_OWNER: ${{ inputs.kitchen_owner }}
+  INITIAL_EXECUTION_FEE_WEI: ${{ inputs.initial_execution_fee_wei }}
+  POT_CHANGE_ACK: ${{ inputs.pot_hash_change_acknowledged }}
+  RECORD_ONLY: ${{ inputs.record_only }}
+
+jobs:
+  reject-untrusted-dispatch:
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main' || github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'Dispatch from eco-incorp/kitchen on its default main branch' >&2
+          exit 1
+
+  preflight:
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/kitchen-deploy-preflight.yml
+    secrets:
+      ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+    with:
+      family: evm
+      version: ${{ inputs.version }}
+      engine_version: ${{ inputs.engine_version }}
+      target: ${{ inputs.chain }}
+      authority: ${{ inputs.kitchen_owner }}
+      initial_fee: ${{ inputs.initial_execution_fee_wei }}
+      apply_requested: ${{ inputs.apply && !inputs.dry_run }}
+      record_only: ${{ inputs.record_only }}
+      pot_hash_change_acknowledged: ${{ inputs.pot_hash_change_acknowledged }}
+
+  apply:
+    needs: preflight
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@refs/heads/main' && inputs.apply == true && inputs.dry_run == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify protected deployment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.5.1
+          cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Refetch the exact Kitchen release and source tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --prepare
+      - name: Recheck the bound release, plan, and unsigned cook before exposing the signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DEPLOY_BINDING: ${{ needs.preflight.outputs.release_binding }}
+          EXPECTED_REHEARSAL_BINDING: ${{ needs.preflight.outputs.plan }}
+          EXPECTED_COMPATIBILITY: ${{ needs.preflight.outputs.compatibility }}
+          APPROVED_EVM_BLOCK: ${{ needs.preflight.outputs.block }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --authorize
+      - name: Rehearse, deploy and confirm the Kitchen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DEPLOY_BINDING: ${{ needs.preflight.outputs.release_binding }}
+          EXPECTED_REHEARSAL_BINDING: ${{ needs.preflight.outputs.plan }}
+          EXPECTED_COMPATIBILITY: ${{ needs.preflight.outputs.compatibility }}
+          APPROVED_EVM_BLOCK: ${{ needs.preflight.outputs.block }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          EVM_DEPLOYER_PRIVATE_KEY: ${{ !inputs.record_only && secrets.EVM_DEPLOYER_PRIVATE_KEY || '' }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --apply
+      - name: Publish and confirm the sanitized deployment record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DEPLOY_BINDING: ${{ needs.preflight.outputs.release_binding }}
+        run: node .github/scripts/evm-kitchen-deploy.mjs --publish-record

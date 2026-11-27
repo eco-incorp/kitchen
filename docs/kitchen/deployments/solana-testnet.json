@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "cluster": "solana-testnet",
+  "genesisHash": "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY",
+  "kitchen": {
+    "version": "1.1.0",
+    "release": "kitchen-svm-v1.1.0",
+    "programId": "SauceYLdWyabKFwtevSAgsSDoMjCoTKtx1HTb63eJot",
+    "soSha256": "2f880b3ec4dc1e5675bad3705fba8d89537cf6621dc583360b76e0b0e2a33ef1",
+    "upgradeAuthority": "AAtikhEUPsLnCjvgBmV4oJrz9jdZxU6RwUUKoJQfYAY5",
+    "feeConfig": "DRBtuXHdgM2qjkC6rfZn6s1cMeU6rxauV5K9TVX5DpFs",
+    "executionFeeLamports": "0",
+    "deploymentSignature": "4PLqzKGFoWAP5E4srecAAPiAjsDkuhE53cycEYPzw3mTPDM8RBzvAz6Ktd3JE6XSuQCrZKnx8SkqYGi3tcbcxc9C"
+  },
+  "readback": {
+    "checkedAt": "2026-11-20T19:09:24.885Z",
+    "slot": 466970378,
+    "kitchenVersion": "1.1.0",
+    "kitchenProgramDataAddress": "CGjQomnpQjXNZjQurHYaptvtPqunGCDmjnJntLV9nc5B"
+  },
+  "provenance": "historical-release"
+}

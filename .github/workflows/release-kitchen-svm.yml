@@ -1,0 +1,190 @@
+name: Kitchen SVM release
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Approved baseline version (latest reachable Kitchen SVM release, without the tag prefix)
+        type: string
+        required: true
+      plan_only:
+        description: Compute the candidate version without building
+        type: boolean
+        default: false
+      publish:
+        description: Publish the tagged GitHub Release and GitHub Packages mirror
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      baseline_ref: ${{ steps.plan.outputs.baseline_ref }}
+    env: &build-env
+      RELEASE_PACKAGE: kitchen-svm
+      RUST_VERSION: '1.89.0'
+      CLI_RUST_VERSION: '1.100.0'
+      SOLANA_VERSION: v3.1.14
+      VERIFY_IMAGE: solanafoundation/solana-verifiable-build@sha256:f6b78c98ddb1774af9cf1b5ca00ccff4dac002eded106b4d44560c2c6be4188d
+      SOLANA_VERIFY_VERSION: '0.5.2'
+      CARGO_INCREMENTAL: '0'
+    defaults: &build-defaults
+      run:
+        shell: bash
+    steps:
+      - &require-main
+        name: Require main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$DEFAULT_BRANCH" = main
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - &check-tree
+        run: node .github/scripts/check-tree.mjs
+      - &install-planner
+        name: Install locked release dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - &plan
+        name: Plan from the approved tag
+        id: plan
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          PLAN=$(node .github/scripts/kitchen-release-preflight.mjs plan "$BASELINE")
+          jq -r '"version=\(.version // "")\ncommit=\(.commit)"' <<< "$PLAN" >> "$GITHUB_OUTPUT"
+          echo "baseline_ref=$(git rev-parse --verify "refs/tags/$RELEASE_PACKAGE-v$BASELINE")" >> "$GITHUB_OUTPUT"
+          jq -r '"Baseline: \(.baseline) | Candidate: \(.version // "none") | Commit: \(.commit)"' <<< "$PLAN"
+      - &toolchains
+        name: Install pinned toolchains without saving caches
+        if: &build-if ${{ !inputs.plan_only && steps.plan.outputs.version != '' && (!inputs.publish || github.job == 'publish') }}
+        working-directory: svm
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup toolchain install "$CLI_RUST_VERSION" --profile minimal --no-self-update
+          ANCHOR=$(sed -n 's/^anchor_version = "\(.*\)"/\1/p' Anchor.toml)
+          test -n "$ANCHOR"
+          cargo "+$CLI_RUST_VERSION" install --locked --force "anchor-cli@$ANCHOR"
+          test "$(anchor --version)" = "anchor-cli $ANCHOR"
+          cargo "+$CLI_RUST_VERSION" install --locked --force "solana-verify@$SOLANA_VERIFY_VERSION"
+          archive="$RUNNER_TEMP/solana-release-x86_64-unknown-linux-gnu.tar.bz2"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL \
+            "https://github.com/anza-xyz/agave/releases/download/${SOLANA_VERSION}/$(basename "$archive")" -o "$archive"
+          echo "06f97c065cc977cbec2f13ffc9bc9d3b92fef485431fcb370a269de69532ef51  $archive" | sha256sum --check --status
+          tar -xjf "$archive" -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/solana-release/bin"
+          [[ $("$bin/solana" --version) == "solana-cli ${SOLANA_VERSION#v} "* ]]
+          echo "$bin" >> "$GITHUB_PATH"
+      - &build
+        name: Build and test the verifiable Kitchen SBF and locked IDL
+        if: *build-if
+        working-directory: svm
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          STAGE="$RUNNER_TEMP/kitchen-svm-preflight"
+          SBF=$(mktemp -d "$RUNNER_TEMP/kitchen-sbf.XXXXXX")
+          EXPORT=$(mktemp -d "$RUNNER_TEMP/kitchen-verifiable.XXXXXX")
+          trap 'rm -rf "$SBF" "$EXPORT"' EXIT
+          mkdir "$STAGE"
+          # cargo build-sbf may emit an ephemeral build keypair. Never read or stage it.
+          cargo build-sbf --manifest-path programs/kitchen/Cargo.toml --sbf-out-dir "$SBF" -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
+          test -s "$SBF/kitchen.so"
+          check_stack_frames() {
+            if grep -Ei 'stack offset.*exceeded|max(imum)? stack frame|overwrites.*frame' "$1"; then exit 1; fi
+          }
+          check_stack_frames "$RUNNER_TEMP/sbf-build.log"
+
+          builder() { "$@" cargo build-sbf --version | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//'; }
+          BUILDER=$(builder env)
+          IMAGE_BUILDER=$(builder docker run --rm "$VERIFY_IMAGE")
+          test -n "$BUILDER"
+          test "$BUILDER" = "$IMAGE_BUILDER"
+          git diff --exit-code HEAD -- .
+          git -C "$GITHUB_WORKSPACE" archive "$COMMIT:svm" | tar -x -C "$EXPORT"
+          for file in Cargo.toml Cargo.lock Anchor.toml programs/kitchen/Cargo.toml programs/kitchen/src/lib.rs; do
+            if [[ ! -s "$EXPORT/$file" ]]; then
+              echo "Missing or empty SVM export file: $file" >&2
+              exit 1
+            fi
+          done
+          solana-verify build "$EXPORT" --base-image "$VERIFY_IMAGE" --library-name kitchen 2>&1 | tee "$RUNNER_TEMP/kitchen-verifiable.log"
+          sed $'s/\033\\[[0-9;]*m//g' "$RUNNER_TEMP/kitchen-verifiable.log" > "$RUNNER_TEMP/kitchen-verifiable-clean.log"
+          check_stack_frames "$RUNNER_TEMP/kitchen-verifiable-clean.log"
+          cmp Cargo.lock "$EXPORT/Cargo.lock"
+          VERIFIED_SBF="$EXPORT/target/deploy/kitchen.so"
+          test -s "$VERIFIED_SBF"
+          mkdir -p target/deploy
+          cp "$VERIFIED_SBF" target/deploy/kitchen.so
+          cargo test --locked -p kitchen
+          cmp "$VERIFIED_SBF" target/deploy/kitchen.so
+          cp target/deploy/kitchen.so "$STAGE/kitchen.so"
+          EXECUTABLE_HASH=$(solana-verify get-executable-hash "$STAGE/kitchen.so")
+          export BUILDER EXECUTABLE_HASH
+          anchor idl build -p kitchen -o "$STAGE/kitchen-idl.json" -- --locked
+          PROGRAM_ID=$(sed -n 's/^kitchen = "\(.*\)"/\1/p' Anchor.toml)
+          test "$(sed -n 's/^declare_id!("\(.*\)");$/\1/p' programs/kitchen/src/lib.rs)" = "$PROGRAM_ID"
+          git diff --exit-code -- Cargo.lock Anchor.toml programs/kitchen/src/lib.rs
+          node ../.github/scripts/kitchen-release-preflight.mjs assemble "$STAGE" "$PROGRAM_ID"
+          cat "$STAGE/manifest.json"
+
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && inputs.publish && !inputs.plan_only && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && needs.preflight.outputs.version != '' }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    concurrency:
+      group: kitchen-svm-release
+      cancel-in-progress: false
+    env: *build-env
+    defaults: *build-defaults
+    steps:
+      - *require-main
+      - *checkout
+      - *setup-node
+      - name: Verify protected publication approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - *check-tree
+      - *install-planner
+      - *plan
+      - name: Bind the build to the approved plan
+        env:
+          CHECKED_PLAN: ${{ toJSON(needs.preflight.outputs) }}
+          BUILD_PLAN: ${{ toJSON(steps.plan.outputs) }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          jq -e --argjson checked "$CHECKED_PLAN" '$checked == .' <<< "$BUILD_PLAN" >/dev/null \
+            || { echo "Release plan moved since preflight" >&2; exit 1; }
+          node .github/scripts/kitchen-release-preflight.mjs notes "$BASELINE" > "$RUNNER_TEMP/kitchen-release-notes.md"
+      - *toolchains
+      - *build
+      - name: Publish the tagged release and package mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+          PLAN_ONLY: ${{ inputs.plan_only }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASELINE: ${{ inputs.baseline }}
+          BASELINE_REF: ${{ steps.plan.outputs.baseline_ref }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: node .github/scripts/kitchen-release-publish.mjs "$RUNNER_TEMP/kitchen-svm-preflight" "$RUNNER_TEMP/kitchen-release-notes.md"

@@ -1,0 +1,19 @@
+name: Set up Kitchen deployment Agave tools
+description: Install the pinned Agave CLI and local validator for Kitchen deployment.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SOLANA_VERSION: v3.1.14
+      run: |
+        archive="$RUNNER_TEMP/solana-release-x86_64-unknown-linux-gnu.tar.bz2"
+        curl --proto '=https' --tlsv1.2 --retry 3 -fsSL \
+          "https://github.com/anza-xyz/agave/releases/download/${SOLANA_VERSION}/$(basename "$archive")" -o "$archive"
+        echo "06f97c065cc977cbec2f13ffc9bc9d3b92fef485431fcb370a269de69532ef51  $archive" | sha256sum --check --status
+        tar -xjf "$archive" -C "$RUNNER_TEMP"
+        bin="$RUNNER_TEMP/solana-release/bin"
+        [[ $("$bin/solana" --version) == "solana-cli ${SOLANA_VERSION#v} "* ]]
+        [[ $("$bin/solana-test-validator" --version) == "solana-test-validator ${SOLANA_VERSION#v}"* ]]
+        echo "$bin" >> "$GITHUB_PATH"

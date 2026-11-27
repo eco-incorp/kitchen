@@ -1,0 +1,98 @@
+name: Solana Kitchen CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: '1.89.0'
+  SOLANA_VERSION: 'v3.1.14'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+defaults:
+  run:
+    working-directory: svm
+    shell: bash
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    env:
+      # These rustfmt settings require nightly; the workspace stays on stable Rust.
+      RUSTFMT_TOOLCHAIN: nightly-2026-11-24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          rust-version: ${{ env.RUSTFMT_TOOLCHAIN }}
+          components: rustfmt
+          working-directory: svm
+          cache-key-suffix: format
+      - run: cargo +"$RUSTFMT_TOOLCHAIN" fmt --all -- --check
+
+  test:
+    name: Clippy, SBF and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          rust-version: ${{ env.RUST_VERSION }}
+          components: clippy
+          working-directory: svm
+          cache-key-suffix: test
+      - uses: ./.github/actions/setup-solana
+        with:
+          version: ${{ env.SOLANA_VERSION }}
+      - run: cargo clippy --locked -p kitchen --all-targets --all-features -- -D warnings
+      - name: Build SBF
+        run: |
+          cargo build-sbf --manifest-path programs/kitchen/Cargo.toml -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
+          if grep -Ei 'stack offset.*exceeded|max(imum)? stack frame|overwrites.*frame' "$RUNNER_TEMP/sbf-build.log"; then exit 1; fi
+          test -s target/deploy/kitchen.so
+      - run: cargo test --locked -p kitchen
+
+  kitchen-idl:
+    name: Generated IDL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          rust-version: ${{ env.RUST_VERSION }}
+          working-directory: svm
+          cache-key-suffix: idl
+      - name: Resolve and install the pinned Anchor CLI
+        run: |
+          VERSION=$(sed -n 's/^anchor_version = "\(.*\)"/\1/p' Anchor.toml)
+          test -n "$VERSION"
+          if [ "$(anchor --version 2>/dev/null || true)" != "anchor-cli $VERSION" ]; then
+            rustup toolchain install stable --profile minimal --no-self-update
+            cargo +stable install --locked --force "anchor-cli@$VERSION"
+          fi
+      - name: Build IDL and check program identity
+        run: |
+          anchor idl build -p kitchen -o "$RUNNER_TEMP/kitchen-idl.json" -- --locked
+          EXPECTED=$(sed -n 's/^kitchen = "\(.*\)"/\1/p' Anchor.toml)
+          test -n "$EXPECTED"
+          jq -e --arg expected "$EXPECTED" \
+            '.address == $expected and (.instructions | type == "array" and length > 0)' \
+            "$RUNNER_TEMP/kitchen-idl.json" >/dev/null
+          git diff --exit-code -- programs/kitchen/src/lib.rs

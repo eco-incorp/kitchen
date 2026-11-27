@@ -1,0 +1,615 @@
+{
+  "address": "SauceYLdWyabKFwtevSAgsSDoMjCoTKtx1HTb63eJot",
+  "instructions": [
+    {
+      "name": "cook",
+      "discriminator": [
+        147,
+        233,
+        205,
+        239,
+        200,
+        21,
+        190,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true
+        },
+        {
+          "name": "engine_program"
+        },
+        {
+          "name": "pot",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "arg",
+                "path": "pot_salt"
+              }
+            ]
+          }
+        },
+        {
+          "name": "fee",
+          "accounts": [
+            {
+              "name": "fee_config",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      101,
+                      120,
+                      101,
+                      99,
+                      117,
+                      116,
+                      105,
+                      111,
+                      110,
+                      95,
+                      102,
+                      101,
+                      101
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "payer",
+              "writable": true,
+              "signer": true
+            },
+            {
+              "name": "system_program",
+              "address": "11111111111111111111111111111111"
+            }
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "pot_salt",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "bytecode",
+          "type": "bytes"
+        },
+        {
+          "name": "max_execution_fee",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "cook_from_account",
+      "discriminator": [
+        247,
+        166,
+        195,
+        248,
+        78,
+        176,
+        147,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "code_buffer"
+          ]
+        },
+        {
+          "name": "code_buffer",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  102,
+                  102,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer.nonce",
+                "account": "CodeBuffer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "code",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "engine_program"
+        },
+        {
+          "name": "pot",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "arg",
+                "path": "pot_salt"
+              }
+            ]
+          }
+        },
+        {
+          "name": "fee",
+          "accounts": [
+            {
+              "name": "fee_config",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      101,
+                      120,
+                      101,
+                      99,
+                      117,
+                      116,
+                      105,
+                      111,
+                      110,
+                      95,
+                      102,
+                      101,
+                      101
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "payer",
+              "writable": true,
+              "signer": true
+            },
+            {
+              "name": "system_program",
+              "address": "11111111111111111111111111111111"
+            }
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "pot_salt",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "pin",
+          "type": {
+            "option": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "max_execution_fee",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "create_code_buffer",
+      "discriminator": [
+        94,
+        72,
+        190,
+        83,
+        17,
+        60,
+        103,
+        35
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "code_buffer",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  102,
+                  102,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
+              }
+            ]
+          }
+        },
+        {
+          "name": "code",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "nonce",
+          "type": "u64"
+        },
+        {
+          "name": "capacity",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "finalize_code_buffer",
+      "discriminator": [
+        191,
+        246,
+        136,
+        59,
+        56,
+        1,
+        0,
+        48
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "code_buffer"
+          ]
+        },
+        {
+          "name": "code_buffer",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  102,
+                  102,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer.nonce",
+                "account": "CodeBuffer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "code",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "len",
+          "type": "u32"
+        },
+        {
+          "name": "expected_sha256",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "initialize_execution_fee",
+      "discriminator": [
+        68,
+        234,
+        94,
+        137,
+        217,
+        86,
+        56,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "kitchen_program",
+          "address": "SauceYLdWyabKFwtevSAgsSDoMjCoTKtx1HTb63eJot"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "fee_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  101,
+                  99,
+                  117,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  102,
+                  101,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "initial_fee",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "write_code_buffer",
+      "discriminator": [
+        205,
+        152,
+        182,
+        5,
+        148,
+        70,
+        20,
+        25
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "code_buffer"
+          ]
+        },
+        {
+          "name": "code_buffer",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  102,
+                  102,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer.nonce",
+                "account": "CodeBuffer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "code",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "code_buffer"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "chunk",
+          "type": "bytes"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "ExecutionFeeConfig",
+      "discriminator": [
+        60,
+        73,
+        184,
+        44,
+        4,
+        104,
+        241,
+        138
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "ExecutionFeeConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "execution_fee",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}

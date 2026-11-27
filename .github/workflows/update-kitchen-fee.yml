@@ -1,0 +1,165 @@
+name: Kitchen fee update
+
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: EVM network or Solana cluster key from .github/chains.json
+        type: string
+        required: true
+      fee_usd:
+        description: USD per cook (decimal; zero skips the market quote)
+        type: string
+        required: true
+        default: "1"
+      kitchen_version:
+        description: Kitchen release version without a v prefix
+        type: string
+        required: true
+      solana_upgrade_authority:
+        description: Current public upgrade authority (required on Solana only)
+        type: string
+        required: false
+      apply:
+        description: Apply the fee after unsigned preflight and approval
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-non-default-branch:
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this workflow from the default branch" >&2
+          exit 1
+  preflight:
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      release_binding: ${{ steps.release-binding.outputs.digest }}
+      evm_owner: ${{ steps.fee.outputs.evm_owner }}
+    env:
+      CHAIN: ${{ inputs.chain }}
+      FEE_USD: ${{ inputs.fee_usd }}
+      KITCHEN_VERSION: ${{ inputs.kitchen_version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        if: ${{ !startsWith(inputs.chain, 'solana-') }}
+        with:
+          cache: false
+          version: v1.5.1
+      - name: Install preflight dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read Kitchen release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KITCHEN_AUTHENTICATED_RELEASE: "true"
+        run: node .github/scripts/update-kitchen-fee.mjs --prepare
+      - name: Bind preflight to the exact release inputs
+        id: release-binding
+        shell: bash
+        run: &release-digest |
+          digest=$(LC_ALL=C sha256sum -- kitchen-release/* | sha256sum | cut -d ' ' -f 1)
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Quote and simulate without signing
+        id: fee
+        env:
+          DRY_RUN: "true"
+          KITCHEN_AUTHENTICATED_RELEASE: "true"
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          SOLANA_UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
+        run: node .github/scripts/update-kitchen-fee.mjs --preflight
+  apply:
+    needs: preflight
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.apply == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    env:
+      CHAIN: ${{ inputs.chain }}
+      FEE_USD: ${{ inputs.fee_usd }}
+      KITCHEN_VERSION: ${{ inputs.kitchen_version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify protected fee approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        if: ${{ !startsWith(inputs.chain, 'solana-') }}
+        with:
+          cache: false
+          version: v1.5.1
+      - name: Install fee updater dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read and validate Kitchen release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KITCHEN_AUTHENTICATED_RELEASE: "true"
+        run: node .github/scripts/update-kitchen-fee.mjs --prepare
+      - name: Bind apply to the exact release inputs
+        id: release-binding
+        shell: bash
+        run: *release-digest
+      - name: Refuse release changes since preflight
+        shell: bash
+        env:
+          CHECKED_RELEASE: ${{ needs.preflight.outputs.release_binding }}
+          APPLY_RELEASE: ${{ steps.release-binding.outputs.digest }}
+        run: |
+          [[ "$CHECKED_RELEASE" =~ ^[0-9a-f]{64}$ && "$CHECKED_RELEASE" == "$APPLY_RELEASE" ]] || {
+            echo "Kitchen release changed since fee preflight" >&2
+            exit 1
+          }
+      - name: Simulate and apply EVM fee
+        if: ${{ !startsWith(inputs.chain, 'solana-') }}
+        shell: bash
+        env:
+          DRY_RUN: "false"
+          KITCHEN_AUTHENTICATED_RELEASE: "true"
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          APPROVED_EVM_FEE_OWNER: ${{ needs.preflight.outputs.evm_owner }}
+          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}
+        run: |
+          [[ "${EVM_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
+            echo "Missing EVM_DEPLOYER_PRIVATE_KEY in release-deploy" >&2
+            exit 1
+          }
+          node .github/scripts/update-kitchen-fee.mjs
+      - name: Simulate and apply Solana fee
+        if: ${{ startsWith(inputs.chain, 'solana-') }}
+        shell: bash
+        env:
+          DRY_RUN: "false"
+          KITCHEN_AUTHENTICATED_RELEASE: "true"
+          SOLANA_UPGRADE_AUTHORITY: ${{ inputs.solana_upgrade_authority }}
+          ALCHEMY_API_KEY: ${{ inputs.chain != 'solana-testnet' && secrets.ALCHEMY_API_KEY || '' }}
+          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
+        run: |
+          [[ "${SOLANA_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || {
+            echo "Missing SOLANA_DEPLOYER_PRIVATE_KEY in release-deploy" >&2
+            exit 1
+          }
+          node .github/scripts/update-kitchen-fee.mjs

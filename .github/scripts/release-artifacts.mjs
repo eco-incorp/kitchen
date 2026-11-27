@@ -1,0 +1,103 @@
+// Fetch only a named release, then validate its metadata and every requested artifact digest.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+
+import { validateProfileRelease } from "./evm-kitchen-profile.mjs";
+
+export const KITCHEN_REPO = "eco-incorp/kitchen";
+const FILES = new Map([
+  ["kitchen-evm", ["abis.json"]],
+  ["kitchen-svm", ["kitchen.so", "kitchen-idl.json"]],
+]);
+export const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+export function assertReleaseManifest(manifest, sourceTag, addressesSha256) {
+  if (manifest?.sourceTag !== sourceTag) throw new Error("Kitchen manifest source tag mismatch");
+  if (manifest.addressesSha256 !== addressesSha256) throw new Error("Kitchen manifest addresses.json digest mismatch");
+}
+
+export function arg(name, required = true) {
+  const i = process.argv.indexOf(`--${name}`);
+  if (i !== -1 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--")) return process.argv[i + 1];
+  if (required) throw new Error(`missing --${name}`);
+}
+export function version(value) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/.test(value ?? "")) {
+    throw new Error(`invalid release version: ${value}`);
+  }
+  return value;
+}
+export function validateRelease(dir, pkg, ver, files) {
+  const allowed = FILES.get(pkg);
+  if (!allowed) throw new Error(`unknown package: ${pkg}`);
+  if (files.some((name) => !allowed.includes(name) && !(pkg === "kitchen-evm" && name === "pot-profile.json"))) {
+    throw new Error(`unrecognized artifact for ${pkg}`);
+  }
+  const manifest = json(join(dir, "manifest.json"));
+  const addresses = json(join(dir, "addresses.json"));
+  for (const value of [manifest, addresses]) {
+    if (value.package !== pkg || value.version !== version(ver) || !/^[0-9a-f]{40}$/.test(value.commit)) {
+      throw new Error(`release identity mismatch for ${pkg}@${ver}`);
+    }
+  }
+  if (manifest.commit !== addresses.commit) throw new Error("release commits disagree");
+  for (const name of files) {
+    const bytes = readFileSync(join(dir, name));
+    const expected = pkg === "kitchen-evm" && name === "abis.json" ? manifest.abis?.sha256
+      : name === "pot-profile.json" ? manifest.potProfile?.sha256
+      : manifest.artifacts?.find((a) => a.name === name)?.sha256;
+    if (!/^[0-9a-f]{64}$/.test(expected ?? "") || sha256(bytes) !== expected) {
+      throw new Error(`digest mismatch: ${name}`);
+    }
+  }
+
+  if (pkg === "kitchen-evm" && (addresses.pot?.scheme === "create3" || manifest.potProfile !== undefined)) {
+    validateProfileRelease(dir, manifest, addresses);
+  }
+  return { manifest, addresses };
+}
+// Read historical constructors from their ABI. Current Pots require explicit creation identity;
+// their creation-code hash is introspection, never the CREATE3 authentication anchor.
+export function initCode(artifact, router, context) {
+  if (!/^0x([0-9a-f]{2})+$/i.test(artifact?.bytecode ?? "")) throw new Error("no creation bytecode");
+  const inputs = artifact.abi?.find((entry) => entry.type === "constructor")?.inputs ?? [];
+  if (inputs.length === 0) return artifact.bytecode;
+  if (inputs.length === 1 && inputs[0].type === "address") {
+    if (!/^0x[0-9a-f]{40}$/i.test(router ?? "")) throw new Error("this initcode needs its Router");
+    return artifact.bytecode + router.slice(2).toLowerCase().padStart(64, "0");
+  }
+  if (inputs.map(({ type }) => type).join(",") === "address,address,bytes32,bool,address") {
+    if (!/^0x[0-9a-f]{40}$/i.test(context?.kitchen ?? "")
+        || !/^0x[0-9a-f]{40}$/i.test(context?.owner ?? "")
+        || !/^0x[0-9a-f]{64}$/i.test(context?.salt ?? "")
+        || typeof context?.fixed !== "boolean" || !/^0x[0-9a-f]{40}$/i.test(router ?? "")) {
+      throw new Error("CREATE3 Pot initcode needs kitchen, owner, salt, fixed and Router");
+    }
+    return artifact.bytecode + [context.kitchen.slice(2), context.owner.slice(2), context.salt.slice(2),
+      context.fixed ? "1" : "0", router.slice(2)].map((value) => value.toLowerCase().padStart(64, "0")).join("");
+  }
+  throw new Error(`unrecognised constructor (${inputs.map((input) => input.type).join(",")})`);
+}
+export function fetchRelease(pkg, ver, dir) {
+  version(ver);
+  const files = FILES.get(pkg);
+  if (!files) throw new Error(`unknown package: ${pkg}`);
+  mkdirSync(dir, { recursive: true });
+  const download = ["release", "download", `${pkg}-v${ver}`, "--repo", KITCHEN_REPO, "--dir", dir];
+  execFileSync("gh", [...download,
+    ...["manifest.json", "addresses.json", ...files].flatMap((name) => ["--pattern", name])], { stdio: "inherit" });
+  const manifest = json(join(dir, "manifest.json"));
+  if (pkg === "kitchen-evm" && manifest.potProfile) {
+    execFileSync("gh", [...download, "--pattern", "pot-profile.json"], { stdio: "inherit" });
+  }
+  return validateRelease(dir, pkg, ver, files);
+}
+if (process.argv[1] && realpathSync(new URL(import.meta.url)) === realpathSync(process.argv[1])) {
+  if (process.argv.some(value => value === "--repo" || value.startsWith("--repo="))) {
+    throw new Error("the release repository is fixed");
+  }
+  fetchRelease(arg("package"), arg("version"), arg("dir"));
+}

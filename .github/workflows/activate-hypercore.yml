@@ -1,0 +1,195 @@
+name: HyperCore activation
+run-name: ${{ inputs.activate && 'Activate' || 'Rehearse activation' }} on ${{ inputs.chain }}
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: HyperEVM network to rehearse or activate on
+        type: choice
+        required: true
+        default: hyperevm-testnet
+        options:
+          - hyperevm-testnet
+          - hyperevm-mainnet
+      activate:
+        description: Send live activation transactions (requires protected approval)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  reject-non-default-branch:
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this workflow from the default branch" >&2
+          exit 1
+  rehearse:
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && !inputs.activate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CHAIN: ${{ inputs.chain }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/activate-hypercore.mjs
+            .github/chains.json
+            package.json
+            package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: &foundry-action foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with: &foundry-config
+          version: v1.5.1
+          cache: false
+      - &network
+        name: Resolve selected network
+        id: network
+        run: |
+          node --input-type=module <<'NODE_CONFIG'
+          import { appendFileSync } from 'node:fs';
+          import { networkConfig } from './.github/scripts/activate-hypercore.mjs';
+          const network = networkConfig(process.env.CHAIN);
+          appendFileSync(process.env.GITHUB_OUTPUT, `rpc_host=${network.rpcHost}\nchain_id=${network.chainId}\n`);
+          NODE_CONFIG
+      - name: Rehearse approval and deposit on the local fork
+        env:
+          DRY_RUN: "true"
+          PREFLIGHT: "true" # Ten-minute scan budget, including RPC timeouts, pacing and retries.
+          RPC_HOST: ${{ steps.network.outputs.rpc_host }}
+          FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: &rehearse-fork |
+          test -n "${ALCHEMY_API_KEY:-}" || { echo "Missing ALCHEMY_API_KEY" >&2; exit 1; }
+          FORK_RPC="https://$RPC_HOST/v2/$ALCHEMY_API_KEY"
+          echo "::add-mask::$FORK_RPC"
+          unset ALCHEMY_API_KEY EVM_DEPLOYER_PRIVATE_KEY
+          if ! UPSTREAM_CHAIN_ID=$(cast chain-id --rpc-url "$FORK_RPC" 2>/dev/null); then
+            echo "Could not read the selected upstream chain ID" >&2
+            exit 1
+          fi
+          test "$UPSTREAM_CHAIN_ID" = "$FORK_CHAIN_ID" || { echo "Wrong upstream chain" >&2; exit 1; }
+          anvil --host 127.0.0.1 --port 8545 --fork-url "$FORK_RPC" --chain-id "$FORK_CHAIN_ID" --no-storage-caching --silent >/dev/null 2>&1 &
+          FORK_PID=$!
+          trap 'kill "$FORK_PID" 2>/dev/null || true' EXIT
+          for _ in {1..30}; do
+            if CHAIN_ID=$(cast chain-id --rpc-url http://127.0.0.1:8545 2>/dev/null); then
+              test "$CHAIN_ID" = "$FORK_CHAIN_ID" || { echo "Wrong fork chain" >&2; exit 1; }
+              node .github/scripts/activate-hypercore.mjs
+              exit
+            fi
+            sleep 1
+          done
+          echo "Local Anvil fork did not become ready" >&2
+          exit 1
+  preflight:
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activate == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      status: ${{ steps.replay.outputs.status }}
+    env:
+      CHAIN: ${{ inputs.chain }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/activate-hypercore.mjs
+            .github/chains.json
+            package.json
+            package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check activation readiness without signing
+        timeout-minutes: 15
+        id: check
+        env:
+          DRY_RUN: "false"
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: node .github/scripts/activate-hypercore.mjs --preflight
+      - uses: *foundry-action
+        if: steps.check.outputs.status == 'ready'
+        with: *foundry-config
+      - *network
+      - name: Rehearse approval and deposit before requesting the writer lock
+        id: replay
+        if: steps.check.outputs.status == 'ready'
+        timeout-minutes: 15
+        env:
+          DRY_RUN: "true"
+          PREFLIGHT: "true"
+          RPC_HOST: ${{ steps.network.outputs.rpc_host }}
+          FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: *rehearse-fork
+  activate:
+    needs: preflight
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activate == true && needs.preflight.outputs.status == 'dry-run-passed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    env:
+      CHAIN: ${{ inputs.chain }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/activate-hypercore.mjs
+            .github/scripts/kitchen-write-approval.mjs
+            .github/chains.json
+            package.json
+            package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify protected activation approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: *foundry-action
+        with: *foundry-config
+      - *network
+      - name: Rehearse approval and deposit again under the writer lock without a signer
+        id: replay
+        timeout-minutes: 15
+        env:
+          DRY_RUN: "true"
+          PREFLIGHT: "true"
+          RPC_HOST: ${{ steps.network.outputs.rpc_host }}
+          FORK_CHAIN_ID: ${{ steps.network.outputs.chain_id }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: *rehearse-fork
+      - name: Recheck activation readiness, activate, and confirm
+        if: steps.replay.outputs.status == 'dry-run-passed'
+        timeout-minutes: 40
+        env:
+          DRY_RUN: "false"
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          EVM_DEPLOYER_PRIVATE_KEY: ${{ secrets.EVM_DEPLOYER_PRIVATE_KEY }}
+        run: |
+          [[ "${ALCHEMY_API_KEY:-}" =~ [^[:space:]] ]] || { echo "Missing ALCHEMY_API_KEY" >&2; exit 1; }
+          [[ "${EVM_DEPLOYER_PRIVATE_KEY:-}" =~ [^[:space:]] ]] || { echo "Missing EVM_DEPLOYER_PRIVATE_KEY" >&2; exit 1; }
+          node .github/scripts/activate-hypercore.mjs

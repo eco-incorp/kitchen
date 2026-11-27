@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 2,
+  "deployer": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+  "factory": "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed",
+  "kitchens": {
+    "1.2.0": {
+      "version": "1.2.0",
+      "release": "kitchen-evm-v1.2.0",
+      "kitchen": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "implementation": "0xC8419328dC889C312CbcDf09d939eF93D590d9d5",
+      "router": "0x0542D51Fc0b7666B4FF7Ea12646BF30d1D2C4E49",
+      "proxyKind": "uups",
+      "owner": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+      "kitchenGeneration": 2,
+      "routerGeneration": 4,
+      "abisSha256": "dce996640a90420ae21fcf8b6447cc856af1bde4d5587ed29a149a18779510cd",
+      "potInitCodeHash": "0xb4f700d3ee5e337e97dbf06e283bd19b35a9267b601c735c24ced66813d5d520",
+      "codeHashes": {
+        "kitchen": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8",
+        "implementation": "0xc99951e554c77d4c2c493bd14fd284297eb9f53551f470666bf2d198188166af",
+        "router": "0xed36869d91f492c06e92633c92470594946536c8e6fccabd9fd4ade2f4408192"
+      }
+    },
+    "1.3.0": {
+      "version": "1.3.0",
+      "release": "kitchen-evm-v1.3.0",
+      "kitchen": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "implementation": "0xDDAEf9AFa92F86Bd89132F18FCA79B10Ed25e99c",
+      "router": "0x4dF3b7C7d63261368489b330C36913cEee5D0044",
+      "proxyKind": "uups",
+      "owner": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+      "kitchenGeneration": 2,
+      "routerAddressing": "content",
+      "abisSha256": "080125819ec05e2b61ed8fa164d89e471ff31d3436188d4cc6516355187ee0a9",
+      "potInitCodeHash": "0xe8e1f54a0a3c700fedc0e0019c5a7dc7ca08e676862db576b864e744186cd7f2",
+      "codeHashes": {
+        "kitchen": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8",
+        "implementation": "0x8acde0781daf11e5cdd79cbd7c33141cfefa5d974b59bf365dbf36a1511272bc",
+        "router": "0xed36869d91f492c06e92633c92470594946536c8e6fccabd9fd4ade2f4408192"
+      }
+    },
+    "1.4.0": {
+      "version": "1.4.0",
+      "release": "kitchen-evm-v1.4.0",
+      "kitchen": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "implementation": "0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c",
+      "router": "0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759",
+      "proxyKind": "uups",
+      "owner": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+      "kitchenGeneration": 2,
+      "routerAddressing": "content",
+      "abisSha256": "7fdcb0e76d9094567caf94bdb303ffe098a2d1d8355d9065bd4eac3ae8993739",
+      "potAddressing": "create3",
+      "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
+      "potProfileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167",
+      "codeHashes": {
+        "kitchen": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8",
+        "implementation": "0xd3ffefe65a883cfa9ea870d28b96e6b41383fa4424fe208664c0fa3a95b60930",
+        "router": "0xb6a9a22098e376b43ea3d0574525983f4204c8bad22a886e23d377c665686493"
+      }
+    },
+    "1.5.0": {
+      "version": "1.5.0",
+      "release": "kitchen-evm-v1.5.0",
+      "kitchen": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "implementation": "0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c",
+      "router": "0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6",
+      "proxyKind": "uups",
+      "owner": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+      "kitchenGeneration": 2,
+      "routerAddressing": "content",
+      "abisSha256": "625d863d4a9260addbc5ef11448d6aa43d6d23f5f5c43a88f9fd3ae60b3b83b7",
+      "potAddressing": "create3",
+      "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
+      "potProfileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167",
+      "codeHashes": {
+        "kitchen": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8",
+        "implementation": "0xd3ffefe65a883cfa9ea870d28b96e6b41383fa4424fe208664c0fa3a95b60930",
+        "router": "0x70603b7072ee638f8df0e580420c6f952fe15a5aa21d87f16a5f1066162865de"
+      }
+    }
+  },
+  "chains": {
+    "arc-testnet": {
+      "chainId": 5042002,
+      "nativeSymbol": "USDC",
+      "executionFeeWei": "0",
+      "kitchenVersion": "1.5.0",
+      "kitchenTransactions": {
+        "router": "0x44fd8abd6c9a1e2450ade701b7d3a2695aa9af4db55a5efb1665cc71447177be",
+        "implementation": "0x79761998aa35b547dcb1a85e44001aa55e903d39736f719198342540f4a57fda",
+        "proxy": "0x11f73223bb89a49c3db633166778c89dcfbb807f31aabc73bd29c6be2f6aec35",
+        "setRouter": "0x0506a3e0fb5acc5f7a700f95abcffa5d7287769a29fdfc0fb7618d55fec1596b"
+      },
+      "readback": {
+        "checkedAt": "2026-11-24T07:58:40.321Z",
+        "block": 73835420,
+        "codeAndConfigMatched": true
+      },
+      "kitchenEvidence": {},
+      "kitchenUpgrades": {
+        "1.4.0": {
+          "routerTxHash": "0x1ef255911a91eb77b8b251e80b8021a55f4d45b272533db0f26a016f0e2dd2fe",
+          "implementationTxHash": "0x266d7205026fac4bf8a0efe40dd765cc2023b432f48b00723db5ccd5ff04a16a",
+          "upgradeTxHash": "0x41d62c4752056a34abc0f0114b0ca5ac7b5b5e6c0be794632e83f1cc52fb1142"
+        },
+        "1.5.0": {
+          "routerTxHash": "0x89fe579d1b683dad41a605ef58d935d9d27647bfb7c59ad6a0c5ad194c6fde10",
+          "routerSetTxHash": "0xbfb2ac08e8003bc0919e09fa3f1c68e083c558caf2347355c4985a89ac103c00"
+        }
+      },
+      "kitchenExplorerVerification": [
+        {
+          "verifiedAt": "2026-11-20T20:25:34Z",
+          "contracts": {
+            "Router": "https://explorer.testnet.arc.io/address/0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759?tab=contract",
+            "Kitchen": "https://explorer.testnet.arc.io/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c?tab=contract",
+            "KitchenProxy": "https://explorer.testnet.arc.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b?tab=contract",
+            "Pot": "https://explorer.testnet.arc.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced?tab=contract"
+          },
+          "kitchenVersion": "1.4.0"
+        },
+        {
+          "verifiedAt": "2026-11-23T22:24:29Z",
+          "contracts": {
+            "Router": "https://explorer.testnet.arc.io/address/0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6?tab=contract",
+            "Kitchen": "https://explorer.testnet.arc.io/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c?tab=contract",
+            "KitchenProxy": "https://explorer.testnet.arc.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b?tab=contract",
+            "Pot": "https://explorer.testnet.arc.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced?tab=contract"
+          },
+          "kitchenVersion": "1.5.0"
+        }
+      ]
+    },
+    "base-testnet": {
+      "chainId": 84532,
+      "nativeSymbol": "ETH",
+      "executionFeeWei": "0",
+      "kitchenVersion": "1.5.0",
+      "kitchenTransactions": {
+        "router": "0x5e52825c24441808cd843bbe39c1f623f3eec64c0af9ce174867e3b82cb704a6",
+        "implementation": "0x80dcc8e435654e283050a47cf8f680b0380bd3cf3398ab7bd142e49b712d8563",
+        "proxy": "0x239728c39023f52f35c23a743726d5e36f731eec773664f9a2179c44894b916c",
+        "setRouter": "0xd596f17b454facb5d66cf674d1d6e93534fb3f3cce65d9a63381c9f5ca68935c"
+      },
+      "readback": {
+        "checkedAt": "2026-11-24T07:58:40.204Z",
+        "block": 62926255,
+        "codeAndConfigMatched": true
+      },
+      "kitchenUpgrades": {
+        "1.3.0": {
+          "routerTxHash": "0x10603fe5a5fe6312473839b276ffcc9e26827e1076bbe79bf67c1bfed238a97c",
+          "implementationTxHash": "0x0e92bcf493f546cb991cf3e60e752797123e639b40fd6eb98923baea288c27d0",
+          "upgradeTxHash": "0x430c50ffc3a6ac96f53b49845b34df7bf1366b3641fea6ff4fa718d009d34b1d"
+        },
+        "1.4.0": {
+          "routerTxHash": "0x85eee4f8cd3a6f6e1ab0f4df8a131494594e1b923117c567e13dba562a49ccd3",
+          "implementationTxHash": "0x20e8b8fab40c868abcb17ac3d62a163960fba6065f36e951edd471d524f5616a",
+          "upgradeTxHash": "0x7f92dd2f41ecfd42063bddc2284eb6e2618d068b5bfb3fe4e267df2c8e37cd13"
+        },
+        "1.5.0": {
+          "routerTxHash": "0x6e33a63f8c769a6b856c9483cc18369e798ac7e04fb6caf9e905c7053e022b46",
+          "routerSetTxHash": "0xd9406bd31939bf6cbcb365be5a6e9810822e4298d48ce25b376264b28042c065"
+        }
+      },
+      "kitchenExplorerVerification": [
+        {
+          "verifiedAt": "2026-11-20T20:29:22Z",
+          "contracts": {
+            "Router": "https://sepolia.basescan.org/address/0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759#code",
+            "Kitchen": "https://sepolia.basescan.org/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c#code",
+            "KitchenProxy": "https://sepolia.basescan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sepolia.basescan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
+          },
+          "kitchenVersion": "1.4.0"
+        },
+        {
+          "verifiedAt": "2026-11-23T22:16:10Z",
+          "contracts": {
+            "Router": "https://sepolia.basescan.org/address/0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6#code",
+            "Kitchen": "https://sepolia.basescan.org/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c#code",
+            "KitchenProxy": "https://sepolia.basescan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sepolia.basescan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
+          },
+          "kitchenVersion": "1.5.0"
+        }
+      ]
+    },
+    "ethereum-testnet": {
+      "chainId": 11155111,
+      "nativeSymbol": "ETH",
+      "executionFeeWei": "0",
+      "kitchenVersion": "1.5.0",
+      "kitchenTransactions": {
+        "router": "0x41f455c7c8171bb0133c669baa5f2742183567d83b0f2e3762176787db10f7c5",
+        "implementation": "0xd4102ea5db09f34c881b5e9bc546b0b663b5a0caa58bb03edecad74b895d98fc",
+        "proxy": "0x9da319dab70392baad0e350d284e208b6464f2e5fdb1894682d438fe5ff73b5a",
+        "setRouter": "0x4b6dddfcbd969703d364a676e36bfc0e9e766f7c047114f281130b501ce0a5fa"
+      },
+      "readback": {
+        "checkedAt": "2026-11-24T07:58:40.209Z",
+        "block": 12201302,
+        "codeAndConfigMatched": true
+      },
+      "kitchenEvidence": {},
+      "kitchenUpgrades": {
+        "1.4.0": {
+          "routerTxHash": "0xb985d596b81fa05a10e82a82ee724f629a5cd66aef5a3da57c18b7cc912fccaf",
+          "implementationTxHash": "0x681c4a91507447843df0f2014d99d5b224d33a829aff2d2819449d8262eecf6d",
+          "upgradeTxHash": "0x68b472cf5571a1f944ad609ca910496e193d3b519586da9e2bab6bcaf6003d15"
+        },
+        "1.5.0": {
+          "routerTxHash": "0x3062de38b1a0b5f1e05e4da85e56d0589a2020c6b5055d5c55e805952f16b159",
+          "routerSetTxHash": "0xdf03ce2b15a3e5d9639f892822d3a6546c06e6211bb91244a3c1871b8e4bf255"
+        }
+      },
+      "kitchenExplorerVerification": [
+        {
+          "verifiedAt": "2026-11-20T20:30:37Z",
+          "contracts": {
+            "Router": "https://sepolia.etherscan.io/address/0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759#code",
+            "Kitchen": "https://sepolia.etherscan.io/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c#code",
+            "KitchenProxy": "https://sepolia.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sepolia.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
+          },
+          "kitchenVersion": "1.4.0"
+        },
+        {
+          "verifiedAt": "2026-11-23T22:21:13Z",
+          "contracts": {
+            "Router": "https://sepolia.etherscan.io/address/0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6#code",
+            "Kitchen": "https://sepolia.etherscan.io/address/0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c#code",
+            "KitchenProxy": "https://sepolia.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sepolia.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
+          },
+          "kitchenVersion": "1.5.0"
+        }
+      ]
+    }
+  },
+  "provenance": "historical-release"
+}
