@@ -86,7 +86,9 @@ export async function checkCompatibility({ target, rules, kitchen, version, plan
     addressesSha256, plan, kitchen.router, kitchen.program,
     proof ? [proof.version, proof.address, proof.runtimeSha256, proof.probe, selected.installed.authority, proof.elfLength]
       : [exception, rules.absence]]));
-  return { status, pairBinding, binding: sha256(JSON.stringify([pairBinding, phase, status])) };
+  const counterpart = proof && { version: proof.version, address: proof.address, runtimeSha256: proof.runtimeSha256,
+    probe: proof.probe, ...(family === 'svm' ? { elfLength: proof.elfLength, authority: selected.installed.authority } : {}) };
+  return { status, pairBinding, binding: sha256(JSON.stringify([pairBinding, phase, status])), ...(counterpart && { counterpart }) };
 }
 
 // A manual run reports a rehearsal and an installed pair; both must bind the same counterpart observation.
@@ -94,4 +96,19 @@ export function requireSamePair(rehearsal, installed) {
   if (rehearsal?.status !== 'rehearsal' || installed?.status !== 'installed-pair' ||
       installed.pairBinding !== rehearsal.pairBinding) fail('installed pair differs from the rehearsed counterpart');
   return installed;
+}
+
+// The release receipt for one verified pair. It holds only stable public identities, never a plan, slot or block,
+// so rerunning the same pair reproduces its bytes. Deploy writes it only after the installed phase passes; an
+// unpaired bootstrap, repair or record recovery has no counterpart and therefore no receipt.
+export function installedPairReceiptName(name, version) {
+  if (!exactVersion(version)) fail('an installed-pair receipt needs an exact counterpart version');
+  return `installed-pair-kitchen-${name}-counterpart-${version}.json`;
+}
+
+export function installedPairReceipt(target, kitchen, result, cooks) {
+  if (!result?.counterpart || !['rehearsal', 'installed-pair'].includes(result.status)) fail('an unpaired check has no installed-pair receipt');
+  const { family, name, identity } = target;
+  const receipt = { status: 'installed-pair', family, target: name, identity, kitchen, counterpart: result.counterpart, cooks };
+  return { name: installedPairReceiptName(name, result.counterpart.version), bytes: Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`) };
 }

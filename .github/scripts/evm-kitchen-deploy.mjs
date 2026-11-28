@@ -13,7 +13,7 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { validateInitialExecutionFee } from './evm-kitchen-initial-fee.mjs';
 import { predictPot, predictPotProxy, requireCreate3Activation, validatePotRuntime } from './evm-kitchen-profile.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
-import { checkCompatibility, compatibilityRules, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
+import { checkCompatibility, compatibilityRules, installedPairReceipt, installedPairReceiptName, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
 import { initCode, json, version } from './release-artifacts.mjs';
 
 const pkg = 'kitchen-evm';
@@ -573,6 +573,12 @@ async function main() {
     const bytes = readFileSync(recordName);
     await publishDeploymentRecord(pkg, ver, dir, binding, recordName, bytes);
     console.log(`Confirmed ${recordName} on ${pkg}-v${ver}`);
+    // A paired run always writes its receipt after the installed check; its absence fails publication.
+    if (env.COUNTERPART_VERSION) {
+      const name = installedPairReceiptName(chain, env.COUNTERPART_VERSION);
+      await publishDeploymentRecord(pkg, ver, dir, binding, name, readFileSync(name));
+      console.log(`Confirmed ${name} on ${pkg}-v${ver}`);
+    }
     return;
   }
 
@@ -654,6 +660,11 @@ async function main() {
     });
     const candidate = await verifyPair(view);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Compatibility block hash');
+    const kitchenIdentity = { ...release.pins, router: target.router, implementation: target.implementation,
+      kitchen: target.kitchen, verificationPot: target.verificationPot };
+    const receiptFor = result => installedPairReceipt(compatibilityTarget, kitchenIdentity, result, ['fixed-router-pot']);
+    const pairReceipt = candidate.counterpart ? receiptFor(candidate) : undefined;
+    if (!manual && pairReceipt) assertDeploymentRecordSlot(pkg, ver, dir, binding, pairReceipt.name, pairReceipt.bytes);
     if (phase === '--preflight') {
       let installedOutput = 'installed_status=not-verified\n';
       console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
@@ -665,6 +676,7 @@ async function main() {
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
           console.log(`Kitchen compatibility: ${installed.status} (unsigned fixed-Router Pot cook passed without overrides)`);
+          console.log(receiptFor(installed).bytes.toString());
         }
       }
       appendFileSync(env.GITHUB_OUTPUT, `binding=${approvedPlan}\ncompatibility=${candidate.binding}\ncompatibility_status=${candidate.status}\nblock=${fundingBlock.number}:${fundingBlock.hash}\n${installedOutput}`);
@@ -694,6 +706,11 @@ async function main() {
     eq((await readBlock(rpc, final.number)).hash, final.hash, 'Final confirmed block hash');
     console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
     writeFileSync(recordName, bytes, { flag: 'wx' });
+    if (installed.counterpart) {
+      const installedReceipt = receiptFor(installed);
+      if (!installedReceipt.bytes.equals(pairReceipt.bytes)) throw new Error('Compatibility: installed-pair receipt changed after apply');
+      writeFileSync(installedReceipt.name, installedReceipt.bytes, { flag: 'wx' });
+    }
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT,
       `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`);
     console.log(`Verified ${recordName}; representative Pot ${target.verificationPot}`);

@@ -9,18 +9,29 @@ Run **Check Kitchen compatibility** on `main` for an unsigned check. Select the 
 - `rehearsal`: the exact published Kitchen release and the identified installed counterpart produce the known answer in an unsigned cook. This can use simulated candidate Kitchen state.
 - `installed-pair`: exact Kitchen bytes, address or program ID, and relevant state were independently verified on the target; an unsigned cook succeeded with no candidate overrides or local clone. The manual check reports this separately when the exact stack and probe are present. Otherwise it reports the installed pair as not verified.
 
-The workflow outputs separate status and digest fields for each phase. A rehearsal digest is never an installed-pair result.
+The workflow outputs separate status and digest fields for each phase. A rehearsal digest is never an installed-pair result. On Solana, every compatibility cook runs twice in unsigned simulations: inline, and from a finalized code buffer created inside the simulated transaction. Both must return the known answer.
 
 The protected job rechecks the approved plan and cook under `kitchen-production-writes` before exposing signers. It rejects a changed EVM approval block or a Solana RPC behind the approved finalized slot. Deploy, fee apply and HyperCore activation share the lock. It does not serialize other repositories' writes. Actions may replace pending jobs; do not dispatch a second write to queue it.
 
 - **EVM:** Supply `kitchen_owner` and select `chain`. A chain-writing deploy requires the owner and the sole signer to match the published issuance deployer. Unsigned checks still verify the supplied owner against on-chain state without imposing that write rule. `initial_execution_fee_wei` applies only to bootstrap; upgrades preserve the current fee. `dry_run` overrides `apply`. Before any chain write, review predictions, record exposure in the [cutover guide](../kitchen-cutover-inventory.md), and enable `pot_hash_change_acknowledged`. The fixed verification Pot's salt includes the Router, so a Router-only release checks a new Pot without touching existing Pots. The [explorer workflow](release-addresses.md#kitchen-explorer-verification) uses the confirmed record and reads its Pot constructor from deployment evidence.
 - **Solana:** Supply `solana_upgrade_authority` and a positive `initial_execution_fee_lamports`. The workflow checks the cluster genesis, released program ID, program and ProgramData ownership, authority and capacity. It rehearses the released executable on a local validator. Bootstrap needs the existing keypair for the released program ID. Identical executable bytes allow missing fee-account repair without reinstalling the program. An existing canonical fee, including zero, is preserved. Finalized readback must match the released bytes, authority and fee account.
 
-An installed-state mismatch or inconclusive rehearsal fails the workflow. EVM repeats the compatibility proof before each write. Solana rechecks before loader upload and activation, including the exact finalized buffer. The workflow reports the public buffer address before uploading; inspect and recover a stranded buffer through the approved authority, rather than retrying blindly. A paired apply must verify the installed Kitchen and finish an unsigned cook before publishing its record.
+An installed-state mismatch or inconclusive rehearsal fails the workflow. EVM repeats the compatibility proof before each write. Solana rechecks before loader upload and activation, including the exact finalized buffer. The workflow reports the public buffer address before uploading; inspect and recover a stranded buffer through the approved authority, rather than retrying blindly. A paired apply must verify the installed Kitchen and finish an unsigned cook before it writes its record and installed-pair receipt.
+
+### Installed-pair receipt
+
+After a paired apply or record recovery passes the installed check, the job publishes `installed-pair-kitchen-<target>-counterpart-<version>.json` on the same Kitchen release, beside the deployment record. The record's `smokeTested` field covers the Kitchen smoke check and makes no pair claim. The receipt binds:
+
+- the target: family, name, and EVM chain ID or Solana genesis hash;
+- the installed Kitchen: release version and its manifest, artifact and addresses digests, plus the EVM Router, implementation, Kitchen and fixed verification Pot addresses, or the Solana program ID, ProgramData address and upgrade authority;
+- the counterpart: exact version, address or program ID, runtime digest and probe, plus the Solana ELF length and observed loader authority;
+- the cooks that passed: the EVM fixed-Router verification Pot, or Solana inline and staged.
+
+It holds no plan, block, slot or counterpart bytes, so rerunning the same pair reproduces it. An existing receipt with different bytes stops the run before any write, as a record does. Bootstrap, repair and unpaired record recovery publish no receipt. To record a pair after an unpaired bootstrap, rerun the deploy with the exact counterpart version once the counterpart is installed: an installed stack needs no chain write and reuses its existing record. The manual check prints the same receipt but publishes nothing.
 
 ### Unpaired bootstrap and repair
 
-Omit the counterpart version only after verified absence on an eligible first bootstrap, narrow repair, or record-only recovery. Absence means every counterpart address in the tracked release registry is unoccupied on the target, at the pinned EVM block or in one finalized Solana snapshot. If any tracked address is occupied, select and prove its exact version. A counterpart that is not in the registry is not detected; track its release before relying on absence. EVM can resume bootstrap with byte-identical Router or implementation components already installed. If its exact proxy is present, repair can finish a zero Router, or mint only the missing fixed verification Pot when the exact released Router is already active. Solana repair only initializes a missing fee account on identical installed bytes. These operations do not verify a pair. Run the compatibility check after the counterpart is installed.
+Omit the counterpart version only after verified absence on an eligible first bootstrap, narrow repair, or record-only recovery. Absence means every counterpart address in the tracked release registry is unoccupied on the target, at the pinned EVM block or in one finalized Solana snapshot. If any tracked address is occupied, select and prove its exact version. A counterpart that is not in the registry is not detected; track its release before relying on absence. EVM can resume bootstrap with byte-identical Router or implementation components already installed. If its exact proxy is present, repair can finish a zero Router, or mint only the missing fixed verification Pot when the exact released Router is already active. Solana repair only initializes a missing fee account on identical installed bytes. These operations do not verify a pair and publish no installed-pair receipt. Run the compatibility check after the counterpart is installed.
 
 ### Recover a deployment record
 
@@ -72,4 +83,13 @@ GitHub supplies a short-lived, job-scoped `GITHUB_TOKEN`, not an environment sec
 
 Seed no tag from a workflow. Repository owners must select and approve real baseline tags before release planning can advance. Configure package access and `release-deploy` before exercising a protected job. In the first authorized preflight, confirm repository credential resolution for both Alchemy and public testnet. Before exercising a writer, confirm its built-in token can read the run, environment rule, and recorded approval in GitHub. Offline fixtures cannot prove either hosted behavior.
 
-Deployment records are appended to the corresponding Kitchen release without replacing artifacts. If an immutable release is missing the record, the workflow refuses before any deployment. Reconcile the record policy with the release owner; do not replace tagged assets.
+Deployment records and installed-pair receipts are appended to the corresponding Kitchen release without replacing artifacts. If an immutable release is missing either, the workflow refuses before any deployment. Reconcile the record policy with the release owner; do not replace tagged assets.
+
+## Cutover evidence
+
+Offline tests cannot prove these; check them at cutover.
+
+- **Installed releases:** deploy, fee update, explorer verification and record recovery select only Kitchen releases published in this repository. An installed version (EVM 1.5.0, Solana 1.1.0) is selectable only after owner-approved baseline tags and a Kitchen release for that version exist. A Solana fee update also requires the installed executable to equal the selected release's ELF byte for byte. Upgrading to a later Kitchen release does not need the installed version's release.
+- **Hosted runs:** a dry run of each release, deploy, fee, activation, explorer and compatibility workflow, and an installed-pair result on each served target, before any writer is used.
+- **Immutable releases:** an immutable release accepts no new record or receipt, so it can neither add a target nor record a later pair. Settle the immutability policy before enabling it.
+- **EVM cook coverage:** deploy-time cooks use the fixed-Router verification Pot. Dynamic Private and Shared Pot cooks are covered by Kitchen tests with a stub counterpart, not on the target.

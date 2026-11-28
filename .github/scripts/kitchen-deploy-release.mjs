@@ -161,7 +161,9 @@ export function prepareDeployRelease(pkg, ver, dir, request = gh) {
 }
 
 export function assertDeploymentRecordSlot(pkg, ver, dir, expectedBinding, recordName, expectedRecordBytes) {
-  if (!/^deployment-kitchen-[a-z0-9]+-(?:mainnet|testnet|devnet)\.json$/.test(recordName)) {
+  // A deployment record, or the installed-pair receipt for one exact counterpart version on the same target.
+  const target = '[a-z0-9]+-(?:mainnet|testnet|devnet)';
+  if (!new RegExp(`^(?:deployment-kitchen-${target}|installed-pair-kitchen-${target}-counterpart-(?:0|[1-9]\\d*)(?:\\.(?:0|[1-9]\\d*)){2})\\.json$`).test(recordName)) {
     throw new Error('Invalid Kitchen deployment record name');
   }
   if (!/^[0-9a-f]{64}$/.test(expectedBinding ?? '')) throw new Error('Missing checked Kitchen release binding');
