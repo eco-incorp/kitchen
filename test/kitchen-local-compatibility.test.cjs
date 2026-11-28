@@ -479,7 +479,7 @@ test('manual compatibility and deployment share an unsigned workflow that cannot
     assert.equal(job.with.family, family);
     assert.ok(!['apply_requested', 'record_only', 'deployment_signature'].some(name => Object.hasOwn(job.with, name)));
     const writes = local.jobs.apply;
-    assert.equal(writes.needs, 'preflight');
+    assert.deepEqual(writes.needs, ['modes', 'preflight']);
     assert.match(writes.if, /inputs\.apply == true/);
     assert.equal(writes.concurrency.group, 'kitchen-production-writes');
     const signer = writes.steps.find(step => Object.keys(step.env ?? {}).some(key => key.endsWith('PRIVATE_KEY')));

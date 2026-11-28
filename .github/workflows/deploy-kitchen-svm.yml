@@ -68,7 +68,27 @@ jobs:
       - run: |
           echo "Run this workflow from the default branch" >&2
           exit 1
+  # Contradictory mode inputs stop the run here, before any approval, preflight or signer.
+  modes:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Refuse contradictory deploy modes
+        env:
+          APPLY: ${{ inputs.apply }}
+          RECORD_ONLY: ${{ inputs.record_only }}
+          RECEIPT_ONLY: ${{ inputs.receipt_only }}
+          COUNTERPART_VERSION: ${{ inputs.engine_version }}
+        run: node .github/scripts/kitchen-deploy-mode.mjs
+
   preflight:
+    needs: modes
     if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && !inputs.receipt_only
     uses: ./.github/workflows/kitchen-deploy-preflight.yml
     secrets:
@@ -84,7 +104,7 @@ jobs:
       deployment_signature: ${{ inputs.deployment_signature }}
 
   apply:
-    needs: preflight
+    needs: [modes, preflight]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.apply == true && !inputs.receipt_only
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -158,6 +178,7 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
           printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
             "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish and confirm sanitized deployment record on the approved release
@@ -169,6 +190,7 @@ jobs:
   # Receipt-only recovery: verifies the exact installed pair with unsigned reads and simulations, then uploads its
   # receipt. It has no signing key, no contents write, and no record, release or chain write step.
   receipt:
+    needs: modes
     if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.receipt_only == true
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -225,5 +247,6 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
           printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
             "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"

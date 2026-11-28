@@ -28,15 +28,12 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test
 
-  # Recorded receipts are checked offline on every run. A pull request that adds receipts also has each new one
-  # verified against its GitHub run and artifact, by the verifier from the base branch rather than the change itself,
-  # with a read-only token. No secret is used, so fork pull requests run it too.
+  # Recorded receipts are checked offline here: canonical, bound by their provenance, and append-only against the base.
+  # Whether an added receipt really came from its deploy run is checked by `receipt-provenance.yml`, which runs from
+  # the base branch. Until that workflow is on the base branch, no receipt can be added.
   receipts:
     name: Installed-pair receipts
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -45,21 +42,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.22.2
-      - name: Check recorded receipts and verify new ones online
+      - name: Check recorded receipts
         env:
-          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ -z "$BASE_SHA" ]]; then
             node .github/scripts/kitchen-pair-receipt.mjs check
-            exit 0
-          fi
-          verifier="$RUNNER_TEMP/receipt-verifier"
-          mkdir -p "$verifier/.github/scripts"
-          if git cat-file -e "$BASE_SHA:.github/scripts/kitchen-pair-receipt.mjs" 2>/dev/null; then
-            git show "$BASE_SHA:.github/scripts/kitchen-pair-receipt.mjs" > "$verifier/.github/scripts/kitchen-pair-receipt.mjs"
-            git show "$BASE_SHA:.github/chains.json" > "$verifier/.github/chains.json"
-            node "$verifier/.github/scripts/kitchen-pair-receipt.mjs" check --base "$BASE_SHA" --online
+          elif git cat-file -e "$BASE_SHA:.github/workflows/receipt-provenance.yml" 2>/dev/null; then
+            node .github/scripts/kitchen-pair-receipt.mjs check --base "$BASE_SHA"
           else
             node .github/scripts/kitchen-pair-receipt.mjs check --base "$BASE_SHA" --refuse-additions
           fi

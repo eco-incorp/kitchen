@@ -155,6 +155,14 @@ function api(token, request) {
       if (!response.ok) fail(`GitHub refused ${path.split('?')[0]}`);
       return response.json();
     },
+    // A file's exact bytes at a commit, read as data and never executed.
+    file: async path => {
+      const response = await get(path, 'application/vnd.github.raw+json');
+      if (!response.ok) fail(`GitHub refused ${path.split('?')[0]}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > 65_536) fail(`${path.split('?')[0]} is empty or too large to be a receipt file`);
+      return bytes;
+    },
     // The artifact download redirects to storage, which receives no GitHub credential.
     bytes: async path => {
       const response = await get(path);
@@ -224,15 +232,56 @@ export async function recordReceipt({ dir = RECEIPT_DIR, ...options }) {
   return { name, recorded: true, runId: options.runId };
 }
 
-// Re-reads a tracked receipt's run and artifact and requires the same bytes and provenance.
-export async function verifyRecorded({ dir = RECEIPT_DIR, name, ...options }) {
-  const receipt = readFileSync(join(dir, name));
-  const provenance = parseProvenance(readFileSync(join(dir, provenanceName(name))), receipt, name);
+async function verifyAgainstRun({ name, receiptBytes, provenanceBytes, ...options }) {
+  const provenance = parseProvenance(provenanceBytes, receiptBytes, name);
   const fetched = await fetchVerifiedReceipt({ ...options, runId: provenance.runId, name });
-  if (!fetched.bytes.equals(receipt) || !fetched.provenance.equals(readFileSync(join(dir, provenanceName(name))))) {
-    fail('the tracked receipt differs from its workflow artifact');
+  if (!fetched.bytes.equals(receiptBytes) || !fetched.provenance.equals(provenanceBytes)) {
+    fail('the receipt differs from its workflow artifact');
   }
   return provenance;
+}
+
+// Re-reads a tracked receipt's run and artifact and requires the same bytes and provenance.
+export async function verifyRecorded({ dir = RECEIPT_DIR, name, ...options }) {
+  return verifyAgainstRun({ ...options, name, receiptBytes: readFileSync(join(dir, name)),
+    provenanceBytes: readFileSync(join(dir, provenanceName(name))) });
+}
+
+// Run by the trusted base-branch workflow for a pull request: it reads the pull request's changed paths and the
+// exact bytes of each added receipt pair at its head commit through the API, as data, and verifies every pair against
+// its GitHub run and artifact. Receipts are append-only: any other change to a receipt pair refuses; the README may change.
+export async function checkPullRequest({ number, headSha, token = process.env.GH_TOKEN, request = fetch }) {
+  if (!positive(number) || !/^[a-f0-9]{40}$/.test(headSha ?? '')) fail('pull request number and head commit');
+  const github = api(token, request);
+  const files = [];
+  for (let page = 1; ; page++) {
+    const batch = await github.json(`pulls/${number}/files?per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) fail('pull request files');
+    files.push(...batch);
+    if (batch.length < 100) break;
+    if (page === 30) fail('the pull request lists more files than GitHub returns');
+  }
+  const prefix = `${RECEIPT_DIR}/`;
+  const readme = `${prefix}README.md`;
+  const added = [];
+  for (const { filename, status, previous_filename: previous } of files) {
+    if (!filename?.startsWith(prefix) && !previous?.startsWith(prefix)) continue;
+    if (filename === readme && previous === undefined) continue;
+    const name = filename.slice(prefix.length);
+    if (status !== 'added' || previous !== undefined) fail('recorded receipts are append-only; a receipt pair was changed, moved or removed');
+    if (!RECEIPT_NAME.test(name.replace(/\.provenance\.json$/, '.json'))) fail('only receipt pairs and the README belong in the receipts directory');
+    added.push(name);
+  }
+  const receipts = added.filter(name => !name.endsWith('.provenance.json'));
+  if (added.length !== receipts.length * 2 || receipts.some(name => !added.includes(provenanceName(name)))) {
+    fail('each added receipt needs its provenance, added in the same pull request');
+  }
+  for (const name of receipts) {
+    const read = file => github.file(`contents/${prefix}${file}?ref=${headSha}`);
+    const provenance = await verifyAgainstRun({ token, request, name, receiptBytes: await read(name), provenanceBytes: await read(provenanceName(name)) });
+    console.log(`${name} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
+  }
+  return receipts;
 }
 
 const changedReceipts = (dir, base, git) => {
@@ -274,14 +323,13 @@ async function main(argv) {
   } else if (command === 'check') {
     const { count, added } = checkTracked({ base: option('base') });
     console.log(`Checked ${count} recorded installed-pair receipts offline; ${added.length} added by this change`);
-    if (added.length && argv.includes('--refuse-additions')) fail('this base branch has no receipt verifier, so no receipt can be added yet');
-    if (argv.includes('--online')) {
-      for (const name of added) {
-        const provenance = await verifyRecorded({ name });
-        console.log(`${name} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
-      }
+    if (added.length && argv.includes('--refuse-additions')) {
+      fail('the base branch cannot verify receipts yet, so no receipt can be added');
     }
-  } else fail('expected record --run <id> --name <file>, verify --name <file>, or check [--base <commit> [--online]]');
+  } else if (command === 'check-pr') {
+    const verified = await checkPullRequest({ number: Number(process.env.PR_NUMBER), headSha: process.env.HEAD_SHA });
+    console.log(verified.length ? `Verified ${verified.length} added installed-pair receipts against their runs` : 'No receipt pair added; nothing to verify');
+  } else fail('expected record --run <id> --name <file>, verify --name <file>, check [--base <commit>], or check-pr');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

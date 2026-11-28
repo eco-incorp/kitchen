@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
@@ -321,16 +322,167 @@ test('deploy jobs upload one unarchived receipt before publishing a record, and 
   }
 });
 
-test('Config CI verifies added receipts online with the base verifier and a read-only token', () => {
-  const { load } = require('js-yaml');
-  const workflow = load(readFileSync(join(__dirname, '../.github/workflows/config-ci.yml'), 'utf8'));
-  assert.ok(!Object.hasOwn(workflow.on, 'pull_request_target'));
-  const job = workflow.jobs.receipts;
-  assert.deepEqual(job.permissions, { actions: 'read', contents: 'read' });
-  const run = job.steps.at(-1).run;
-  assert.match(run, /git show "\$BASE_SHA:\.github\/scripts\/kitchen-pair-receipt\.mjs"/);
-  assert.match(run, /check --base "\$BASE_SHA" --online/);
-  assert.match(run, /--refuse-additions/);
-  assert.equal(job.steps.at(-1).env.GH_TOKEN, '${{ github.token }}');
-  assert.ok(!JSON.stringify(job).includes('secrets.'), 'no repository secret, so fork pull requests run it');
+const workflow = name => require('js-yaml').load(readFileSync(join(__dirname, `../.github/workflows/${name}.yml`), 'utf8'));
+const receiptDir = 'docs/kitchen/deployments/receipts';
+async function recordedPair(pair = svm) {
+  const { installedPairReceipt } = await library;
+  const receipt = installedPairReceipt(pair.target, pair.kitchen, installed(pair));
+  const provenance = Buffer.from(`${JSON.stringify({ schema: 'kitchen-installed-pair-provenance/v1', receipt: receipt.name,
+    receiptSha256: sha256(receipt.bytes), repository: 'eco-incorp/kitchen', workflow: `.github/workflows/deploy-kitchen-${pair.target.family}.yml`,
+    ref: 'refs/heads/main', headSha: 'f'.repeat(40), runId: 4242, runAttempt: 1, environment: 'release-deploy', artifactId: 77,
+    artifactDigest: `sha256:${sha256(receipt.bytes)}` }, null, 2)}\n`);
+  return { receipt, provenance };
+}
+
+test('the trusted receipt workflow runs only base-branch code with a read-only token', () => {
+  const { on, permissions, jobs } = workflow('receipt-provenance');
+  assert.deepEqual(Object.keys(on), ['pull_request_target']);
+  assert.deepEqual(permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
+  const [[, job], ...others] = Object.entries(jobs);
+  assert.equal(others.length, 0);
+  assert.equal(job.permissions, undefined);
+  const [checkout, node, verify] = job.steps;
+  assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
+  assert.deepEqual(checkout.with, { ref: '${{ github.event.pull_request.base.sha }}', 'persist-credentials': false });
+  assert.match(node.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
+  assert.equal(verify.run, 'node .github/scripts/kitchen-pair-receipt.mjs check-pr');
+  assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}', PR_NUMBER: '${{ github.event.pull_request.number }}',
+    HEAD_SHA: '${{ github.event.pull_request.head.sha }}' });
+  assert.equal(job.steps.length, 3);
+  assert.ok(!JSON.stringify(jobs).includes('secrets.'));
+  // With the base commit missing its verifier, the trusted step fails visibly rather than passing.
+  const empty = mkdtempSync(join(tmpdir(), 'kitchen-no-verifier-'));
+  try {
+    const result = spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', verify.run], { cwd: empty, encoding: 'utf8',
+      env: { PATH: process.env.PATH, GH_TOKEN: 'read-token', PR_NUMBER: '7', HEAD_SHA: 'a'.repeat(40) } });
+    assert.notEqual(result.status, 0);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test('the trusted check verifies added receipt pairs from head bytes and refuses any other receipt change', async () => {
+  const { checkPullRequest } = await library;
+  const { receipt, provenance } = await recordedPair(evm);
+  const head = 'a'.repeat(40);
+  const run = (files, contents = {}) => {
+    const { request: fallback } = github(receipt);
+    const seen = [];
+    const request = async (url, options) => {
+      const path = url.replace('https://api.github.com/repos/eco-incorp/kitchen/', '');
+      seen.push(path);
+      const reply = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body, arrayBuffer: async () => body });
+      if (path === 'pulls/7/files?per_page=100&page=1') return reply(files);
+      const content = /^contents\/(.+)\?ref=([a-f0-9]{40})$/.exec(path);
+      if (content) {
+        assert.equal(content[2], head);
+        assert.equal(options.headers.accept, 'application/vnd.github.raw+json');
+        return reply(contents[content[1]] ?? (content[1].endsWith('.provenance.json') ? provenance : receipt.bytes));
+      }
+      return fallback(url, options);
+    };
+    return { seen, verify: () => checkPullRequest({ number: 7, headSha: head, token: 'read-token', request }) };
+  };
+  const pair = [{ filename: `${receiptDir}/${receipt.name}`, status: 'added' },
+    { filename: `${receiptDir}/${receipt.name.replace(/\.json$/, '.provenance.json')}`, status: 'added' }];
+  // An ordinary pull request changes no receipt pair and reads nothing else.
+  const ordinary = run([{ filename: 'README.md', status: 'modified' }, { filename: `${receiptDir}/README.md`, status: 'modified' }]);
+  assert.deepEqual(await ordinary.verify(), []);
+  assert.deepEqual(ordinary.seen, ['pulls/7/files?per_page=100&page=1']);
+  assert.deepEqual(await run(pair).verify(), [receipt.name]);
+  const refused = [
+    [[{ ...pair[0], status: 'modified' }, pair[1]], /append-only/],
+    [[{ ...pair[0], status: 'removed' }], /append-only/],
+    [[{ filename: `${receiptDir}/x.json`, previous_filename: `${receiptDir}/${receipt.name}`, status: 'renamed' }], /append-only/],
+    [[{ filename: `${receiptDir}/README.md`, previous_filename: `${receiptDir}/${receipt.name}`, status: 'renamed' }], /append-only/],
+    [[pair[0]], /needs its provenance/],
+    [[pair[1]], /needs its provenance/],
+    [[{ filename: `${receiptDir}/notes.txt`, status: 'added' }], /only receipt pairs/],
+  ];
+  for (const [files, error] of refused) await assert.rejects(run(files).verify(), error);
+  const other = await recordedPair({ ...evm, kitchen: { ...evm.kitchen, kitchen: at('8') } });
+  await assert.rejects(run(pair, { [`${receiptDir}/${receipt.name}`]: other.receipt.bytes }).verify(), /file name|does not bind/);
+  await assert.rejects(checkPullRequest({ number: 7, headSha: 'main', token: 'read-token', request: async () => assert.fail() }), /head commit/);
+});
+
+test('Config CI checks receipts offline and refuses additions until the trusted workflow is on the base branch', async t => {
+  const job = workflow('config-ci').jobs.receipts;
+  assert.equal(job.permissions, undefined, 'the workflow default: contents read');
+  const step = job.steps.at(-1);
+  const repo = mkdtempSync(join(tmpdir(), 'kitchen-receipt-ci-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' } }).trim();
+  const put = (path, bytes) => { mkdirSync(join(repo, path, '..'), { recursive: true }); writeFileSync(join(repo, path), bytes); };
+  git('init', '-q');
+  mkdirSync(join(repo, '.github/scripts'), { recursive: true });
+  copyFileSync(join(__dirname, '../.github/scripts/kitchen-pair-receipt.mjs'), join(repo, '.github/scripts/kitchen-pair-receipt.mjs'));
+  copyFileSync(join(__dirname, '../.github/chains.json'), join(repo, '.github/chains.json'));
+  put(`${receiptDir}/README.md`, 'Receipts\n');
+  git('add', '-A'); git('commit', '-qm', 'base without the trusted workflow');
+  const bootstrap = git('rev-parse', 'HEAD');
+  put('.github/workflows/receipt-provenance.yml', 'name: trusted\n');
+  git('add', '-A'); git('commit', '-qm', 'base with the trusted workflow');
+  const trusted = git('rev-parse', 'HEAD');
+  const ci = base => spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', step.run], { cwd: repo, encoding: 'utf8',
+    env: { PATH: process.env.PATH, BASE_SHA: base } });
+  put(`${receiptDir}/README.md`, 'Receipts, edited\n');
+  git('commit', '-qam', 'an ordinary change');
+  for (const base of [bootstrap, trusted, '']) assert.equal(ci(base).status, 0, ci(base).stderr);
+  const { receipt, provenance } = await recordedPair();
+  put(`${receiptDir}/${receipt.name}`, receipt.bytes);
+  put(`${receiptDir}/${receipt.name.replace(/\.json$/, '.provenance.json')}`, provenance);
+  git('add', '-A'); git('commit', '-qm', 'add a receipt pair');
+  assert.equal(ci(trusted).status, 0, ci(trusted).stderr);
+  const early = ci(bootstrap);
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /cannot verify receipts yet/);
+  const added = git('rev-parse', 'HEAD');
+  put(`${receiptDir}/${receipt.name}`, Buffer.concat([receipt.bytes, Buffer.from(' ')]));
+  git('commit', '-qam', 'rewrite a recorded receipt');
+  assert.equal(ci(added).status, 1);
+});
+
+test('both deploy workflows stop contradictory modes in their first job, before approval or signing', () => {
+  for (const family of ['evm', 'svm']) {
+    const { jobs } = workflow(`deploy-kitchen-${family}`);
+    const step = jobs.modes.steps.at(-1);
+    assert.equal(jobs.modes.environment, undefined);
+    assert.equal(step.run, 'node .github/scripts/kitchen-deploy-mode.mjs');
+    assert.deepEqual(step.env, { APPLY: '${{ inputs.apply }}', RECORD_ONLY: '${{ inputs.record_only }}',
+      RECEIPT_ONLY: '${{ inputs.receipt_only }}', COUNTERPART_VERSION: '${{ inputs.engine_version }}' });
+    assert.equal(jobs.preflight.needs, 'modes');
+    assert.deepEqual(jobs.apply.needs, ['modes', 'preflight']);
+    assert.equal(jobs.receipt.needs, 'modes');
+    const mode = env => spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', step.run], { cwd: join(__dirname, '..'), encoding: 'utf8',
+      env: { PATH: process.env.PATH, APPLY: 'false', RECORD_ONLY: 'false', RECEIPT_ONLY: 'false', COUNTERPART_VERSION: '1.5.0', ...env } });
+    const accepted = [
+      [{}, 'preflight'], [{ APPLY: 'true' }, 'apply'], [{ RECORD_ONLY: 'true' }, 'record-recovery'],
+      [{ RECORD_ONLY: 'true', APPLY: 'true' }, 'record-recovery'], [{ COUNTERPART_VERSION: '' }, 'preflight'],
+      [{ APPLY: 'true', COUNTERPART_VERSION: '' }, 'apply'], [{ RECEIPT_ONLY: 'true' }, 'receipt-only'],
+    ];
+    for (const [env, label] of accepted) {
+      const result = mode(env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), `Kitchen deploy mode: ${label}`);
+    }
+    for (const [env, error] of [
+      [{ RECEIPT_ONLY: 'true', APPLY: 'true' }, /receipt_only cannot be combined with apply/],
+      [{ RECEIPT_ONLY: 'true', RECORD_ONLY: 'true' }, /receipt_only cannot be combined with record_only/],
+      [{ RECEIPT_ONLY: 'true', COUNTERPART_VERSION: ' ' }, /receipt_only needs the exact engine_version/],
+      [{ APPLY: '' }, /apply must be true or false/],
+    ]) {
+      const result = mode(env);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, error);
+    }
+  }
+});
+
+test('the EVM receipt-only job installs the same pinned Foundry as apply before reading the release', () => {
+  const { jobs } = workflow('deploy-kitchen-evm');
+  const foundry = steps => steps.find(step => step.uses?.startsWith('foundry-rs/foundry-toolchain@'));
+  const prepare = steps => steps.findIndex(step => step.run === 'node .github/scripts/evm-kitchen-deploy.mjs --prepare');
+  assert.deepEqual(foundry(jobs.receipt.steps), foundry(jobs.apply.steps));
+  assert.ok(jobs.receipt.steps.indexOf(foundry(jobs.receipt.steps)) < prepare(jobs.receipt.steps));
 });
