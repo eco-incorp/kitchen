@@ -34,6 +34,9 @@ test('release classification follows package inputs and ignores the import commi
   const imported = commit('evm/src/Example.sol', 'chore: import Kitchen');
   const evm = commit('evm/src/Another.sol', 'fix: a Kitchen contract', imported);
   const svm = commit('svm/programs/kitchen/src/example.rs', 'feat: a Kitchen instruction', evm);
+  // The feature-pin crate changes the unified dependency features, so it is a Solana release input.
+  const features = commit('svm/programs/kitchen-sbf-features/Cargo.toml', 'fix: a pinned SBF feature', svm);
+  const tooling = commit('svm/programs/kitchen-sbf-features/src/lib.rs', 'build: reproduce a released executable', features);
 
   const analyze = (pkg, commits) => {
     delete require.cache[config];
@@ -47,4 +50,7 @@ test('release classification follows package inputs and ignores the import commi
   assert.equal(await analyze('kitchen-evm', [svm]), null);
   assert.equal(await analyze('kitchen-svm', [svm]), 'minor');
   assert.equal(await analyze('kitchen-svm', [evm]), null);
+  assert.equal(await analyze('kitchen-svm', [features]), 'patch');
+  assert.equal(await analyze('kitchen-evm', [features]), null);
+  assert.equal(await analyze('kitchen-svm', [tooling]), null);
 });

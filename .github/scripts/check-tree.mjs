@@ -13,6 +13,7 @@ const topLevel = new Set([
   'evm/FEES.md', 'evm/foundry.lock', 'evm/foundry.toml', 'evm/remappings.txt',
   'evm/release-artifacts/pot-profile.json',
   'svm/Anchor.toml', 'svm/Cargo.lock', 'svm/Cargo.toml', 'svm/rust-toolchain.toml', 'svm/rustfmt.toml',
+  'svm/programs/kitchen-sbf-features/Cargo.toml', 'svm/programs/kitchen-sbf-features/src/lib.rs',
 ]);
 // Only these Claude Code aliases may be tracked as symlinks.
 const skillLinks = new Map([

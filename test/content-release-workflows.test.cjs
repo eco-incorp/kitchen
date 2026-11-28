@@ -71,9 +71,10 @@ for (const target of ['evm', 'svm']) {
       assert.equal(env.SOLANA_VERSION, 'v3.1.14');
       assert.equal(env.SOLANA_VERIFY_VERSION, '0.5.2');
       assert.equal(env.VERIFY_IMAGE, 'solanafoundation/solana-verifiable-build@sha256:f6b78c98ddb1774af9cf1b5ca00ccff4dac002eded106b4d44560c2c6be4188d');
-      assert.match(steps[build].run, /cargo build-sbf .* -- --locked/);
+      assert.match(steps[build].run, /cargo build-sbf --sbf-out-dir "\$SBF" -- --locked/);
+      assert.doesNotMatch(steps[build].run, /--manifest-path|--library-name/, 'workspace builds, as the released executables were built');
       assert.match(steps[build].run, /anchor idl build .* -- --locked/);
-      assert.match(steps[build].run, /solana-verify build "\$EXPORT" --base-image "\$VERIFY_IMAGE" --library-name kitchen/);
+      assert.match(steps[build].run, /solana-verify build "\$EXPORT" --base-image "\$VERIFY_IMAGE" 2>&1/);
       assert.match(steps[build].run, /cp "\$VERIFIED_SBF" target\/deploy\/kitchen\.so\n\s*cargo test --locked -p kitchen\n\s*cmp "\$VERIFIED_SBF" target\/deploy\/kitchen\.so/);
     }
   });

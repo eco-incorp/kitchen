@@ -12,7 +12,8 @@ pub struct ExecutionFeeConfig {
 
 /// CodeBuffer metadata. The sibling code account contains exactly the finalized, hashed bytes.
 ///
-/// Every field here is descriptive. The seeds constraint is what proves the account's identity,
+/// Every field here is descriptive. The seeds
+/// constraint is what proves the account's identity,
 /// derived from instruction arguments rather than from these stored values.
 #[account]
 #[derive(InitSpace)]

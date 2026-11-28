@@ -9,7 +9,8 @@ use crate::{CODE_BUFFER_SEED, CODE_SEED};
 /// shrinks the code account to exactly `len`, refunds the freed rent, and stamps the metadata.
 ///
 /// The shrink is what makes the content pin honest. The engine is handed the code account's whole
-/// data, so any byte left past `len` would be reachable by the program and outside the hash. After
+/// data, so any byte left past `len` would be
+/// reachable by the program and outside the hash. After
 /// the shrink there are no such bytes: the account IS the hashed image, and a program ends where
 /// the account does.
 ///

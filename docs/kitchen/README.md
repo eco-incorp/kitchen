@@ -19,7 +19,7 @@ In `svm`, use the pinned Rust and Solana tools and the checked-in workspace lock
 Do not resolve dependencies from scratch.
 
 ```sh
-cargo build-sbf --manifest-path programs/kitchen/Cargo.toml -- --locked
+cargo build-sbf -- --locked
 cargo test -p kitchen --locked
 ```
 

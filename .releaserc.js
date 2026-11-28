@@ -15,8 +15,8 @@ const packages = new Map([
   ['kitchen-svm', {
     root: 'svm',
     files: ['kitchen.so', 'kitchen-idl.json'],
-    inputs: ['svm/programs/kitchen/src/', 'svm/programs/kitchen/Cargo.toml', 'svm/Anchor.toml',
-      'svm/Cargo.toml', 'svm/Cargo.lock'],
+    inputs: ['svm/programs/kitchen/src/', 'svm/programs/kitchen/Cargo.toml', 'svm/programs/kitchen-sbf-features/',
+      'svm/Anchor.toml', 'svm/Cargo.toml', 'svm/Cargo.lock'],
     tooling: ['svm/programs/kitchen/tests/', 'svm/rust-toolchain.toml', '.github/workflows/release-kitchen-svm.yml'],
   }],
 ]);

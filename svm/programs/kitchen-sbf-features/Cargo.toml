@@ -1,0 +1,13 @@
+[package]
+name = "kitchen-sbf-features"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Builds nothing that ships. Its dependencies fix the workspace-unified features the released
+# Kitchen executables were built with, so a workspace `cargo build-sbf` reproduces them exactly.
+[dependencies]
+solana-program = { workspace = true }
+
+[target.'cfg(target_os = "solana")'.dependencies]
+solana-define-syscall = "4"
