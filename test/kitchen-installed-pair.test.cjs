@@ -337,7 +337,7 @@ async function recordedPair(pair = svm) {
 test('the trusted receipt workflow runs only base-branch code with a read-only token', () => {
   const { on, permissions, jobs } = workflow('receipt-provenance');
   assert.deepEqual(Object.keys(on), ['pull_request_target']);
-  assert.deepEqual(permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(permissions, { actions: 'read', contents: 'read' });
   const [[, job], ...others] = Object.entries(jobs);
   assert.equal(others.length, 0);
   assert.equal(job.permissions, undefined);
@@ -346,7 +346,7 @@ test('the trusted receipt workflow runs only base-branch code with a read-only t
   assert.deepEqual(checkout.with, { ref: '${{ github.event.pull_request.base.sha }}', 'persist-credentials': false });
   assert.match(node.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
   assert.equal(verify.run, 'node .github/scripts/kitchen-pair-receipt.mjs check-pr');
-  assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}', PR_NUMBER: '${{ github.event.pull_request.number }}',
+  assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}', BASE_SHA: '${{ github.event.pull_request.base.sha }}',
     HEAD_SHA: '${{ github.event.pull_request.head.sha }}' });
   assert.equal(job.steps.length, 3);
   assert.ok(!JSON.stringify(jobs).includes('secrets.'));
@@ -354,55 +354,120 @@ test('the trusted receipt workflow runs only base-branch code with a read-only t
   const empty = mkdtempSync(join(tmpdir(), 'kitchen-no-verifier-'));
   try {
     const result = spawnSync('/bin/bash', ['-eo', 'pipefail', '-c', verify.run], { cwd: empty, encoding: 'utf8',
-      env: { PATH: process.env.PATH, GH_TOKEN: 'read-token', PR_NUMBER: '7', HEAD_SHA: 'a'.repeat(40) } });
+      env: { PATH: process.env.PATH, GH_TOKEN: 'read-token', BASE_SHA: 'b'.repeat(40), HEAD_SHA: 'a'.repeat(40) } });
     assert.notEqual(result.status, 0);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
 });
 
-test('the trusted check verifies added receipt pairs from head bytes and refuses any other receipt change', async () => {
-  const { checkPullRequest } = await library;
-  const { receipt, provenance } = await recordedPair(evm);
-  const head = 'a'.repeat(40);
-  const run = (files, contents = {}) => {
-    const { request: fallback } = github(receipt);
-    const seen = [];
-    const request = async (url, options) => {
-      const path = url.replace('https://api.github.com/repos/eco-incorp/kitchen/', '');
-      seen.push(path);
-      const reply = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body, arrayBuffer: async () => body });
-      if (path === 'pulls/7/files?per_page=100&page=1') return reply(files);
-      const content = /^contents\/(.+)\?ref=([a-f0-9]{40})$/.exec(path);
-      if (content) {
-        assert.equal(content[2], head);
-        assert.equal(options.headers.accept, 'application/vnd.github.raw+json');
-        return reply(contents[content[1]] ?? (content[1].endsWith('.provenance.json') ? provenance : receipt.bytes));
-      }
-      return fallback(url, options);
-    };
-    return { seen, verify: () => checkPullRequest({ number: 7, headSha: head, token: 'read-token', request }) };
+// A synthetic Git object store answering the Git object and compare APIs by immutable IDs.
+function gitStore() {
+  let counter = 0;
+  const id = () => (++counter).toString(16).padStart(40, '0');
+  const objects = new Map();
+  const blob = bytes => {
+    const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    objects.set(sha, { blob: bytes });
+    return { mode: '100644', type: 'blob', sha };
   };
-  const pair = [{ filename: `${receiptDir}/${receipt.name}`, status: 'added' },
-    { filename: `${receiptDir}/${receipt.name.replace(/\.json$/, '.provenance.json')}`, status: 'added' }];
-  // An ordinary pull request changes no receipt pair and reads nothing else.
-  const ordinary = run([{ filename: 'README.md', status: 'modified' }, { filename: `${receiptDir}/README.md`, status: 'modified' }]);
-  assert.deepEqual(await ordinary.verify(), []);
-  assert.deepEqual(ordinary.seen, ['pulls/7/files?per_page=100&page=1']);
-  assert.deepEqual(await run(pair).verify(), [receipt.name]);
+  const tree = entries => {
+    const sha = id();
+    objects.set(sha, { tree: { sha, truncated: false, tree: Object.entries(entries).map(([path, entry]) => ({ path, ...entry })) } });
+    return { mode: '040000', type: 'tree', sha };
+  };
+  // A commit whose receipts directory holds `entries`; `null` leaves the directory out.
+  const commit = entries => {
+    const receipts = entries && tree(entries);
+    const docs = tree({ kitchen: tree({ deployments: tree({ 'README.md': blob(Buffer.from('snapshots\n')), ...(receipts ? { receipts } : {}) }) }) });
+    const root = tree({ docs, 'README.md': blob(Buffer.from('Kitchen\n')) });
+    const sha = id();
+    objects.set(sha, { commit: { sha, tree: { sha: root.sha } } });
+    return sha;
+  };
+  const merges = new Map();
+  return { objects, blob, tree, commit, merges };
+}
+
+test('the trusted check reads the exact event commits by object ID and accepts only added regular receipt pairs', async () => {
+  const { checkCommitRange } = await library;
+  const { receipt, provenance } = await recordedPair(evm);
+  const provenanceFile = receipt.name.replace(/\.json$/, '.provenance.json');
+  const store = gitStore();
+  const readme = store.blob(Buffer.from('Receipts\n'));
+  const pairEntries = { [receipt.name]: store.blob(receipt.bytes), [provenanceFile]: store.blob(provenance) };
+  const seen = [];
+  const { request: runs } = github(receipt);
+  const request = async (url, options) => {
+    const path = url.replace('https://api.github.com/repos/eco-incorp/kitchen/', '');
+    seen.push(path);
+    const reply = (body, status = 200) => ({ ok: status === 200, status, headers: { get: () => null }, json: async () => body, arrayBuffer: async () => body });
+    let match;
+    if ((match = /^compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})$/.exec(path))) {
+      const mergeBase = store.merges.get(`${match[1]}...${match[2]}`);
+      return mergeBase ? reply({ base_commit: { sha: match[1] }, merge_base_commit: { sha: mergeBase } }) : reply(null, 404);
+    }
+    if ((match = /^git\/(commits|trees|blobs)\/([a-f0-9]{40})$/.exec(path))) {
+      const object = store.objects.get(match[2]);
+      const kind = { commits: 'commit', trees: 'tree', blobs: 'blob' }[match[1]];
+      if (kind === 'blob') assert.equal(options.headers.accept, 'application/vnd.github.raw+json');
+      return object?.[kind] ? reply(object[kind]) : reply(null, 404);
+    }
+    return runs(url, options);
+  };
+  const range = (base, head, mergeBase = base) => {
+    store.merges.set(`${base}...${head}`, mergeBase);
+    seen.length = 0;
+    return checkCommitRange({ baseSha: base, headSha: head, token: 'read-token', request });
+  };
+  const empty = store.commit({ 'README.md': readme });
+
+  // An ordinary pull request: only the README changed, and no blob is read.
+  assert.deepEqual(await range(empty, store.commit({ 'README.md': store.blob(Buffer.from('Receipts, edited\n')) })), []);
+  assert.ok(!seen.some(path => path.startsWith('git/blobs/')));
+  assert.deepEqual(await range(store.commit(null), store.commit(null)), []);
+
+  // An added pair is read by blob ID and verified against its run.
+  const head = store.commit({ 'README.md': readme, ...pairEntries });
+  assert.deepEqual(await range(empty, head), [receipt.name]);
+  assert.deepEqual(seen.filter(path => path.startsWith('git/blobs/')).sort(),
+    [pairEntries[receipt.name].sha, pairEntries[provenanceFile].sha].map(sha => `git/blobs/${sha}`).sort());
+
+  // Only the event's exact commits count: a later push to the pull request, and base-branch progress after the merge
+  // base, are outside the range.
+  store.commit({ 'README.md': readme, ...pairEntries, 'notes.txt': store.blob(Buffer.from('later\n')) });
+  const progressedBase = store.commit({ 'README.md': readme, [`${receipt.name.slice(0, -22)}0000000000000000.json`]: store.blob(Buffer.from('{}\n')) });
+  assert.deepEqual(await range(progressedBase, head, empty), [receipt.name]);
+
+  const withPair = head;
   const refused = [
-    [[{ ...pair[0], status: 'modified' }, pair[1]], /append-only/],
-    [[{ ...pair[0], status: 'removed' }], /append-only/],
-    [[{ filename: `${receiptDir}/x.json`, previous_filename: `${receiptDir}/${receipt.name}`, status: 'renamed' }], /append-only/],
-    [[{ filename: `${receiptDir}/README.md`, previous_filename: `${receiptDir}/${receipt.name}`, status: 'renamed' }], /append-only/],
-    [[pair[0]], /needs its provenance/],
-    [[pair[1]], /needs its provenance/],
-    [[{ filename: `${receiptDir}/notes.txt`, status: 'added' }], /only receipt pairs/],
+    [withPair, { 'README.md': readme, [receipt.name]: store.blob(Buffer.concat([receipt.bytes, Buffer.from(' ')])), [provenanceFile]: pairEntries[provenanceFile] }, /append-only/],
+    [withPair, { 'README.md': readme, [provenanceFile]: pairEntries[provenanceFile] }, /append-only/],
+    [withPair, { 'README.md': readme }, /append-only/],
+    [withPair, null, /append-only/],
+    [withPair, { 'README.md': readme, ...pairEntries, [receipt.name]: { ...pairEntries[receipt.name], mode: '100755' } }, /append-only/],
+    [empty, { 'README.md': readme, [receipt.name]: { ...pairEntries[receipt.name], mode: '120000' }, [provenanceFile]: pairEntries[provenanceFile] }, /not a regular file/],
+    [empty, { 'README.md': readme, [receipt.name]: store.tree({}), [provenanceFile]: pairEntries[provenanceFile] }, /not a regular file/],
+    [empty, { 'README.md': readme, [receipt.name]: { ...pairEntries[receipt.name], mode: '100755' }, [provenanceFile]: pairEntries[provenanceFile] }, /not a regular file/],
+    [empty, { 'README.md': { ...readme, mode: '120000' } }, /README must be a regular file/],
+    [empty, { 'README.md': readme, [receipt.name]: pairEntries[receipt.name] }, /needs its provenance/],
+    [empty, { 'README.md': readme, 'notes.txt': store.blob(Buffer.from('x\n')) }, /only receipt pairs/],
   ];
-  for (const [files, error] of refused) await assert.rejects(run(files).verify(), error);
-  const other = await recordedPair({ ...evm, kitchen: { ...evm.kitchen, kitchen: at('8') } });
-  await assert.rejects(run(pair, { [`${receiptDir}/${receipt.name}`]: other.receipt.bytes }).verify(), /file name|does not bind/);
-  await assert.rejects(checkPullRequest({ number: 7, headSha: 'main', token: 'read-token', request: async () => assert.fail() }), /head commit/);
+  for (const [base, entries, error] of refused) await assert.rejects(range(base, store.commit(entries)), error);
+
+  // Bytes that do not hash to their blob ID, a truncated tree, and missing or unrelated commits all fail closed.
+  store.objects.get(pairEntries[receipt.name].sha).blob = Buffer.concat([receipt.bytes, Buffer.from(' ')]);
+  await assert.rejects(range(empty, head), /differ from their Git object/);
+  store.objects.get(pairEntries[receipt.name].sha).blob = receipt.bytes;
+  const truncated = store.commit({ 'README.md': readme });
+  const root = store.objects.get(store.objects.get(truncated).commit.tree.sha).tree;
+  root.truncated = true;
+  await assert.rejects(range(empty, truncated), /incomplete/);
+  await assert.rejects(range(empty, 'f'.repeat(40)), /GitHub refused git\/commits/);
+  await assert.rejects(checkCommitRange({ baseSha: empty, headSha: head, token: 'read-token', request: async (url, options) =>
+    (url.includes('/compare/') ? { ok: true, status: 200, json: async () => ({ base_commit: { sha: head }, merge_base_commit: { sha: empty } }) } : request(url, options)) }),
+  /no merge base/);
+  await assert.rejects(checkCommitRange({ baseSha: 'main', headSha: head, token: 'read-token', request: async () => assert.fail() }), /exact base and head/);
 });
 
 test('Config CI checks receipts offline and refuses additions until the trusted workflow is on the base branch', async t => {

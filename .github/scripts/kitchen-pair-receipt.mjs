@@ -247,28 +247,53 @@ export async function verifyRecorded({ dir = RECEIPT_DIR, name, ...options }) {
     provenanceBytes: readFileSync(join(dir, provenanceName(name))) });
 }
 
-// Run by the trusted base-branch workflow for a pull request: it reads the pull request's changed paths and the
-// exact bytes of each added receipt pair at its head commit through the API, as data, and verifies every pair against
-// its GitHub run and artifact. Receipts are append-only: any other change to a receipt pair refuses; the README may change.
-export async function checkPullRequest({ number, headSha, token = process.env.GH_TOKEN, request = fetch }) {
-  if (!positive(number) || !/^[a-f0-9]{40}$/.test(headSha ?? '')) fail('pull request number and head commit');
-  const github = api(token, request);
-  const files = [];
-  for (let page = 1; ; page++) {
-    const batch = await github.json(`pulls/${number}/files?per_page=100&page=${page}`);
-    if (!Array.isArray(batch)) fail('pull request files');
-    files.push(...batch);
-    if (batch.length < 100) break;
-    if (page === 30) fail('the pull request lists more files than GitHub returns');
+const commitId = /^[a-f0-9]{40}$/;
+const gitBlobId = bytes => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+
+// The receipts directory's entries in one commit, read through the Git object API by immutable IDs: commit, then each
+// tree on the path. A missing directory is empty; a truncated tree, or a path part that is not a tree, refuses.
+async function receiptEntries(github, commit) {
+  const object = await github.json(`git/commits/${commit}`);
+  if (object?.sha !== commit || !commitId.test(object.tree?.sha ?? '')) fail(`commit ${commit} is not readable`);
+  let tree = object.tree.sha;
+  for (const part of [...RECEIPT_DIR.split('/'), null]) {
+    const listing = await github.json(`git/trees/${tree}`);
+    if (listing?.sha !== tree || listing.truncated !== false || !Array.isArray(listing.tree)) fail(`tree ${tree} is incomplete`);
+    if (part === null) return new Map(listing.tree.map(entry => [entry.path, entry]));
+    const next = listing.tree.find(entry => entry.path === part);
+    if (!next) return new Map();
+    if (next.type !== 'tree' || next.mode !== '040000' || !commitId.test(next.sha ?? '')) fail(`${part} is not a directory`);
+    tree = next.sha;
   }
-  const prefix = `${RECEIPT_DIR}/`;
-  const readme = `${prefix}README.md`;
+}
+
+// Run by the trusted base-branch workflow for a pull request event. It compares the receipts directory between the
+// event's head commit and its merge base with the event's base commit, as `base...head` does, so neither later pushes
+// nor base-branch progress change what is checked. Entries are compared by Git mode, type and object ID, and the bytes
+// of each added receipt pair are read as blobs by object ID and verified against its GitHub run and artifact. Receipts
+// are append-only: only added regular files that form receipt pairs, and README changes, are accepted.
+export async function checkCommitRange({ baseSha, headSha, token = process.env.GH_TOKEN, request = fetch }) {
+  if (!commitId.test(baseSha ?? '') || !commitId.test(headSha ?? '')) fail('exact base and head commits');
+  const github = api(token, request);
+  const comparison = await github.json(`compare/${baseSha}...${headSha}`);
+  const mergeBase = comparison?.merge_base_commit?.sha;
+  if (comparison?.base_commit?.sha !== baseSha || !commitId.test(mergeBase ?? '')) fail('no merge base for the exact base and head commits');
+  const [before, after] = [await receiptEntries(github, mergeBase), await receiptEntries(github, headSha)];
+  const regular = entry => entry?.type === 'blob' && entry.mode === '100644' && commitId.test(entry.sha ?? '');
   const added = [];
-  for (const { filename, status, previous_filename: previous } of files) {
-    if (!filename?.startsWith(prefix) && !previous?.startsWith(prefix)) continue;
-    if (filename === readme && previous === undefined) continue;
-    const name = filename.slice(prefix.length);
-    if (status !== 'added' || previous !== undefined) fail('recorded receipts are append-only; a receipt pair was changed, moved or removed');
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    const [old, current] = [before.get(name), after.get(name)];
+    if (name === 'README.md') {
+      if (current && !regular(current)) fail('the receipts README must be a regular file');
+      continue;
+    }
+    if (old) {
+      if (!current || current.sha !== old.sha || current.mode !== old.mode || current.type !== old.type) {
+        fail('recorded receipts are append-only; a receipt pair was changed, moved or removed');
+      }
+      continue;
+    }
+    if (!regular(current)) fail(`${name} is not a regular file`);
     if (!RECEIPT_NAME.test(name.replace(/\.provenance\.json$/, '.json'))) fail('only receipt pairs and the README belong in the receipts directory');
     added.push(name);
   }
@@ -276,8 +301,13 @@ export async function checkPullRequest({ number, headSha, token = process.env.GH
   if (added.length !== receipts.length * 2 || receipts.some(name => !added.includes(provenanceName(name)))) {
     fail('each added receipt needs its provenance, added in the same pull request');
   }
-  for (const name of receipts) {
-    const read = file => github.file(`contents/${prefix}${file}?ref=${headSha}`);
+  const read = async name => {
+    const { sha } = after.get(name);
+    const bytes = await github.file(`git/blobs/${sha}`);
+    if (gitBlobId(bytes) !== sha) fail(`${name} bytes differ from their Git object`);
+    return bytes;
+  };
+  for (const name of receipts.sort()) {
     const provenance = await verifyAgainstRun({ token, request, name, receiptBytes: await read(name), provenanceBytes: await read(provenanceName(name)) });
     console.log(`${name} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
   }
@@ -327,7 +357,7 @@ async function main(argv) {
       fail('the base branch cannot verify receipts yet, so no receipt can be added');
     }
   } else if (command === 'check-pr') {
-    const verified = await checkPullRequest({ number: Number(process.env.PR_NUMBER), headSha: process.env.HEAD_SHA });
+    const verified = await checkCommitRange({ baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA });
     console.log(verified.length ? `Verified ${verified.length} added installed-pair receipts against their runs` : 'No receipt pair added; nothing to verify');
   } else fail('expected record --run <id> --name <file>, verify --name <file>, check [--base <commit>], or check-pr');
 }
