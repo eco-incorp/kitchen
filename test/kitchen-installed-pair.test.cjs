@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { PublicKey } = require('@solana/web3.js');
-const { decodeAbiParameters, encodeAbiParameters, getContractAddress, toFunctionSelector, zeroAddress } = require('viem');
+const { decodeAbiParameters, encodeAbiParameters, getContractAddress, keccak256, toFunctionSelector, zeroAddress } = require('viem');
 
 const library = import('../.github/scripts/kitchen-pair-receipt.mjs');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -31,7 +31,7 @@ test('only a confirmed installed pair yields a receipt, and the same pair always
   const { COOKS, installedPairReceipt, parseReceipt } = await library;
   for (const pair of [evm, svm]) {
     const { name, bytes } = installedPairReceipt(pair.target, pair.kitchen, installed(pair));
-    assert.equal(name, `installed-pair-v1-${pair.target.name}-kitchen-${pair.kitchen.version}-counterpart-${pair.counterpart.version}.json`);
+    assert.equal(name, `installed-pair-v1-${pair.target.name}-kitchen-${pair.kitchen.version}-counterpart-${pair.counterpart.version}-${sha256(bytes).slice(0, 16)}.json`);
     const receipt = parseReceipt(bytes, name);
     assert.equal(receipt.schema, 'kitchen-installed-pair-receipt/v1');
     assert.deepEqual(receipt.cooks, COOKS[pair.target.family]);
@@ -108,7 +108,7 @@ test('recording reads back an approved deploy run and its artifact digest, indep
   // The same bytes come from a paired apply and from a record-only recovery against an immutable release that
   // already holds its deployment record: recording never reads or writes a release.
   const { runId, request, seen } = github(receipt);
-  assert.equal(await recordReceipt({ dir, runId, name: receipt.name, token: 'read-token', request }), receipt.name);
+  assert.deepEqual(await recordReceipt({ dir, runId, name: receipt.name, token: 'read-token', request }), { name: receipt.name, recorded: true, runId });
   assert.ok(seen.every(([url]) => !url.includes('/releases')));
   assert.ok(seen.filter(([url]) => url.startsWith('https://storage.example')).every(([, auth]) => auth === undefined),
     'artifact storage receives no GitHub credential');
@@ -118,12 +118,42 @@ test('recording reads back an approved deploy run and its artifact digest, indep
     receiptSha256: sha256(receipt.bytes), repository: 'eco-incorp/kitchen', workflow: '.github/workflows/deploy-kitchen-evm.yml',
     ref: 'refs/heads/main', headSha: 'f'.repeat(40), runId, runAttempt: 1, environment: 'release-deploy', artifactId: 77,
     artifactDigest: `sha256:${sha256(receipt.bytes)}` });
-  assert.equal(checkTracked({ dir }), 1);
-  assert.equal(await recordReceipt({ dir, runId, name: receipt.name, token: 'read-token', request }), receipt.name, 'idempotent');
+  assert.equal(checkTracked({ dir }).count, 1);
+  // Replaying the same run, or a later run of the same install, keeps the first evidence and changes nothing.
+  const before = readFileSync(join(dir, receipt.name.replace(/\.json$/, '.provenance.json')));
+  assert.deepEqual(await recordReceipt({ dir, runId, name: receipt.name, token: 'read-token', request }), { name: receipt.name, recorded: false, runId });
+  const later = github(receipt, { run: run => ({ ...run, id: 5151 }), artifacts: list => ({ artifacts: [{ ...list.artifacts[0], workflow_run: { ...list.artifacts[0].workflow_run, id: 5151 } }] }) });
+  const laterRequest = (url, options) => later.request(url.replace('/runs/5151', `/runs/${later.runId}`), options);
+  assert.deepEqual(await recordReceipt({ dir, runId: 5151, name: receipt.name, token: 'read-token', request: laterRequest }),
+    { name: receipt.name, recorded: false, runId });
+  assert.ok(readFileSync(join(dir, receipt.name.replace(/\.json$/, '.provenance.json'))).equals(before));
   assert.equal((await verifyRecorded({ dir, name: receipt.name, token: 'read-token', request })).runId, runId);
   const other = installedPairReceipt(evm.target, { ...evm.kitchen, kitchen: at('8') }, installed(evm));
   await assert.rejects(verifyRecorded({ dir, name: receipt.name, token: 'read-token', request: github(receipt, { download: other.bytes }).request }),
     /differ from the GitHub digest/);
+});
+
+test('a changed installed identity is a separate receipt, and an interrupted recording completes on rerun', async t => {
+  const { checkTracked, installedPairReceipt, recordReceipt } = await library;
+  const dir = mkdtempSync(join(tmpdir(), 'kitchen-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const first = installedPairReceipt(evm.target, evm.kitchen, installed(evm));
+  const second = installedPairReceipt(evm.target, { ...evm.kitchen, kitchen: at('8'), verificationPot: at('6') }, installed(evm));
+  assert.notEqual(first.name, second.name, 'same versions and target, different install');
+  for (const receipt of [first, second]) {
+    const { runId, request } = github(receipt);
+    assert.equal((await recordReceipt({ dir, runId, name: receipt.name, token: 'read-token', request })).recorded, true);
+  }
+  assert.equal(checkTracked({ dir }).count, 2);
+  // A recording stopped after the receipt and before its provenance finishes when run again.
+  rmSync(join(dir, second.name.replace(/\.json$/, '.provenance.json')));
+  assert.throws(() => checkTracked({ dir }), /has no provenance/);
+  const { runId, request } = github(second);
+  assert.equal((await recordReceipt({ dir, runId, name: second.name, token: 'read-token', request })).recorded, true);
+  assert.equal(checkTracked({ dir }).count, 2);
+  // A file whose name lacks its digest is not a receipt.
+  writeFileSync(join(dir, 'installed-pair-v1-base-testnet-kitchen-1.6.0-counterpart-1.5.0.json'), first.bytes);
+  assert.throws(() => checkTracked({ dir }), /not an installed-pair receipt name|has no provenance/);
 });
 
 test('recording refuses an ineligible run, a mismatched artifact and the wrong bytes', async () => {
@@ -175,9 +205,24 @@ test('tracked receipts need their provenance and stay append-only', async t => {
   assert.throws(() => checkTracked({ dir }), /does not bind this receipt/);
   write(provenance);
   const base = '1'.repeat(40);
-  assert.equal(checkTracked({ dir, base, git: () => `A\t${dir}/${receipt.name}\n` }), 1);
+  assert.deepEqual(checkTracked({ dir, base, git: () => `A\t${dir}/${receipt.name}\nA\t${dir}/${receipt.name.replace(/\.json$/, '.provenance.json')}\n` }),
+    { count: 1, added: [receipt.name] });
+  assert.deepEqual(checkTracked({ dir, base, git: () => `M\t${dir}/README.md\n` }), { count: 1, added: [] }, 'the README may change');
   for (const status of ['M', 'D', 'T']) {
     assert.throws(() => checkTracked({ dir, base, git: () => `${status}\t${dir}/${receipt.name}\n` }), /append-only/);
+  }
+});
+
+test('receipt-only verification accepts only an exact installed stack and never writes', async () => {
+  const evmDeploy = await import('../.github/scripts/evm-kitchen-deploy.mjs');
+  const svmDeploy = await import('../.github/scripts/svm-kitchen-deploy.mjs');
+  assert.doesNotThrow(() => evmDeploy.requireReceiptInstall({ actions: [] }));
+  for (const actions of [['pot'], ['setRouter', 'pot'], ['router', 'implementation', 'kitchen', 'setRouter', 'pot']]) {
+    assert.throws(() => evmDeploy.requireReceiptInstall({ actions }), /exact fully installed Kitchen and fixed Pot; nothing is written/);
+  }
+  assert.doesNotThrow(() => svmDeploy.requireReceiptInstall({ state: 'current', existingFee: '0' }));
+  for (const state of [{ state: 'current', existingFee: null }, { state: 'upgrade', existingFee: '5' }, { state: 'absent', existingFee: null }]) {
+    assert.throws(() => svmDeploy.requireReceiptInstall(state), /exact installed bytes and an initialized fee; nothing is written/);
   }
 });
 
@@ -196,7 +241,10 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
     return encodeAbiParameters([...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }], Object.values(value));
   };
   const calls = [];
-  const viewWith = change => ({
+  const blockHash = `0x${'ab'.repeat(32)}`;
+  const salts = [];
+  const viewWith = (change, hash = blockHash) => ({
+    hash,
     nonce: async who => { assert.equal(who, deployer); return nonce; },
     call: async (tx, overrides) => {
       calls.push([tx, overrides]);
@@ -209,6 +257,7 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
       const [kitchen, engine, program, salt] = decodeAbiParameters(
         [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }], `0x${tx.data.slice(probe.length)}`);
       assert.deepEqual([kitchen.toLowerCase(), engine.toLowerCase(), program], [target.kitchen, evm.counterpart.address, '0xabcd']);
+      salts.push([hash, salt]);
       return results(salt, change).toLowerCase();
     },
   });
@@ -217,6 +266,13 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
   assert.equal(cooked.toString('hex'), answer.slice(2));
   assert.ok(calls.every(([, overrides]) => overrides === undefined), 'installed cooks use no state overrides');
   assert.equal(calls.filter(([tx]) => tx.to === undefined).length, 1, 'one unsigned probe call');
+  // The simulated Pots use a salt bound to the pinned block, so each block checks fresh Pot addresses.
+  assert.equal(salts.at(-1)[1], keccak256(encodeAbiParameters([{ type: 'string' }, { type: 'bytes32' }, { type: 'address' }, { type: 'bytes32' }],
+    ['sauce:installed-pair-probe', keccak256('0xabcd'), target.router, blockHash])));
+  await evmCompatibilityCook(viewWith({}, `0x${'cd'.repeat(32)}`), target, rehearsal, evm.counterpart.address, 'abcd', true, probe);
+  assert.notEqual(salts.at(-1)[1], salts.at(-2)[1]);
+  await assert.rejects(evmCompatibilityCook(viewWith({}, null), target, rehearsal, evm.counterpart.address, 'abcd', true, probe),
+    /pinned block hash/);
   // Rehearsal keeps the single fixed-Pot cook.
   calls.length = 0;
   await evmCompatibilityCook(viewWith({}), target, { ...rehearsal, potInstalled: true, after: {} }, evm.counterpart.address, 'abcd', false, probe);
@@ -235,18 +291,46 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
   }
 });
 
-test('deploy jobs upload exactly one unarchived receipt, only for a paired run', () => {
+test('deploy jobs upload one unarchived receipt before publishing a record, and receipt-only runs never write', () => {
   const { load } = require('js-yaml');
   for (const family of ['evm', 'svm']) {
     const workflow = load(readFileSync(join(__dirname, `../.github/workflows/deploy-kitchen-${family}.yml`), 'utf8'));
-    const steps = workflow.jobs.apply.steps;
-    const upload = steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
-    assert.match(upload.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/);
-    assert.equal(upload.if, "inputs.engine_version != ''");
-    assert.deepEqual(upload.with, { path: 'installed-pair-v1-*.json', archive: false, 'if-no-files-found': 'error', 'retention-days': 90 });
-    const confirm = steps[steps.indexOf(upload) + 1];
-    assert.equal(confirm.env.ARTIFACT_DIGEST, '${{ steps.receipt.outputs.artifact-digest }}');
-    assert.ok(steps.indexOf(upload) > steps.findIndex(step => /--apply|svm-kitchen-deploy\.mjs apply/.test(step.run ?? '')));
+    assert.equal(workflow.on.workflow_dispatch.inputs.receipt_only.default, false);
+    for (const job of ['preflight', 'apply']) assert.match(workflow.jobs[job].if, / && !inputs\.receipt_only$/, job);
+    for (const job of ['apply', 'receipt']) {
+      const steps = workflow.jobs[job].steps;
+      const upload = steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+      assert.match(upload.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/);
+      assert.equal(upload.if, "inputs.engine_version != ''");
+      assert.deepEqual(upload.with, { path: 'installed-pair-v1-*.json', archive: false, 'if-no-files-found': 'error', 'retention-days': 90 });
+      const confirm = steps[steps.indexOf(upload) + 1];
+      assert.equal(confirm.env.ARTIFACT_DIGEST, '${{ steps.receipt.outputs.artifact-digest }}');
+      const verify = steps.findIndex(step => /--apply$|--receipt$|deploy\.mjs (?:apply|receipt)$/.test(step.run ?? ''));
+      assert.ok(verify >= 0 && steps.indexOf(upload) > verify, job);
+      const publish = steps.findIndex(step => /publish/.test(step.run ?? ''));
+      if (job === 'apply') assert.ok(publish > steps.indexOf(confirm), 'the receipt is uploaded before the record is published');
+    }
     assert.deepEqual(workflow.jobs.apply.permissions, { actions: 'read', contents: 'write' }, 'no new permission');
+    const receipt = workflow.jobs.receipt;
+    assert.match(receipt.if, /inputs\.receipt_only == true$/);
+    assert.equal(receipt.environment, 'release-deploy');
+    assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
+    const text = JSON.stringify(receipt);
+    assert.doesNotMatch(text, /PRIVATE_KEY|KEYPAIR|publish|--apply|deploy\.mjs apply|--authorize|record_only|contents: write/i);
+    assert.match(text, /kitchen-write-approval\.mjs release-deploy/);
   }
+});
+
+test('Config CI verifies added receipts online with the base verifier and a read-only token', () => {
+  const { load } = require('js-yaml');
+  const workflow = load(readFileSync(join(__dirname, '../.github/workflows/config-ci.yml'), 'utf8'));
+  assert.ok(!Object.hasOwn(workflow.on, 'pull_request_target'));
+  const job = workflow.jobs.receipts;
+  assert.deepEqual(job.permissions, { actions: 'read', contents: 'read' });
+  const run = job.steps.at(-1).run;
+  assert.match(run, /git show "\$BASE_SHA:\.github\/scripts\/kitchen-pair-receipt\.mjs"/);
+  assert.match(run, /check --base "\$BASE_SHA" --online/);
+  assert.match(run, /--refuse-additions/);
+  assert.equal(job.steps.at(-1).env.GH_TOKEN, '${{ github.token }}');
+  assert.ok(!JSON.stringify(job).includes('secrets.'), 'no repository secret, so fork pull requests run it');
 });

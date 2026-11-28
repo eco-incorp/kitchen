@@ -437,6 +437,13 @@ function releaseInputs() {
   return { version, cluster, dir, initialFee, authority, chain, artifact };
 }
 
+// The receipt-only path writes nothing, so it accepts only exact installed bytes with an initialized fee.
+export function requireReceiptInstall(state) {
+  if (state.state !== 'current' || state.existingFee === null) {
+    throw new Error('Kitchen receipt-only verification requires exact installed bytes and an initialized fee; nothing is written');
+  }
+}
+
 async function main() {
   const [mode] = process.argv.slice(2);
   const { VERSION, ARTIFACT_DIR, RUNNER_TEMP, RELEASE_BINDING, APPROVED_RELEASE_BINDING } = process.env;
@@ -446,9 +453,13 @@ async function main() {
     appendFileSync(process.env.GITHUB_OUTPUT, `binding=${binding}\n`);
     return;
   }
-  if (!['preflight', 'authorize', 'apply', 'publish'].includes(mode)) throw new Error('expected deploy mode');
+  if (!['preflight', 'receipt', 'authorize', 'apply', 'publish'].includes(mode)) throw new Error('expected deploy mode');
+  // `receipt` verifies the exact installed pair and writes only its receipt: like the preflight it signs, sends and
+  // publishes nothing, needs no approved plan, and reads no deployment record or loader history.
+  const receiptOnly = mode === 'receipt';
+  const readOnly = mode === 'preflight' || receiptOnly;
   const { version, cluster, dir, initialFee, authority, chain, artifact } = releaseInputs();
-  if (mode !== 'preflight' && RELEASE_BINDING !== APPROVED_RELEASE_BINDING) throw new Error('approved Kitchen release changed');
+  if (!readOnly && RELEASE_BINDING !== APPROVED_RELEASE_BINDING) throw new Error('approved Kitchen release changed');
   const { binding: releaseBinding, pins } = checkedDeployRelease('kitchen-svm', version, dir, RELEASE_BINDING);
   const recordName = `deployment-kitchen-${cluster}.json`;
   if (mode === 'publish') {
@@ -458,17 +469,18 @@ async function main() {
   const endpoint = rpcUrl(chain, process.env.ALCHEMY_API_KEY);
   const connection = new Connection(endpoint, 'finalized');
   if (await connection.getGenesisHash() !== chain.genesis) throw new Error('unexpected Solana cluster genesis');
-  const approved = mode === 'preflight' ? 0 : Number(process.env.APPROVED_SVM_SLOT);
-  if (mode !== 'preflight' && !/^[1-9][0-9]*$/.test(process.env.APPROVED_SVM_SLOT ?? '')) {
+  const approved = readOnly ? 0 : Number(process.env.APPROVED_SVM_SLOT);
+  if (!readOnly && !/^[1-9][0-9]*$/.test(process.env.APPROVED_SVM_SLOT ?? '')) {
     throw new Error('Kitchen deployment needs the approved finalized preflight slot');
   }
   if (!Number.isSafeInteger(approved)) throw new Error('Kitchen approved finalized slot is invalid');
   const before = await inspect(connection, artifact, authority, approved);
-  const recordOnly = process.env.RECORD_ONLY === 'true';
-  if (process.env.REQUIRE_PAIRED !== 'true' && !recordOnly) await requireFunding(connection, before, artifact, authority, initialFee);
+  if (receiptOnly) requireReceiptInstall(before);
+  const recordOnly = !receiptOnly && process.env.RECORD_ONLY === 'true';
+  if (process.env.REQUIRE_PAIRED !== 'true' && !recordOnly && !receiptOnly) await requireFunding(connection, before, artifact, authority, initialFee);
   const { accounts, slot } = before;
   let observationSlot = slot;
-  const recoverySignature = process.env.RECOVERY_SIGNATURE;
+  const recoverySignature = receiptOnly ? undefined : process.env.RECOVERY_SIGNATURE;
   if (recordOnly && (before.state !== 'current' || before.existingFee === null)) {
     throw new Error('Kitchen record recovery requires exact installed bytes and an initialized fee; no writes will be sent');
   }
@@ -480,13 +492,13 @@ async function main() {
     addresses: artifact.addressesSha256, so: artifact.soSha256, idl: artifact.idlSha256, state });
   const digest = planBinding(before);
   if (before.state === 'current') await smoke(connection, artifact, authority, initialFee, before.existingFee === null, slot);
-  if (mode !== 'preflight' && digest !== process.env.APPROVED_PREFLIGHT_DIGEST) {
+  if (!readOnly && digest !== process.env.APPROVED_PREFLIGHT_DIGEST) {
     throw new Error('release or on-chain state changed since unsigned preflight');
   }
   const target = { family: 'svm', name: cluster, identity: chain.genesis };
   const rules = compatibilityRules(target);
   const selectedVersion = process.env.COUNTERPART_VERSION;
-  if (process.env.REQUIRE_PAIRED === 'true' && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
+  if ((process.env.REQUIRE_PAIRED === 'true' || receiptOnly) && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
   const exception = recordOnly ? 'record-recovery' : before.state === 'absent' ? 'bootstrap' :
     before.state === 'current' && before.existingFee === null ? 'repair' : undefined;
   const reserved = [artifact.idl.address, authority.toBase58(), accounts.program_data.toBase58(), accounts.fee_config.toBase58()];
@@ -536,6 +548,14 @@ async function main() {
     addressesSha256: pins.addressesSha256, program: artifact.idl.address, programData: accounts.program_data.toBase58(),
     authority: authority.toBase58() };
   const receiptFor = result => installedPairReceipt(target, kitchenIdentity, result);
+  if (receiptOnly) {
+    const installed = requireSamePair(candidate, await verifyPair(before, true));
+    const receipt = receiptFor(installed);
+    writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+    console.log(`Kitchen compatibility: ${installed.status} (unsigned finalized inline and staged cooks passed)`);
+    console.log(`Installed-pair receipt ${receipt.name} sha256:${hash(receipt.bytes)}`);
+    return;
+  }
   if (mode === 'preflight') {
     if (candidate.status !== 'rehearsal' || before.state === 'current') await rehearse(dir, artifact, authority, initialFee);
     console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned cook passed)' : ' (counterpart absent; no paired claim)'}`);

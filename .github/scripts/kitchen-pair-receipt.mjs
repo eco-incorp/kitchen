@@ -78,11 +78,15 @@ function canonicalReceipt(value) {
     counterpart: shaped(value.counterpart, COUNTERPART[target.family], 'counterpart'), cooks: [...cooks] };
 }
 
-export function receiptName({ target, kitchen, counterpart }) {
+// The name carries the versions and target for people and a digest of the canonical bytes for identity, so two
+// different installs of the same versions on one target are two receipts.
+export function receiptName(receipt, bytes = encode(receipt)) {
+  const { target, kitchen, counterpart } = receipt;
   if (!version(kitchen?.version) || !version(counterpart?.version)) fail('versions');
-  return `installed-pair-v1-${target.name}-kitchen-${kitchen.version}-counterpart-${counterpart.version}.json`;
+  return `installed-pair-v1-${target.name}-kitchen-${kitchen.version}-counterpart-${counterpart.version}-${sha256(bytes).slice(0, 16)}.json`;
 }
 const provenanceName = name => name.replace(/\.json$/, '.provenance.json');
+const RECEIPT_NAME = /^installed-pair-v1-[a-z0-9-]+-kitchen-[0-9.]+-counterpart-[0-9.]+-[a-f0-9]{16}\.json$/;
 
 // Only a confirmed installed-pair check produces a receipt. A rehearsal, or an unpaired bootstrap,
 // repair or record recovery, has none, and nothing here records a fee, plan, block or slot.
@@ -90,7 +94,8 @@ export function installedPairReceipt(target, kitchen, result) {
   if (result?.status !== 'installed-pair' || !result.counterpart) fail('only a confirmed installed pair has a receipt');
   const receipt = canonicalReceipt({ schema: RECEIPT_SCHEMA, status: 'installed-pair', target, kitchen,
     counterpart: result.counterpart, cooks: COOKS[target?.family] });
-  return { name: receiptName(receipt), bytes: encode(receipt), receipt };
+  const bytes = encode(receipt);
+  return { name: receiptName(receipt, bytes), bytes, receipt };
 }
 
 export function parseReceipt(bytes, name) {
@@ -98,7 +103,7 @@ export function parseReceipt(bytes, name) {
   try { value = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { fail('not JSON'); }
   const receipt = canonicalReceipt(value);
   if (!encode(receipt).equals(Buffer.from(bytes))) fail('bytes are not canonical');
-  if (name !== undefined && receiptName(receipt) !== name) fail('file name does not match its contents');
+  if (name !== undefined && receiptName(receipt, Buffer.from(bytes)) !== name) fail('file name does not match its contents');
   return receipt;
 }
 
@@ -167,7 +172,7 @@ function api(token, request) {
 // the downloaded bytes match the digest GitHub recorded for the artifact.
 export async function fetchVerifiedReceipt({ runId, name, token = process.env.GH_TOKEN, request = fetch }) {
   if (!positive(runId)) fail('run ID');
-  if (!/^installed-pair-v1-[a-z0-9-]+-kitchen-[0-9.]+-counterpart-[0-9.]+\.json$/.test(name ?? '')) fail('artifact name');
+  if (!RECEIPT_NAME.test(name ?? '')) fail('artifact name');
   const github = api(token, request);
   const run = await github.json(`actions/runs/${runId}`);
   const family = /^\.github\/workflows\/deploy-kitchen-(evm|svm)\.yml$/.exec(run?.path ?? '')?.[1];
@@ -202,16 +207,21 @@ export async function fetchVerifiedReceipt({ runId, name, token = process.env.GH
   return { name, bytes, provenance };
 }
 
+// Records a verified receipt and its provenance. The same receipt verified again, by a replay of its run or by a
+// later run of the same installed pair, keeps its first recorded evidence and changes nothing. An interrupted
+// recording, with the receipt written but not its provenance, completes on the next run.
 export async function recordReceipt({ dir = RECEIPT_DIR, ...options }) {
   const { name, bytes, provenance } = await fetchVerifiedReceipt(options);
   mkdirSync(dir, { recursive: true });
-  for (const [file, content] of [[name, bytes], [provenanceName(name), provenance]]) {
-    const path = join(dir, file);
-    if (existsSync(path)) {
-      if (!readFileSync(path).equals(content)) fail(`${file} is already recorded with different bytes`);
-    } else writeFileSync(path, content, { flag: 'wx' });
+  const receiptPath = join(dir, name);
+  const provenancePath = join(dir, provenanceName(name));
+  if (existsSync(receiptPath) && !readFileSync(receiptPath).equals(bytes)) fail(`${name} is already recorded with different bytes`);
+  if (!existsSync(receiptPath)) writeFileSync(receiptPath, bytes, { flag: 'wx' });
+  if (existsSync(provenancePath)) {
+    return { name, recorded: false, runId: parseProvenance(readFileSync(provenancePath), bytes, name).runId };
   }
-  return name;
+  writeFileSync(provenancePath, provenance, { flag: 'wx' });
+  return { name, recorded: true, runId: options.runId };
 }
 
 // Re-reads a tracked receipt's run and artifact and requires the same bytes and provenance.
@@ -225,6 +235,14 @@ export async function verifyRecorded({ dir = RECEIPT_DIR, name, ...options }) {
   return provenance;
 }
 
+const changedReceipts = (dir, base, git) => {
+  if (!/^[a-f0-9]{40}$/.test(base ?? '')) fail('base commit');
+  return git(['diff', '--no-renames', '--name-status', `${base}...HEAD`, '--', dir]).split('\n').filter(Boolean)
+    .map(line => line.split('\t')).filter(([, path]) => !path.endsWith('/README.md'));
+};
+
+// Offline: every recorded receipt is canonical and bound by its provenance. Against a base commit, existing receipts
+// are append-only (the README may change), and the receipts this change adds are returned for online verification.
 export function checkTracked({ dir = RECEIPT_DIR, base, git = args => execFileSync('git', args, { encoding: 'utf8' }) } = {}) {
   const files = existsSync(dir) ? readdirSync(dir) : [];
   const receipts = files.filter(file => file !== 'README.md' && !file.endsWith('.provenance.json'));
@@ -232,28 +250,38 @@ export function checkTracked({ dir = RECEIPT_DIR, base, git = args => execFileSy
     if (!receipts.includes(file.replace(/\.provenance\.json$/, '.json'))) fail(`${file} has no receipt`);
   }
   for (const file of receipts) {
+    if (!RECEIPT_NAME.test(file)) fail(`${file} is not an installed-pair receipt name`);
     const provenance = join(dir, provenanceName(file));
     if (!existsSync(provenance)) fail(`${file} has no provenance`);
     parseProvenance(readFileSync(provenance), readFileSync(join(dir, file)), file);
   }
-  if (base !== undefined) {
-    if (!/^[a-f0-9]{40}$/.test(base)) fail('base commit');
-    const changed = git(['diff', '--no-renames', '--name-status', `${base}...HEAD`, '--', dir]).split('\n').filter(Boolean);
-    const rewritten = changed.filter(line => !/^A\t/.test(line));
-    if (rewritten.length) fail('recorded receipts are append-only; an existing receipt was changed or removed');
-  }
-  return receipts.length;
+  if (base === undefined) return { count: receipts.length, added: [] };
+  const changed = changedReceipts(dir, base, git);
+  if (changed.some(([status]) => status !== 'A')) fail('recorded receipts are append-only; an existing receipt was changed or removed');
+  const added = changed.map(([, path]) => path.split('/').at(-1)).filter(file => !file.endsWith('.provenance.json'));
+  return { count: receipts.length, added };
 }
 
 async function main(argv) {
   const option = name => { const index = argv.indexOf(`--${name}`); return index === -1 ? undefined : argv[index + 1]; };
   const [command] = argv;
-  if (command === 'record') console.log(`Recorded ${await recordReceipt({ runId: Number(option('run')), name: option('name') })}`);
-  else if (command === 'verify') {
+  if (command === 'record') {
+    const { name, recorded, runId } = await recordReceipt({ runId: Number(option('run')), name: option('name') });
+    console.log(recorded ? `Recorded ${name} from run ${runId}` : `${name} is already recorded from run ${runId}; nothing changed`);
+  } else if (command === 'verify') {
     const provenance = await verifyRecorded({ name: option('name') });
     console.log(`${option('name')} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
-  } else if (command === 'check') console.log(`Checked ${checkTracked({ base: option('base') })} recorded installed-pair receipts`);
-  else fail('expected record --run <id> --name <file>, verify --name <file>, or check [--base <commit>]');
+  } else if (command === 'check') {
+    const { count, added } = checkTracked({ base: option('base') });
+    console.log(`Checked ${count} recorded installed-pair receipts offline; ${added.length} added by this change`);
+    if (added.length && argv.includes('--refuse-additions')) fail('this base branch has no receipt verifier, so no receipt can be added yet');
+    if (argv.includes('--online')) {
+      for (const name of added) {
+        const provenance = await verifyRecorded({ name });
+        console.log(`${name} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
+      }
+    }
+  } else fail('expected record --run <id> --name <file>, verify --name <file>, or check [--base <commit> [--online]]');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

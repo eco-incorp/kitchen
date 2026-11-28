@@ -27,7 +27,39 @@ jobs:
           version: v1.5.1
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test
-      - name: Check recorded installed-pair receipts
+
+  # Recorded receipts are checked offline on every run. A pull request that adds receipts also has each new one
+  # verified against its GitHub run and artifact, by the verifier from the base branch rather than the change itself,
+  # with a read-only token. No secret is used, so fork pull requests run it too.
+  receipts:
+    name: Installed-pair receipts
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Check recorded receipts and verify new ones online
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node .github/scripts/kitchen-pair-receipt.mjs check ${BASE_SHA:+--base "$BASE_SHA"}
+        run: |
+          if [[ -z "$BASE_SHA" ]]; then
+            node .github/scripts/kitchen-pair-receipt.mjs check
+            exit 0
+          fi
+          verifier="$RUNNER_TEMP/receipt-verifier"
+          mkdir -p "$verifier/.github/scripts"
+          if git cat-file -e "$BASE_SHA:.github/scripts/kitchen-pair-receipt.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:.github/scripts/kitchen-pair-receipt.mjs" > "$verifier/.github/scripts/kitchen-pair-receipt.mjs"
+            git show "$BASE_SHA:.github/chains.json" > "$verifier/.github/chains.json"
+            node "$verifier/.github/scripts/kitchen-pair-receipt.mjs" check --base "$BASE_SHA" --online
+          else
+            node .github/scripts/kitchen-pair-receipt.mjs check --base "$BASE_SHA" --refuse-additions
+          fi

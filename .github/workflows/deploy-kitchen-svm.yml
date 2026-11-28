@@ -35,6 +35,10 @@ on:
         description: Recover the release record for the exact installed program and fee; never submit a chain write
         type: boolean
         default: false
+      receipt_only:
+        description: Only verify the exact installed Kitchen and counterpart and upload their receipt; never deploy, publish a record, or use a signing key
+        type: boolean
+        default: false
       deployment_signature:
         description: Finalized loader signature for the installed release when no published record supplies it
         type: string
@@ -65,7 +69,7 @@ jobs:
           echo "Run this workflow from the default branch" >&2
           exit 1
   preflight:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && !inputs.receipt_only
     uses: ./.github/workflows/kitchen-deploy-preflight.yml
     secrets:
       ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
@@ -81,7 +85,7 @@ jobs:
 
   apply:
     needs: preflight
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.apply == true
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.apply == true && !inputs.receipt_only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release-deploy
@@ -128,12 +132,74 @@ jobs:
           SOLANA_KITCHEN_PROGRAM_KEYPAIR: ${{ !inputs.record_only && secrets.SOLANA_KITCHEN_PROGRAM_KEYPAIR || '' }}
           RELEASE_BINDING: ${{ steps.release.outputs.binding }}
         run: node .github/scripts/svm-kitchen-deploy.mjs apply
+      # A paired apply, record recovery or receipt-only run writes one installed-pair receipt. It is uploaded unarchived, so the
+      # digest GitHub records for the artifact is the receipt's own SHA-256; record it by pull request
+      # with `kitchen-pair-receipt.mjs record`. Unpaired runs have no receipt.
+      - name: Upload the installed-pair receipt
+        id: receipt
+        if: inputs.engine_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: installed-pair-v1-*.json
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Confirm the uploaded receipt digest
+        if: inputs.engine_version != ''
+        shell: bash
+        env:
+          ARTIFACT_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
+          ARTIFACT_ID: ${{ steps.receipt.outputs.artifact-id }}
+        run: |
+          receipts=(installed-pair-v1-*.json)
+          [[ ${#receipts[@]} -eq 1 && -f "${receipts[0]}" ]] || { echo 'Expected exactly one installed-pair receipt' >&2; exit 1; }
+          local_digest=$(sha256sum -- "${receipts[0]}" | cut -d ' ' -f 1)
+          [[ "${ARTIFACT_DIGEST#sha256:}" == "$local_digest" && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
+            echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
+            exit 1
+          }
+          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
+            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish and confirm sanitized deployment record on the approved release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BINDING: ${{ steps.release.outputs.binding }}
         run: node .github/scripts/svm-kitchen-deploy.mjs publish
-      # A paired apply or recovery writes one installed-pair receipt. It is uploaded unarchived, so the
+
+  # Receipt-only recovery: verifies the exact installed pair with unsigned reads and simulations, then uploads its
+  # receipt. It has no signing key, no contents write, and no record, release or chain write step.
+  receipt:
+    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-svm.yml@refs/heads/main' && inputs.receipt_only == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify protected receipt approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - name: Install locked script dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Resolve exact same-repository Kitchen release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs prepare
+      - name: Verify the installed pair and write its receipt without a signer
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          RELEASE_BINDING: ${{ steps.release.outputs.binding }}
+        run: node .github/scripts/svm-kitchen-deploy.mjs receipt
+      # A paired apply, record recovery or receipt-only run writes one installed-pair receipt. It is uploaded unarchived, so the
       # digest GitHub records for the artifact is the receipt's own SHA-256; record it by pull request
       # with `kitchen-pair-receipt.mjs record`. Unpaired runs have no receipt.
       - name: Upload the installed-pair receipt
