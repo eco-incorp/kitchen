@@ -97,18 +97,3 @@ export function requireSamePair(rehearsal, installed) {
       installed.pairBinding !== rehearsal.pairBinding) fail('installed pair differs from the rehearsed counterpart');
   return installed;
 }
-
-// The release receipt for one verified pair. It holds only stable public identities, never a plan, slot or block,
-// so rerunning the same pair reproduces its bytes. Deploy writes it only after the installed phase passes; an
-// unpaired bootstrap, repair or record recovery has no counterpart and therefore no receipt.
-export function installedPairReceiptName(name, version) {
-  if (!exactVersion(version)) fail('an installed-pair receipt needs an exact counterpart version');
-  return `installed-pair-kitchen-${name}-counterpart-${version}.json`;
-}
-
-export function installedPairReceipt(target, kitchen, result, cooks) {
-  if (!result?.counterpart || !['rehearsal', 'installed-pair'].includes(result.status)) fail('an unpaired check has no installed-pair receipt');
-  const { family, name, identity } = target;
-  const receipt = { status: 'installed-pair', family, target: name, identity, kitchen, counterpart: result.counterpart, cooks };
-  return { name: installedPairReceiptName(name, result.counterpart.version), bytes: Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`) };
-}

@@ -6,14 +6,15 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { concatHex, decodeAbiParameters, encodeAbiParameters, encodeFunctionData, getCreate2Address, keccak256,
-  parseAbiItem, stringToHex, toHex, zeroAddress } from 'viem';
+import { concatHex, decodeAbiParameters, encodeAbiParameters, encodeFunctionData, getContractAddress, getCreate2Address,
+  keccak256, parseAbiItem, stringToHex, toHex, zeroAddress } from 'viem';
 import { castDeploy, childEnvironment, runFoundry, signerAddress } from './cast-deploy.mjs';
 import { rpcUrl } from './chain-rpc.mjs';
 import { validateInitialExecutionFee } from './evm-kitchen-initial-fee.mjs';
 import { predictPot, predictPotProxy, requireCreate3Activation, validatePotRuntime } from './evm-kitchen-profile.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
-import { checkCompatibility, compatibilityRules, installedPairReceipt, installedPairReceiptName, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
+import { checkCompatibility, compatibilityRules, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
+import { installedPairReceipt } from './kitchen-pair-receipt.mjs';
 import { initCode, json, version } from './release-artifacts.mjs';
 
 const pkg = 'kitchen-evm';
@@ -27,6 +28,10 @@ const createXProxyHash = keccak256('0x67363d3d37363d34f03d5260086018f3');
 const addressType = [{ type: 'address' }];
 const uintType = [{ type: 'uint256' }];
 const probeSaltType = [{ type: 'string' }, { type: 'bytes32' }, { type: 'address' }];
+// Compiled from evm/script/InstalledPairProbe.sol; EVM CI requires this to equal a fresh build.
+const installedPairProbe = json(new URL('../../evm/script/InstalledPairProbe.json', import.meta.url)).bytecode;
+const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }];
+const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
   'eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas', 'eth_usingBigBlocks']);
 
@@ -364,7 +369,9 @@ export function evmCounterpart(view, reserved) {
   };
 }
 
-export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false) {
+// The fixed verification Pot is cooked where it is installed. On the installed pair, a dynamic Private Pot and the
+// Shared Pot are also minted and cooked, but only inside one unsigned call: no Pot is created on chain.
+export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = installedPairProbe) {
   const to = target.verificationPot;
   // The fixed Router lives in the released Pot constructor result, not a storage override.
   const overrides = installed ? undefined : rehearsal.potInstalled ? rehearsal.after : {
@@ -375,7 +382,28 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   eq(deployedAddress(await view.call({ to, data: fn('router()') }, overrides)), target.router, 'Cook Pot Router');
   const data = fn('cook(address,bytes)', [counterpart, `0x${payload}`]);
   const raw = await view.call({ from: deployer, to, value: toHex(rehearsal.fee), data }, overrides);
+  if (installed) {
+    for (const answer of await evmInstalledPotKinds(view, target, rehearsal.fee, counterpart, payload, probe)) {
+      eq(answer, raw, 'Installed Pot kind cook answer');
+    }
+  }
   return Buffer.from(raw.slice(2), 'hex');
+}
+
+export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = installedPairProbe) {
+  const program = `0x${payload}`;
+  // A new Router gets a new Shared Pot; one already minted at this salt is cooked as it stands.
+  const salt = keccak256(encodeAbiParameters(probeSaltType, ['sauce:installed-pair-probe', keccak256(program), target.router]));
+  const creator = getContractAddress({ from: deployer, nonce: await view.nonce(deployer) }).toLowerCase();
+  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt])]);
+  const [kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter, privateAnswer, sharedAnswer] =
+    decodeAbiParameters(probeResult, await view.call({ from: deployer, value: toHex(fee * 2n), data }));
+  eq(address(kitchenRouter), target.router, 'Installed Kitchen Router');
+  eq(address(privatePot), predictPot(target.kitchen, creator, salt, false), 'Dynamic Private Pot address');
+  eq(address(privateRouter), target.router, 'Dynamic Private Pot Router');
+  eq(address(sharedPot), predictPot(target.kitchen, zeroAddress, salt, true), 'Shared Pot address');
+  eq(address(sharedRouter), target.router, 'Shared Pot Router');
+  return [privateAnswer.toLowerCase(), sharedAnswer.toLowerCase()];
 }
 
 async function verifyStage(view, kind, target, expected, owner, fee) {
@@ -573,12 +601,6 @@ async function main() {
     const bytes = readFileSync(recordName);
     await publishDeploymentRecord(pkg, ver, dir, binding, recordName, bytes);
     console.log(`Confirmed ${recordName} on ${pkg}-v${ver}`);
-    // A paired run always writes its receipt after the installed check; its absence fails publication.
-    if (env.COUNTERPART_VERSION) {
-      const name = installedPairReceiptName(chain, env.COUNTERPART_VERSION);
-      await publishDeploymentRecord(pkg, ver, dir, binding, name, readFileSync(name));
-      console.log(`Confirmed ${name} on ${pkg}-v${ver}`);
-    }
     return;
   }
 
@@ -662,9 +684,6 @@ async function main() {
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Compatibility block hash');
     const kitchenIdentity = { ...release.pins, router: target.router, implementation: target.implementation,
       kitchen: target.kitchen, verificationPot: target.verificationPot };
-    const receiptFor = result => installedPairReceipt(compatibilityTarget, kitchenIdentity, result, ['fixed-router-pot']);
-    const pairReceipt = candidate.counterpart ? receiptFor(candidate) : undefined;
-    if (!manual && pairReceipt) assertDeploymentRecordSlot(pkg, ver, dir, binding, pairReceipt.name, pairReceipt.bytes);
     if (phase === '--preflight') {
       let installedOutput = 'installed_status=not-verified\n';
       console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
@@ -675,8 +694,8 @@ async function main() {
           const installed = requireSamePair(candidate, await verifyPair(view, rehearsal, true));
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
-          console.log(`Kitchen compatibility: ${installed.status} (unsigned fixed-Router Pot cook passed without overrides)`);
-          console.log(receiptFor(installed).bytes.toString());
+          console.log(`Kitchen compatibility: ${installed.status} (unsigned cooks passed without overrides: fixed verification Pot, simulated dynamic Private and Shared Pots)`);
+          console.log(installedPairReceipt(compatibilityTarget, kitchenIdentity, installed).bytes.toString());
         }
       }
       appendFileSync(env.GITHUB_OUTPUT, `binding=${approvedPlan}\ncompatibility=${candidate.binding}\ncompatibility_status=${candidate.status}\nblock=${fundingBlock.number}:${fundingBlock.hash}\n${installedOutput}`);
@@ -704,12 +723,14 @@ async function main() {
     const installed = await verifyPair(finalView, rehearsal, true);
     eq(installed.pairBinding, candidate.pairBinding, 'Installed Kitchen compatibility');
     eq((await readBlock(rpc, final.number)).hash, final.hash, 'Final confirmed block hash');
-    console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
+    console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);
     writeFileSync(recordName, bytes, { flag: 'wx' });
-    if (installed.counterpart) {
-      const installedReceipt = receiptFor(installed);
-      if (!installedReceipt.bytes.equals(pairReceipt.bytes)) throw new Error('Compatibility: installed-pair receipt changed after apply');
-      writeFileSync(installedReceipt.name, installedReceipt.bytes, { flag: 'wx' });
+    if (installed.status === 'installed-pair') {
+      const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed);
+      writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+      console.log(`Installed-pair receipt ${receipt.name} sha256:${sha256(receipt.bytes)}`);
+    } else if (selectedVersion) {
+      throw new Error('Compatibility: a paired deploy finished without an installed-pair result');
     }
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT,
       `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`);

@@ -62,44 +62,16 @@ test('only eligible bootstrap or repair with complete public absence inventory c
   await assert.rejects(checked({ ...options, exception: 'repair', rules: { ...rules, absence: [`0x${'2'.repeat(40)}`] } }), /absence inventory/);
 });
 
-test('only a selected counterpart yields an installed-pair receipt bound to target, Kitchen and counterpart', async () => {
-  const { installedPairReceipt, installedPairReceiptName } = await library;
+test('only a selected counterpart reports its identity; an unpaired check reports none', async () => {
   const runCook = async () => Buffer.from('90'.padStart(64, '0'), 'hex');
   const installedPhase = { phase: 'installed', verifyInstalled: async () => {} };
-  const identity = { ...kitchen, kitchen: `0x${'3'.repeat(40)}` };
-  const receipt = (result, kitchenIdentity = identity, at = target) => installedPairReceipt(at, kitchenIdentity, result, ['fixed-router-pot']);
   const installed = await checked({ ...installedPhase, runCook });
   assert.deepEqual(installed.counterpart, { version: '2.1.0', address, runtimeSha256, probe: 'arithmetic-v1' });
-  const written = receipt(installed);
-  assert.equal(written.name, 'installed-pair-kitchen-base-testnet-counterpart-2.1.0.json');
-  assert.deepEqual(JSON.parse(written.bytes), { status: 'installed-pair', family: 'evm', target: 'base-testnet', identity: '84532',
-    kitchen: identity, counterpart: installed.counterpart, cooks: ['fixed-router-pot'] });
-  // The slot is checked before any write from the rehearsal; a later run of the same pair reproduces the bytes.
-  assert.ok(receipt(await checked({ runCook })).bytes.equals(written.bytes));
-  assert.ok(receipt(await checked({ ...installedPhase, runCook, plan: '1'.repeat(64) })).bytes.equals(written.bytes));
-  assert.ok(!receipt(installed, { ...identity, kitchen: `0x${'4'.repeat(40)}` }).bytes.equals(written.bytes));
-  assert.ok(!receipt(installed, identity, { ...target, identity: '8453' }).bytes.equals(written.bytes));
+  assert.deepEqual((await checked({ runCook, plan: '1'.repeat(64) })).counterpart, installed.counterpart);
   for (const exception of ['bootstrap', 'repair', 'record-recovery']) {
     const unpaired = await checked({ ...installedPhase, version: '', exception, inspect: async () => null, runCook });
     assert.equal(unpaired.status, exception);
     assert.equal(unpaired.counterpart, undefined);
-    assert.throws(() => receipt(unpaired), /unpaired check has no installed-pair receipt/);
-  }
-  assert.throws(() => receipt({ ...installed, status: 'bootstrap' }), /unpaired check/);
-  assert.throws(() => installedPairReceiptName('base-testnet', 'latest'), /exact counterpart version/);
-});
-
-test('a release slot accepts only a deployment record or an exact installed-pair receipt name', async () => {
-  const { assertDeploymentRecordSlot } = await import('../.github/scripts/kitchen-deploy-release.mjs');
-  const slot = name => () => assertDeploymentRecordSlot('kitchen-evm', '1.6.0', '/nonexistent', undefined, name);
-  for (const name of ['deployment-kitchen-base-mainnet.json', 'installed-pair-kitchen-base-mainnet-counterpart-1.5.0.json',
-    'installed-pair-kitchen-solana-devnet-counterpart-1.4.1.json']) {
-    assert.throws(slot(name), /Missing checked Kitchen release binding/, name);
-  }
-  for (const name of ['installed-pair-kitchen-base-mainnet.json', 'deployment-kitchen-base-mainnet-counterpart-1.5.0.json',
-    'installed-pair-kitchen-base-mainnet-counterpart-1.5.json', 'installed-pair-kitchen-base-mainnet-counterpart-01.5.0.json',
-    'installed-pair-kitchen-base-mainnet-counterpart-latest.json', '../installed-pair-kitchen-base-mainnet-counterpart-1.5.0.json']) {
-    assert.throws(slot(name), /Invalid Kitchen deployment record name/, name);
   }
 });
 
@@ -236,8 +208,6 @@ test('EVM unsigned candidate cook overlays only Kitchen state and never the coun
   const overlays = results.at(-1);
   assert.equal(overlays[target.verificationPot].code, rehearsal.expected.pot);
   assert.ok(!Object.hasOwn(overlays, address));
-  await evmCompatibilityCook(view, target, rehearsal, address, 'abcd', true);
-  assert.equal(results.at(-1), undefined);
   await assert.rejects(evmCompatibilityCook(view, target, rehearsal, target.kitchen, 'abcd'), /overlapping/);
   await assert.rejects(evmCounterpart({ code: async () => '0x', nonce: async () => 1n }, [address])(address), /overlaps/);
   assert.equal(isIncompleteBootstrap({ current: null, actions: ['implementation', 'kitchen', 'setRouter', 'pot'] }), true);

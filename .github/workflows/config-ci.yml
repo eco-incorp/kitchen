@@ -27,3 +27,7 @@ jobs:
           version: v1.5.1
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test
+      - name: Check recorded installed-pair receipts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node .github/scripts/kitchen-pair-receipt.mjs check ${BASE_SHA:+--base "$BASE_SHA"}

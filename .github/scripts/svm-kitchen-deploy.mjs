@@ -10,7 +10,8 @@ import bs58 from 'bs58';
 import { rpcUrl } from './chain-rpc.mjs';
 import { json, validateRelease } from './release-artifacts.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
-import { checkCompatibility, compatibilityRules, installedPairReceipt, installedPairReceiptName, requireCounterpart, requireSamePair } from './kitchen-local-compatibility.mjs';
+import { checkCompatibility, compatibilityRules, requireCounterpart, requireSamePair } from './kitchen-local-compatibility.mjs';
+import { installedPairReceipt } from './kitchen-pair-receipt.mjs';
 import { ensureFee, feeAccountAbsent, requireUpgradeAuthority } from './svm-execution-fee.mjs';
 import { feeAccounts, ix, LOADER, pda, pdaWithBump, readFee, uint } from './svm-kitchen-instructions.mjs';
 
@@ -452,11 +453,6 @@ async function main() {
   const recordName = `deployment-kitchen-${cluster}.json`;
   if (mode === 'publish') {
     await publishDeploymentRecord('kitchen-svm', version, dir, releaseBinding, recordName, readFileSync(recordName));
-    // A paired run always writes its receipt after the installed check; its absence fails publication.
-    if (process.env.COUNTERPART_VERSION) {
-      const name = installedPairReceiptName(cluster, process.env.COUNTERPART_VERSION);
-      await publishDeploymentRecord('kitchen-svm', version, dir, releaseBinding, name, readFileSync(name));
-    }
     return;
   }
   const endpoint = rpcUrl(chain, process.env.ALCHEMY_API_KEY);
@@ -539,8 +535,7 @@ async function main() {
   const kitchenIdentity = { version, manifestSha256: pins.manifestSha256, artifactSha256: pins.artifactSha256,
     addressesSha256: pins.addressesSha256, program: artifact.idl.address, programData: accounts.program_data.toBase58(),
     authority: authority.toBase58() };
-  const receiptFor = result => installedPairReceipt(target, kitchenIdentity, result, ['inline', 'staged']);
-  const pairReceipt = candidate.counterpart ? receiptFor(candidate) : undefined;
+  const receiptFor = result => installedPairReceipt(target, kitchenIdentity, result);
   if (mode === 'preflight') {
     if (candidate.status !== 'rehearsal' || before.state === 'current') await rehearse(dir, artifact, authority, initialFee);
     console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned cook passed)' : ' (counterpart absent; no paired claim)'}`);
@@ -580,7 +575,6 @@ async function main() {
       existing = { deploymentSignature };
       return true;
     } : undefined);
-    if (pairReceipt) assertDeploymentRecordSlot('kitchen-svm', version, dir, releaseBinding, pairReceipt.name, pairReceipt.bytes);
     if (existing?.deploymentSignature && recoverySignature && recoverySignature !== existing.deploymentSignature) {
       throw new Error('Kitchen record must retain the published loader signature');
     }
@@ -626,10 +620,12 @@ async function main() {
   if (after.pairBinding !== candidate.pairBinding) throw new Error('Compatibility: installed Kitchen check changed after apply');
   console.log(`Installed Kitchen compatibility: ${after.status}${after.status === 'installed-pair' ? ' (unsigned finalized inline and staged cooks passed)' : ' (counterpart absent; no paired claim)'}`);
   writeFileSync(recordName, encodeRecord(record(final, fee.fee, signature ?? approval.deploymentSignature)), { flag: 'wx' });
-  if (after.counterpart) {
-    const installedReceipt = receiptFor(after);
-    if (!installedReceipt.bytes.equals(pairReceipt.bytes)) throw new Error('Compatibility: installed-pair receipt changed after apply');
-    writeFileSync(installedReceipt.name, installedReceipt.bytes, { flag: 'wx' });
+  if (after.status === 'installed-pair') {
+    const receipt = receiptFor(after);
+    writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+    console.log(`Installed-pair receipt ${receipt.name} sha256:${hash(receipt.bytes)}`);
+  } else if (selectedVersion) {
+    throw new Error('Compatibility: a paired deploy finished without an installed-pair result');
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
     `installed_status=${after.status}\ninstalled_compatibility=${after.binding}\n`);
@@ -639,7 +635,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   await main().catch(error => {
     // RPC/CLI failures can include credentials or transaction bodies.
     const message = error?.message ?? '';
-    console.error(/^(?:loader deploy failed;|release or on-chain state changed|Kitchen |invalid Kitchen|released executable|insufficient SOL|unexpected Solana|unsigned Kitchen|local Kitchen|missing or malformed SOLANA|invalid SOLANA|SOLANA|Compatibility:)/.test(message)
+    console.error(/^(?:loader deploy failed;|release or on-chain state changed|Kitchen |invalid Kitchen|released executable|insufficient SOL|unexpected Solana|unsigned Kitchen|local Kitchen|missing or malformed SOLANA|invalid SOLANA|SOLANA|Compatibility:|Installed-pair receipt:)/.test(message)
       ? message : 'Kitchen deployment check failed; verify release, cluster, loader, funding, and protected inputs');
     process.exitCode = 1;
   });
