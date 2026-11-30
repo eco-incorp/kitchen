@@ -10,6 +10,7 @@
 // chain holds.
 import { deflateSync, gunzipSync, inflateSync } from 'node:zlib';
 import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
+import { LOADER } from './svm-kitchen-instructions.mjs';
 
 export const PROGRAM_METADATA = new PublicKey('ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S');
 // IDL bytes per write: with a priority fee and a rent top-up the transaction stays under the 1232-byte legacy limit.
@@ -122,10 +123,11 @@ export function nextStep(canonical, scratch, { program, authority, compressed, i
     return { step: 'done' };
   }
   if (!canonical.mutable) throw new Error('IDL canonical account is immutable and differs from the release IDL');
+  // Checked before the scratch buffer is created or funded. shortcut: one set_data grows the account by at most 10 KiB;
+  // add extend steps if a compressed IDL ever grows that much.
+  if (HEADER_LEN + compressed.length - canonical.size > MAX_GROWTH) throw new Error('Release IDL grows the canonical account by more than 10 KiB');
   if (scratch.kind === 'absent') return { step: 'allocate', target: 'scratch' };
   if (scratch.kind !== 'buffer') throw new Error(`IDL scratch account: ${scratch.reason ?? 'not a buffer'}`);
-  // shortcut: one set_data grows the account by at most 10 KiB; add extend steps if a compressed IDL ever grows that much.
-  if (HEADER_LEN + compressed.length - canonical.size > MAX_GROWTH) throw new Error('Release IDL grows the canonical account by more than 10 KiB');
   return bufferProgress('scratch', scratch, program, authority, compressed, { step: 'set-data' });
 }
 
@@ -160,11 +162,26 @@ export function stepInstructions(step, { program, programData, authority, compre
 
 const describe = ({ step, target, start, end }) => [step, target, start === undefined ? '' : `${start}..${end}`].filter(Boolean).join(' ');
 
+// The Program Metadata program must be deployed on the cluster before anything is signed or funded.
+export async function requireProgramMetadata(connection, cluster) {
+  const account = await connection.getAccountInfo(PROGRAM_METADATA, { commitment: 'finalized' });
+  if (!account?.executable || !account.owner.equals(LOADER)) {
+    throw new Error(`The Program Metadata program ${PROGRAM_METADATA.toBase58()} is not deployed on ${cluster}, so the IDL ` +
+      'cannot be published there; nothing was signed. Run without upload_idl to verify the release read-only.');
+  }
+}
+
+// Steps that change what readers of the canonical IDL see.
+const PUBLISHES = new Set(['initialize', 'set-data', 'remove-authority']);
+
 // Drives the canonical IDL to `idl`, one finalized transaction at a time, and returns once a finalized read shows it
 // inflating to exactly `idl` with no delegated authority and no scratch buffer left. `read(addresses)` returns finalized
-// accounts, `rent(size)` the rent-exempt minimum and `send(instructions)` a finalized signature. A failed transaction is
-// retried from a fresh read; the upload gives up after five in a row.
-export async function uploadIdl({ program, programData, authority, idl, read, rent, send, log, pause = ms => new Promise(done => setTimeout(done, ms)) }) {
+// accounts, `rent(size)` the rent-exempt minimum and `send(instructions)` a finalized signature. `recheck()` must throw
+// unless the release and the deployed program are still the ones verified before the upload; it runs before every step
+// that publishes and before any result is reported, so a chunk upload that outlives an upgrade publishes nothing. A
+// failed transaction is retried from a fresh read; the upload gives up after five in a row.
+export async function uploadIdl({ program, programData, authority, idl, read, rent, send, recheck, log,
+  pause = ms => new Promise(done => setTimeout(done, ms)) }) {
   const compressed = compress(idl);
   const size = HEADER_LEN + compressed.length;
   const addresses = [idlAddress(program, 'canonical'), idlAddress(program, 'scratch')];
@@ -176,6 +193,7 @@ export async function uploadIdl({ program, programData, authority, idl, read, re
   for (let steps = 0; steps <= maxSteps; steps++) {
     const [canonical, scratch] = (await read(addresses)).map(observe);
     const step = nextStep(canonical, scratch, { program, authority, compressed, idl });
+    if (step.step === 'done' || PUBLISHES.has(step.step)) await recheck();
     if (step.step === 'done') return steps === 0 ? 'unchanged' : 'uploaded';
     if (steps === maxSteps) break;
     const grown = step.target === 'scratch' ? scratch : canonical;

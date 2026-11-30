@@ -16,7 +16,7 @@ on:
           - solana-testnet
         required: true
       upload_idl:
-        description: Upload the release IDL to the program's canonical on-chain IDL account (any cluster; needs no deployment record)
+        description: Upload the release IDL to the program's canonical on-chain IDL account (needs the Program Metadata program, on mainnet and devnet; no deployment record needed)
         type: boolean
         default: false
       submit:

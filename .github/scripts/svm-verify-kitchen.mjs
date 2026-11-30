@@ -11,7 +11,7 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } from './kitchen-deploy-release.mjs';
 import { json, KITCHEN_REPO, sha256, version as releaseVersion } from './release-artifacts.mjs';
 import { classifyDeployment, installedLoaderSignature, protectedKey, releasedArtifact } from './svm-kitchen-deploy.mjs';
-import { idlAddress, uploadIdl } from './svm-kitchen-idl.mjs';
+import { idlAddress, requireProgramMetadata, uploadIdl } from './svm-kitchen-idl.mjs';
 import { feeAccounts, LOADER, uint } from './svm-kitchen-instructions.mjs';
 
 export const SOLANA_VERIFY = '0.5.2';
@@ -291,6 +291,16 @@ export async function releasedInstall(connection, genesis, artifact) {
   return { program, programData, authority };
 }
 
+// Before the IDL is published and before a result is reported: the downloaded release is still the one on GitHub, and
+// the program still runs exactly its executable under the upgrade authority verified before the upload.
+export const installRecheck = (connection, genesis, artifact, { programData, authority }, assertRelease) => async () => {
+  assertRelease();
+  const now = await releasedInstall(connection, genesis, artifact);
+  if (!now.programData.equals(programData) || !now.authority.equals(authority)) {
+    throw new Error('Kitchen upgrade authority changed during the IDL upload; nothing further was published');
+  }
+};
+
 function inputs(env = process.env) {
   const version = releaseVersion(env.VERSION);
   const clusters = json(new URL('../chains.json', import.meta.url)).svm;
@@ -356,8 +366,12 @@ async function main(mode) {
     const { addresses } = prepareDeployRelease('kitchen-svm', version, dir);
     const artifact = releasedArtifact(dir, version, addresses.programs?.kitchen?.programId);
     const connection = new Connection(rpcUrl(options.chain, process.env.ALCHEMY_API_KEY), 'finalized');
-    const { program, programData, authority } = await releasedInstall(connection, options.chain.genesis, artifact);
+    const installed = await releasedInstall(connection, options.chain.genesis, artifact);
+    const { program, programData, authority } = installed;
+    await requireProgramMetadata(connection, cluster);
     const signer = protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', authority);
+    const recheck = installRecheck(connection, options.chain.genesis, artifact, installed,
+      () => assertRemoteRelease('kitchen-svm', version, dir));
     // Right before the first signature: the release on GitHub is still the one downloaded.
     assertRemoteRelease('kitchen-svm', version, dir);
     const outcome = await uploadIdl({ program, programData, authority, idl: readFileSync(join(dir, 'kitchen-idl.json')),
@@ -365,7 +379,7 @@ async function main(mode) {
       rent: size => connection.getMinimumBalanceForRentExemption(size, 'finalized'),
       send: instructions => sendAndConfirmTransaction(connection, new Transaction().add(...instructions), [signer],
         { commitment: 'finalized' }),
-      log: report });
+      recheck, log: report });
     report(`${outcome === 'unchanged' ? 'Already holds' : 'Now holds'} the release kitchen-idl.json (${artifact.idlSha256}): ` +
       `${cluster} canonical IDL ${idlAddress(program, 'canonical').toBase58()} for program ${program.toBase58()}`);
     return;

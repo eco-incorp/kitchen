@@ -117,19 +117,28 @@ https://api.mainnet-beta.solana.com --program-id <Kitchen program ID> --uploader
 
 Set `upload_idl` to true to publish the release's `kitchen-idl.json` as the program's canonical Program
 Metadata account (program `ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S`, seed `idl`), where Anchor 1.x
-clients and explorers read it. It works on any cluster and while the repository is private, and it needs
-no deployment record, so an IDL-only run skips the preflight. After `release-deploy` approval, the
-`upload-idl` job checks every downloaded release asset against its GitHub digest and the IDL's address
-against the release and executable. It then requires the finalized ProgramData to hold exactly the
-released executable and `SOLANA_DEPLOYER_PRIVATE_KEY` to be its current upgrade authority, and rechecks
-the release on GitHub before the first signature.
+clients and explorers read it. The Program Metadata program must be deployed on the cluster. It is on
+mainnet and devnet but not on testnet, so on testnet the job stops before signing and the preflight's
+read-only verification is what that cluster supports. The upload works while the repository is private
+and needs no deployment record, so an IDL-only run skips the preflight.
+
+After `release-deploy` approval, the `upload-idl` job checks every downloaded release asset against its
+GitHub digest and the IDL's address against the release and executable. It then requires the finalized
+ProgramData to hold exactly the released executable and `SOLANA_DEPLOYER_PRIVATE_KEY` to be its current
+upgrade authority, checks the Program Metadata program is an executable account, and rechecks the
+release on GitHub before the first signature.
 
 The upload rereads both IDL accounts before every finalized transaction and stops on any account it
 does not own. A first upload allocates the canonical account, writes each zlib-compressed chunk and
 initializes it. A different IDL is written to the `idl-scratch` buffer, copied over with `set_data` and the
-buffer closed, so the canonical account always holds a whole IDL. A delegated IDL authority is removed. A
-stopped run resumes from what the chain holds, and a run that finds the release IDL already in place
-sends nothing. With `submit` also set, the explorer submission waits for the upload.
+buffer closed, so the canonical account always holds a whole IDL. One `set_data` can grow the account by
+at most 10 KiB; a larger growth is refused before the scratch buffer is created or funded. A delegated
+IDL authority is removed. Before it initializes or replaces the canonical IDL or removes an authority,
+and before it reports any result, the job rechecks the release on GitHub and that the program still runs
+exactly the released executable under the same upgrade authority. A mismatch stops the run and nothing
+further is published; chunks already written stay in an unpublished buffer. A stopped run resumes from
+what the chain holds, and a run that finds the release IDL already in place sends nothing. With `submit`
+also set, the explorer submission waits for the upload.
 
 ## Recover a package mirror
 

@@ -81,7 +81,7 @@ async function chain() {
     options: (idl, overrides = {}) => ({ program, programData, authority, idl, log: line => sent.push(line.split(':')[0]),
       read: async keys => keys.map(get).map(account => account && { ...account, data: Buffer.from(account.data) }),
       rent: async size => 1_000 + size, send: async ixs => { ixs.forEach(apply); return 'sig'; }, pause: async () => {},
-      ...overrides }),
+      recheck: async () => sent.push('recheck'), ...overrides }),
   };
 }
 
@@ -95,14 +95,14 @@ test('a first upload builds the canonical IDL in place, funded once, and a rerun
   assert.ok(chunks > 2);
   assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
   assert.deepEqual(fake.sent, ['allocate canonical', ...Array.from({ length: chunks }, (_, i) =>
-    `write canonical ${i * WRITE_CHUNK}..${Math.min((i + 1) * WRITE_CHUNK, compress(idl).length)}`), 'initialize']);
+    `write canonical ${i * WRITE_CHUNK}..${Math.min((i + 1) * WRITE_CHUNK, compress(idl).length)}`), 'recheck', 'initialize', 'recheck']);
   assert.deepEqual(stored(fake.canonical()), idl);
   assert.equal(fake.canonical().data.subarray(33, 65).every(byte => byte === 0), true);
   assert.equal(fake.canonical().lamports, 1_000 + 96 + compress(idl).length);
 
   fake.sent.length = 0;
   assert.equal(await uploadIdl(fake.options(idl)), 'unchanged');
-  assert.deepEqual(fake.sent, []);
+  assert.deepEqual(fake.sent, ['recheck']);
 });
 
 test('an interrupted upload resumes with the chunks the chain still lacks', async () => {
@@ -134,7 +134,7 @@ test('a changed IDL is written to scratch, copied over and the scratch buffer cl
   assert.equal(await uploadIdl(fake.options(next)), 'uploaded');
   assert.equal(fake.sent[0], 'allocate scratch');
   assert.ok(fake.sent.every(step => !step.includes('canonical')));
-  assert.deepEqual(fake.sent.slice(-2), ['set-data', 'close scratch']);
+  assert.deepEqual(fake.sent.slice(-4), ['recheck', 'set-data', 'close scratch', 'recheck']);
   assert.deepEqual(stored(fake.canonical()), next);
   assert.equal(fake.scratch(), undefined);
 });
@@ -147,7 +147,7 @@ test('a delegated authority is removed, and states only a human should resolve r
   other.toBuffer().copy(fake.canonical().data, 33);
   fake.sent.length = 0;
   assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
-  assert.deepEqual(fake.sent, ['remove-authority']);
+  assert.deepEqual(fake.sent, ['recheck', 'remove-authority', 'recheck']);
 
   const refused = async (setup, message) => {
     const state = await chain();
@@ -175,4 +175,59 @@ test('a delegated authority is removed, and states only a human should resolve r
     data.writeUInt32LE(1, 87);
     state.put(canonical, { owner: PROGRAM_METADATA, data, lamports: 1 });
   }, /immutable/);
+});
+
+test('the release and install are rechecked before publishing and before reporting, so a stale run publishes nothing', async () => {
+  const { uploadIdl } = await idlModule;
+  const idl = idlOf('recheck');
+  const fake = await chain();
+  assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
+  assert.deepEqual(fake.sent.filter(step => !step.startsWith('write')), ['allocate canonical', 'recheck', 'initialize', 'recheck']);
+  fake.sent.length = 0;
+  assert.equal(await uploadIdl(fake.options(idl)), 'unchanged');
+  assert.deepEqual(fake.sent, ['recheck']);
+  const upgraded = async () => { throw new Error('Deployed Kitchen is not the released executable (upgrade)'); };
+  await assert.rejects(uploadIdl(fake.options(idl, { recheck: upgraded })), /not the released executable/);
+
+  // An upgrade while chunks upload: the chunks land in the unpublished buffer, but nothing is initialized.
+  const stale = await chain();
+  await assert.rejects(uploadIdl(stale.options(idl, { recheck: upgraded })), /not the released executable/);
+  assert.equal(stale.sent[0], 'allocate canonical');
+  assert.ok(stale.sent.slice(1).every(step => step.startsWith('write canonical')));
+  assert.equal(stale.canonical().data[0], 1);
+});
+
+test('an IDL that would grow the canonical account past one set_data refuses before scratch is created or funded', async () => {
+  const { uploadIdl, PROGRAM_METADATA, idlAddress, compress } = await idlModule;
+  const fake = await chain();
+  const data = Buffer.concat([Buffer.alloc(96), Buffer.from('x')]);
+  data[0] = 2;
+  program.toBuffer().copy(data, 1);
+  data[65] = 1;
+  data[66] = 1;
+  data.write('idl', 67);
+  Buffer.from([1, 0, 1, 0]).copy(data, 83);
+  data.writeUInt32LE(1, 87);
+  fake.put(idlAddress(program, 'canonical'), { owner: PROGRAM_METADATA, data, lamports: 1 });
+  const large = Buffer.from(JSON.stringify(Array.from({ length: 600 }, (_, i) => createHash('sha256').update(`${i}`).digest('hex'))));
+  assert.ok(compress(large).length > 10_240);
+  await assert.rejects(uploadIdl(fake.options(large, { send: async () => assert.fail('signed or funded') })),
+    /grows the canonical account by more than 10 KiB/);
+  assert.deepEqual(fake.sent, []);
+  assert.equal(fake.scratch(), undefined);
+});
+
+test('the Program Metadata program must be an executable upgradeable-loader program on the cluster', async () => {
+  const { requireProgramMetadata, PROGRAM_METADATA } = await idlModule;
+  const { LOADER } = await import('../.github/scripts/svm-kitchen-instructions.mjs');
+  const connection = account => ({ getAccountInfo: async (key, options) => {
+    assert.ok(key.equals(PROGRAM_METADATA));
+    assert.deepEqual(options, { commitment: 'finalized' });
+    return account;
+  } });
+  await requireProgramMetadata(connection({ executable: true, owner: LOADER }), 'solana-mainnet');
+  for (const account of [null, { executable: false, owner: LOADER }, { executable: true, owner: SystemProgram.programId }]) {
+    await assert.rejects(requireProgramMetadata(connection(account), 'solana-testnet'),
+      /not deployed on solana-testnet, so the IDL cannot be published there; nothing was signed/);
+  }
 });

@@ -272,7 +272,7 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
 });
 
 test('the IDL upload signs only for a Kitchen holding exactly the released bytes, and needs no record', async () => {
-  const { releasedInstall } = await verifier;
+  const { installRecheck, releasedInstall } = await verifier;
   const { feeAccounts, LOADER, uint } = await instructions;
   const programDataKey = feeAccounts(idl, authority).program_data;
   const programAccount = { owner: LOADER, executable: true, data: Buffer.concat([uint(2, 4), programDataKey.toBuffer()]) };
@@ -291,6 +291,16 @@ test('the IDL upload signs only for a Kitchen holding exactly the released bytes
     /not deployed with an upgrade authority/);
   await assert.rejects(releasedInstall(connection([null, null]), genesis, artifact), /not deployed with an upgrade authority/);
   await assert.rejects(releasedInstall(connection([programAccount, programData(elf)], 'other'), genesis, artifact), /genesis/);
+
+  // The recheck binds to the identity verified before the upload: the release, the exact executable and the authority.
+  const installed = await releasedInstall(connection([programAccount, programData(elf)]), genesis, artifact);
+  const recheck = (values, release = () => {}) => installRecheck(connection(values), genesis, artifact, installed, release)();
+  await recheck([programAccount, programData(elf)]);
+  await assert.rejects(recheck([programAccount, programData(elf, Keypair.generate().publicKey)]), /upgrade authority changed/);
+  await assert.rejects(recheck([programAccount, programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))]),
+    /not the released executable \(upgrade\)/);
+  await assert.rejects(recheck([programAccount, programData(elf)], () => { throw new Error('release asset changed'); }),
+    /release asset changed/);
 });
 
 test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {
