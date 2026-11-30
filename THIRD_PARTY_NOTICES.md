@@ -1,12 +1,14 @@
 # Third-party notices
 
 Kitchen is licensed under the Eco, Inc. Proprietary License 1.1 in [LICENSE.md](LICENSE.md). It is
-source-available, not open source. The files below are the exceptions: they declare, so the Router
-can call those protocols and answer their callbacks, interfaces that third parties publish under their
-own licenses. This file records what each Kitchen file declares, which upstream file declares the
-same thing, and three separate license facts: the identifier in the Kitchen file, the identifier in
-the upstream file, and the license file at the upstream repository's root. The upstream notices are
-reproduced below. This is a record of comparisons, not a legal opinion.
+source-available, not open source. This file covers only the third-party declarations mirrored in
+the interface files listed below: so the Router can call those protocols and answer their callbacks,
+they declare interfaces that third parties publish under their own licenses. It is not an inventory
+of every dependency compiled into the published artifacts. For each listed file it records what the
+Kitchen file declares, which upstream file declares the same thing, and three separate license facts:
+the identifier in the Kitchen file, the identifier in the upstream file, and the license file at the
+upstream repository's root. The upstream notices are reproduced below. This is a record of
+comparisons, not a legal opinion.
 
 The Kitchen history does not record which upstream revision each declaration was first written
 against. Each link names the revision the declarations were compared with on 2026-11-30 (UTC). A
@@ -14,7 +16,10 @@ declaration "matches" when its name, parameter and return types (and, for struct
 order) agree with the upstream file at that revision; differences are listed.
 
 OpenZeppelin Contracts and forge-std are Git submodules under `evm/lib`, each with its own license
-file.
+file. Notices for the code actually compiled into a release's artifacts, such as the OpenZeppelin
+contracts linked into the EVM bytecode and the Rust crates linked into `kitchen.so`, belong in an
+inventory built from those artifacts, not from every package in a lockfile; this file is not that
+inventory.
 
 ## `evm/src/interfaces/IUniswapV3Pool.sol`
 
