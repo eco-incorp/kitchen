@@ -75,28 +75,33 @@ test('accepts only a priority fee and one pinned Initialize or Update naming thi
 });
 
 // A finalized otter-verify BuildParams account, sized exactly as the program allocates it.
-async function buildAccount({ signer = authority, discriminator, bump, trailing = Buffer.alloc(0), owner, ...params } = {}) {
+async function buildAccount({ signer = authority, recorded = program, discriminator, bump, trailing = Buffer.alloc(0), owner, ...params } = {}) {
   const { BUILD_PARAMS_ACCOUNT, OTTER_VERIFY } = await verifier;
   const [, derived] = PublicKey.findProgramAddressSync([Buffer.from('otter_verify'), signer.toBuffer(), program.toBuffer()], OTTER_VERIFY);
-  return { owner: owner ?? OTTER_VERIFY, data: Buffer.concat([discriminator ?? BUILD_PARAMS_ACCOUNT, program.toBuffer(),
+  return { owner: owner ?? OTTER_VERIFY, data: Buffer.concat([discriminator ?? BUILD_PARAMS_ACCOUNT, recorded.toBuffer(),
     signer.toBuffer(), await buildParams(params), Buffer.of(bump ?? derived), trailing]) };
 }
 
-test('reuses a finalized PDA only when it is the otter-verify account recording exactly this build', async () => {
-  const { BUILD_PARAMS_ACCOUNT, matchesBuildAccount, OTTER_VERIFY } = await verifier;
+test('classifies the finalized PDA as absent, current or stale, and refuses any other identity', async () => {
+  const { BUILD_PARAMS_ACCOUNT, OTTER_VERIFY, pdaState } = await verifier;
   // Anchor's `account:BuildParams` discriminator, as found on public mainnet verification PDAs.
   assert.equal(BUILD_PARAMS_ACCOUNT.toString('hex'), 'ce65c2888771730c');
-  assert.equal(matchesBuildAccount(null, build), false);
-  assert.equal(matchesBuildAccount(await buildAccount(), build), true);
-  for (const change of [{ revision: 'd'.repeat(40) }, { slot: 78n }, { signer: Keypair.generate().publicKey },
+  assert.equal(pdaState(null, build), 'absent');
+  assert.equal(pdaState(await buildAccount(), build), 'current');
+  for (const change of [{ revision: 'd'.repeat(40) }, { slot: 78n }, { repo: 'https://github.com/example/kitchen' },
     { args: ['--mount-path', 'svm', '--library-name', 'kitchen', '--base-image', image, '--', '--workspace'] }]) {
-    assert.equal(matchesBuildAccount(await buildAccount(change), build), false);
+    assert.equal(pdaState(await buildAccount(change), build), 'stale');
   }
   const [, derived] = PublicKey.findProgramAddressSync([Buffer.from('otter_verify'), authority.toBuffer(), program.toBuffer()], OTTER_VERIFY);
-  assert.equal(matchesBuildAccount(await buildAccount({ bump: (derived + 1) % 256 }), build), false);
-  for (const [change, error] of [[{ owner: SystemProgram.programId }, /not owned by otter-verify/],
-    [{ discriminator: Buffer.alloc(8, 9) }, /not an otter-verify build account/], [{ trailing: Buffer.alloc(1) }, /unexpected/]]) {
-    await assert.rejects(buildAccount(change).then(account => matchesBuildAccount(account, build)), error);
+  for (const [change, error] of [
+    [{ owner: SystemProgram.programId }, /not owned by otter-verify/],
+    [{ discriminator: Buffer.alloc(8, 9) }, /not an otter-verify build account/],
+    [{ bump: (derived + 1) % 256 }, /does not belong/],
+    [{ signer: Keypair.generate().publicKey }, /does not belong/],
+    [{ recorded: Keypair.generate().publicKey }, /does not belong/],
+    [{ trailing: Buffer.alloc(1) }, /unexpected/],
+  ]) {
+    await assert.rejects(buildAccount(change).then(account => pdaState(account, build)), error);
   }
 });
 
@@ -104,7 +109,7 @@ test('submits once, reuses an exact PDA on retry, rechecks before signing and qu
   const { REPO_URL, submitVerification } = await verifier;
   const target = { authority: authority.toBase58(), commit, executableHash: 'e'.repeat(64) };
   const verified = [{ signer: target.authority, is_verified: true, on_chain_hash: target.executableHash,
-    executable_hash: target.executableHash, repo_url: REPO_URL, commit }];
+    executable_hash: target.executableHash, repo_url: REPO_URL, commit, is_closed: false }];
   const exact = await buildAccount();
   const stale = await buildAccount({ revision: 'd'.repeat(40) });
   const moved = () => { throw new Error('Kitchen ProgramData, upgrade authority or record changed since the preflight'); };
@@ -148,10 +153,13 @@ test('submits once, reuses an exact PDA on retry, rechecks before signing and qu
     [{ statuses: [new Error('OtterSec status unavailable (HTTP 503)')] }, /unavailable/, ['status']],
     [{ statuses: [[verified[0], verified[0]]] }, /several entries/, ['status']],
     [{ statuses: [[]], pda: stale }, /single otter-verify PDA write/, ['status', 'pda', 'export']],
+    [{ statuses: [[]], pda: await buildAccount({ signer: Keypair.generate().publicKey }) }, /does not belong/, ['status', 'pda']],
+    [{ statuses: [[]], pda: await buildAccount({ owner: SystemProgram.programId }) }, /not owned/, ['status', 'pda']],
     [{ statuses: [[]], recheck: [moved] }, /changed since the preflight/, ['status', 'pda', 'export', 'recheck']],
     [{ statuses: [[]], pda: exact, recheck: [moved] }, /changed since the preflight/, ['status', 'pda', 'recheck']],
     [{ statuses: [[]], recheck: [() => {}, moved] }, /changed since the preflight/, written.slice(0, 7)],
     [{ statuses: [[]], written: stale }, /does not record this build/, written.slice(0, 6)],
+    [{ statuses: [[]], written: await buildAccount({ recorded: Keypair.generate().publicKey }) }, /does not belong/, written.slice(0, 6)],
     [{ statuses: [[], []] }, /not confirmed/, written],
   ]) {
     const failed = scenario(failure);
@@ -168,17 +176,22 @@ test('reports confirmed only for one well-formed authority entry binding reposit
     executable_hash: target.executableHash, repo_url: `${REPO_URL}/tree/${commit}`, commit,
     last_verified_at: '2026-11-30T00:00:00', is_frozen: false, is_closed: false };
   const other = { ...entry, signer: Keypair.generate().publicKey.toBase58(), commit: 'None' };
-  assert.equal(explorerState([other, entry], target), 'verified');
+  // Historical rows can have no signer; they are well formed but never stand for the authority.
+  const historical = { ...entry, signer: null, commit: 'None' };
+  assert.equal(explorerState([historical, other, entry], target), 'verified');
   assert.equal(explorerState([{ ...entry, repo_url: REPO_URL }], target), 'verified');
   for (const change of [{ commit: 'd'.repeat(40) }, { commit: 'None' }, { executable_hash: '0'.repeat(64) },
     { on_chain_hash: '0'.repeat(64) }, { repo_url: 'https://github.com/example/kitchen' }]) {
     assert.equal(explorerState([{ ...entry, ...change }], target), 'other-build');
   }
-  for (const entries of [[{ ...entry, is_verified: false }], [{ ...entry, is_closed: true }], [other], []]) {
+  const { is_closed: _closed, ...unknownClosure } = entry;
+  for (const entries of [[{ ...entry, is_verified: false }], [{ ...entry, is_closed: true }], [unknownClosure], [other],
+    [historical], [{ ...historical, commit }], []]) {
     assert.equal(explorerState(entries, target), 'unverified');
   }
   for (const entries of [[null], ['row'], [{ ...entry, is_verified: 'true' }], [{ ...entry, commit: null }],
-    [{ ...entry, executable_hash: undefined }], [{ ...other, signer: 7 }, entry], [{ ...entry, is_closed: 'false' }]]) {
+    [{ ...entry, executable_hash: undefined }], [{ ...other, signer: 7 }, entry], [{ ...other, signer: '' }, entry],
+    [{ ...other, signer: 'not-a-key' }, entry], [{ ...other, signer: undefined }, entry], [{ ...entry, is_closed: 'false' }]]) {
     assert.throws(() => explorerState(entries, target), /malformed entry/);
   }
   assert.throws(() => explorerState([entry, { ...entry, commit: 'None' }], target), /several entries/);

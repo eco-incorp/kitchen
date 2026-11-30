@@ -24,8 +24,13 @@ export const PDA_WRITE = {
 // Anchor's discriminator for the otter-verify `BuildParams` account.
 export const BUILD_PARAMS_ACCOUNT = createHash('sha256').update('account:BuildParams').digest().subarray(0, 8);
 // The /status-all entry fields this check reads; others are ignored. Rows without a commit report the string "None".
-const STATUS_FIELDS = { signer: 'string', is_verified: 'boolean', on_chain_hash: 'string', executable_hash: 'string',
-  repo_url: 'string', commit: 'string' };
+// `signer` is a base58 key, or null on historical rows, which never count for the upgrade authority.
+const STATUS_FIELDS = { is_verified: 'boolean', on_chain_hash: 'string', executable_hash: 'string', repo_url: 'string',
+  commit: 'string' };
+function validSigner(signer) {
+  if (signer === null) return true;
+  try { return typeof signer === 'string' && new PublicKey(signer).toBase58() === signer; } catch { return false; }
+}
 const OTTER_API = 'https://verify.osec.io';
 // The CLI only ever receives this public endpoint, never a provider key. OtterSec verifies mainnet only.
 const MAINNET = 'solana-mainnet';
@@ -96,16 +101,16 @@ export const verificationBinding = ({ releaseBinding, recordPin, recordBytes, cl
     record.accounts.program_data.toBase58(), record.authority.toBase58(), deployed.executableHash, deployed.programSlot]));
 
 // OtterSec lists one verification per PDA signer. Only the upgrade authority's single, well-formed entry for this
-// exact build counts. A malformed entry or a duplicate authority row leaves the state unknown.
+// exact build, explicitly not closed, counts. A malformed entry or a duplicate authority row leaves the state unknown.
 export function explorerState(entries, { authority, commit, executableHash }) {
-  if (entries.some(entry => entry === null || typeof entry !== 'object'
+  if (entries.some(entry => entry === null || typeof entry !== 'object' || !validSigner(entry.signer)
       || Object.entries(STATUS_FIELDS).some(([field, type]) => typeof entry[field] !== type)
       || ('is_closed' in entry && typeof entry.is_closed !== 'boolean'))) {
     throw new Error('OtterSec status unavailable (malformed entry)');
   }
   const mine = entries.filter(entry => entry.signer === authority);
   if (mine.length > 1) throw new Error('OtterSec status unavailable (several entries for the upgrade authority)');
-  if (!mine.length || mine[0].is_verified !== true || mine[0].is_closed === true) return 'unverified';
+  if (!mine.length || mine[0].is_verified !== true || mine[0].is_closed !== false) return 'unverified';
   const [entry] = mine;
   return entry.on_chain_hash === executableHash && entry.executable_hash === executableHash && entry.commit === commit
     && [REPO_URL, `${REPO_URL}/tree/${commit}`].includes(entry.repo_url) ? 'verified' : 'other-build';
@@ -174,15 +179,17 @@ export function verificationPda(program, authority) {
   return PublicKey.findProgramAddressSync(pdaSeeds(program, authority), OTTER_VERIFY)[0];
 }
 
-// True when the finalized PDA already records exactly this build under its derived bump; false when absent.
-// Anything else refuses.
-export function matchesBuildAccount(account, { program, authority, ...build }) {
-  if (!account) return false;
+// The finalized PDA for this program and authority: absent (Initialize), current (reuse), or stale build parameters
+// on the same identity (Update). Another owner, account type, bump, program or signer refuses before any signing.
+export function pdaState(account, { program, authority, ...build }) {
+  if (!account) return 'absent';
   if (!account.owner.equals(OTTER_VERIFY)) throw new Error('Verification PDA is not owned by otter-verify');
   const recorded = decodeBuildAccount(account.data);
   const [, bump] = PublicKey.findProgramAddressSync(pdaSeeds(program, authority), OTTER_VERIFY);
-  return recorded.bump === bump && recorded.program.equals(program) && recorded.signer.equals(authority)
-    && sameParams(recorded, expectedParams(build));
+  if (recorded.bump !== bump || !recorded.program.equals(program) || !recorded.signer.equals(authority)) {
+    throw new Error('Verification PDA does not belong to this program and upgrade authority');
+  }
+  return sameParams(recorded, expectedParams(build)) ? 'current' : 'stale';
 }
 
 // The exported transaction may only set the priority fee and initialize (or, for an existing PDA, update) this
@@ -217,14 +224,14 @@ export async function submitVerification({ build, target, readStatus, readPda, e
     return 'already-verified';
   }
   const pda = verificationPda(build.program, build.authority);
-  const existing = await readPda(pda);
-  if (matchesBuildAccount(existing, build)) {
+  const state = pdaState(await readPda(pda), build);
+  if (state === 'current') {
     log(`Verification PDA ${pda.toBase58()} already records this build; reusing it`);
   } else {
-    const { instructions } = checkPdaTransaction(await exportTransaction(), { ...build, exists: Boolean(existing) });
+    const { instructions } = checkPdaTransaction(await exportTransaction(), { ...build, exists: state === 'stale' });
     await recheck();
     const signature = await sign(instructions);
-    if (!matchesBuildAccount(await readPda(pda), build)) throw new Error('Finalized verification PDA does not record this build');
+    if (pdaState(await readPda(pda), build) !== 'current') throw new Error('Finalized verification PDA does not record this build');
     log(`Verification PDA ${pda.toBase58()} written by the upgrade authority: ${signature}`);
   }
   await recheck();

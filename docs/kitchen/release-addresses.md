@@ -68,11 +68,12 @@ The report gives the executable hash, which is what `solana-verify get-program-h
 
 Explorer verification is mainnet-only: OtterSec's API verifies mainnet programs, and Solana Explorer,
 Solscan and SolanaFM show its result. On mainnet the preflight also reports OtterSec's current status. It
-counts as verified only when the upgrade authority's single entry is marked verified, is not closed, and
-names this repository, the release commit, and the executable hash as both the on-chain and the built
-hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry
-lacks a string `signer`, `on_chain_hash`, `executable_hash`, `repo_url` or `commit` (rows without one
-report `"None"`) or a boolean `is_verified`, or the authority has more than one entry.
+counts as verified only when the upgrade authority's single entry is marked verified, has `is_closed: false`,
+and names this repository, the release commit, and the executable hash as both the on-chain and the built
+hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry has a
+`signer` that is neither a public key nor null (historical rows), lacks a string `on_chain_hash`,
+`executable_hash`, `repo_url` or `commit` (rows without one report `"None"`) or a boolean `is_verified`, or
+the authority has more than one entry.
 
 Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster or while
 the repository is private, because OtterSec clones the tagged source anonymously. With `submit`, the
