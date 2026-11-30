@@ -624,4 +624,46 @@ contract PotHandlersTest is Test {
         assertTrue(ok);
         assertEq(answer, abi.encode(uint256(4)));
     }
+
+    /// @notice Running the factory again after the Kitchen's Router changes returns an existing
+    ///         dynamic Private Pot as it was: on its own Router, with its records, answering them.
+    function test_aRepeatDeployAfterARouterChangeMovesNoPot() public {
+        _register(ALLOW, Program.build(Program.word(4)), true);
+        kitchen.setRouter(address(new Router()));
+
+        assertEq(kitchen.deployPot(address(this), bytes32(0)), address(pot));
+        assertEq(pot.router(), address(router), "still on its own Router");
+        (bool ok, bytes memory answer) = address(pot).call(abi.encodePacked(ALLOW));
+        assertTrue(ok);
+        assertEq(answer, abi.encode(uint256(4)));
+    }
+
+    // =========================================================================================
+    // Value
+    // =========================================================================================
+
+    /// @notice The {IHandlers} functions are declared non-payable or view, but reach payable
+    ///         fallbacks that do not check `msg.value`: value sent with a raw call to each is accepted
+    ///         and stays in the Pot. An ABI-driven caller sends none.
+    function test_valueSentToAnIHandlersFunctionStaysInThePot() public {
+        _register(ALLOW, Program.build(Program.word(5)), true);
+        bytes[5] memory calls = [
+            abi.encodeCall(IHandlers.setHandler, (HANDLE, engine, _marking(), false)),
+            abi.encodeCall(IHandlers.setInterface, (DECLARED, true)),
+            abi.encodeCall(IHandlers.handler, (HANDLE)),
+            abi.encodeCall(IHandlers.supportsInterface, (DECLARED)),
+            abi.encodeCall(IHandlers.runReadOnly, (address(this), 0, abi.encodePacked(ALLOW)))
+        ];
+        uint256 balance = address(pot).balance;
+        for (uint256 i; i < 4; ++i) {
+            (bool ok,) = address(pot).call{ value: 1 }(calls[i]);
+            assertTrue(ok, "accepted with value");
+        }
+        assertEq(address(pot).balance, balance + 4, "and the value stays in the Pot");
+
+        // `runReadOnly` refuses any caller but the Pot, value or not.
+        (bool refused, bytes memory answer) = address(pot).call{ value: 1 }(calls[4]);
+        assertFalse(refused);
+        assertEq(answer, abi.encodeWithSelector(Router.UnauthorizedCaller.selector));
+    }
 }

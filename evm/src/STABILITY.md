@@ -28,7 +28,10 @@ every ABI change is additive, and the failure-data change below is classed as co
 - **Identity:** `Pot.sol`, `Kitchen.sol` and `IKitchenDeployer.sol` are unchanged, so no Pot address,
   Pot profile or Kitchen implementation moves. The Router's content address moves. An engine that
   binds a fixed Router must be paired with this Router before fixed Private or Shared Pots are minted
-  on it. Dynamic Private Pots opt in with `Pot.setRouter`.
+  on it. Dynamic Private Pots opt in with `Pot.setRouter`; a Pot minted by an earlier Kitchen release
+  is not qualified with this Router by the local tests, and needs its exact pair checked first.
+- **Value:** the `IHandlers` functions are declared non-payable or view, but reach payable fallbacks
+  that do not check `msg.value`; value sent with them stays in the Pot.
 
 ## Unreleased: CREATE3 factory cutover
 

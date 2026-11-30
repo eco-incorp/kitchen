@@ -13,6 +13,10 @@ pragma solidity ^0.8.19;
 ///      record, rather than declared by the Router, so the swap methods' dispatch is what it was
 ///      without them; this interface is how a caller encodes them.
 ///
+///      VALUE. These five are declared non-payable or view, which is what an ABI-driven caller
+///      encodes, but they reach the Pot's and the Router's payable fallbacks, and none checks
+///      `msg.value`. Value sent with a raw call is accepted and stays in the Pot. Send none.
+///
 ///      TWO MODES, chosen by the record alone, never by the caller:
 ///        - COOK: the program runs through the Pot's own `cook(engine, program)`, which the Router
 ///          calls on the Pot with the Pot's balance as value (the call's value is already in it), so

@@ -43,6 +43,12 @@ selectors and checks that none of them runs.
 A cooked program can register, as it can call `Pot.setRouter`. The bare Router, at its own
 address, has no `owner()`, so every registration there reverts.
 
+**Value.** The ABI marks `setHandler`, `setInterface` and `runReadOnly` non-payable and `handler` and
+`supportsInterface` view, so ABI-driven clients send no value and may STATICCALL the two views.
+On-chain, all five reach the Pot's payable `fallback` and the Router's payable `fallback`, and none
+checks `msg.value`: a raw call that sends value succeeds, and the value stays in the Pot's balance.
+Send none. The Router keeps this as ported; it is not a refund or payment path.
+
 ## Records
 
 Records live in the Pot's storage, not the Router's, under ERC-7201 namespaces:
@@ -141,23 +147,46 @@ The mark is not a reentrancy lock: the Pot's own `cook` and `cookSigned` never m
 
 Handlers change no Pot or Kitchen byte. `Pot.sol`, `Kitchen.sol` and `IKitchenDeployer.sol` are
 unchanged, so no Pot address, Pot profile or Kitchen implementation moves. The Router's content
-address moves, as for any Router change:
+address moves, as for any Router change.
 
-- **Dynamic Private Pots**, the only kind that holds handlers, opt in with `Pot.setRouter` and keep
-  their engine.
-- **Fixed Private and Shared Pots** keep the Router they were minted with. Pots minted after the
-  Kitchen's `setRouter` to this Router need an engine that accepts it wherever the engine binds a
-  fixed Router; qualify that pair before switching the Kitchen's default.
+**Handler support belongs to a Router release, not to generation 4.** Generation-4 Routers released
+before this change have no `fallback`: there, an `IHandlers` call or an unknown selector reverts with
+empty data. Identify a Pot's support by `pot.router()` against the `addresses.json` of a release that
+includes it.
+
+- **Dynamic Private Pots**, the only kind that holds handlers, move to this Router only through their
+  owner's `Pot.setRouter`. The local suites exercise it with the Pot built from this tree. A Pot
+  minted by an earlier Kitchen release runs other Pot code; no test here qualifies that code with
+  this Router's released bytes. Qualify the exact pair before such an owner opts in. A cook-mode
+  handler names its engine, which must accept the Pot.
+- **Fixed Private and Shared Pots** keep the Router they were minted with and never hold handlers.
+  Pots minted after the Kitchen's `setRouter` to this Router need an engine that accepts it wherever
+  the engine binds a fixed Router; qualify that pair before switching the Kitchen's default.
 - **Failure data** changes for callers that relied on it: an unknown selector reverts
   `UnknownSelector(selector)` instead of empty data, and `supportsInterface` answers instead of
   reverting. See [EVM stability](../evm/src/STABILITY.md).
+
+**Running the factory again after the Kitchen's Router changes moves no Pot.** For an existing
+dynamic Private Pot, `deployPot(owner, salt)` returns the same Pot, still on its own Router and
+records (`test_aRepeatDeployAfterARouterChangeMovesNoPot`). For an existing fixed Private or Shared
+Pot, `deployPot(owner, salt, true)` and `deploySharedPot(salt)` revert `OccupiedPotMismatch`, because
+the Pot's fixed Router is no longer the Kitchen's, and the Pot is unchanged
+(`SharedPot.t.sol`'s `test_aNewFixedRouterProfileDoesNotRelabelOccupiedPots`,
+`KitchenCreate3.t.sol`'s `test_fixedRouterOccupantIsNotReturnedAsCurrentProfileAfterRouterChange`).
+A new salt mints a Pot on the new Router.
 
 Apply the [compatibility policy](kitchen/compatibility.md) before switching a Kitchen's Router.
 
 ## Local tests
 
-From `evm`, `forge test --match-path test/kitchen/PotHandlers.t.sol` runs the handler suite through
-a real Kitchen, Pot and Router, with the stand-in engine. It covers dispatch, both modes, the fee,
-registration and its refusals, ERC-165, fixed and Shared Pots holding planted records, the swap
-mark, nested cooks and Router switches. A deployed pair still needs the
-[deploy-time compatibility check](kitchen/compatibility.md#deploy-time-compatibility).
+From `evm`, `forge test --match-path 'test/kitchen/PotHandlers*.t.sol'` runs the handler suites
+through a real Kitchen, Pot and Router, with the stand-in engine:
+
+- `PotHandlers.t.sol`: dispatch, both modes, the fee, registration and its refusals, value sent to
+  the `IHandlers` functions, ERC-165, fixed and Shared Pots holding planted records, the V3 swap
+  mark, nested cooks, Router switches and a repeat factory deploy.
+- `PotHandlersInFlight.t.sol`: the swap mark on Maverick V2, Uniswap V4, and PancakeSwap Infinity CL
+  and Bin legs, and a nested leg putting back the outer leg's mark.
+
+They qualify this Router with this tree's Pot and Kitchen under local mocks. A deployed or legacy
+pair still needs the [deploy-time compatibility check](kitchen/compatibility.md#deploy-time-compatibility).
