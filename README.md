@@ -14,4 +14,6 @@ Kitchen CI and release run independently. [Deployment](docs/kitchen/deployment.m
 
 The owner-approved Solana baseline tag marks the repository import, not the deployed 1.1.0 executable. See the [Kitchen release skill](.agents/skills/kitchen-release/SKILL.md) before planning a release.
 
-See [LICENSE.md](LICENSE.md).
+Kitchen is source-available, not open source: see [LICENSE.md](LICENSE.md), the Eco, Inc.
+Proprietary License 1.1. Interfaces that third parties publish under their own licenses are listed,
+with their notices, in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

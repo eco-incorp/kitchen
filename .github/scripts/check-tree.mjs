@@ -8,7 +8,7 @@ const libraries = new Map([
   ['evm/lib/openzeppelin-contracts-upgradeable', 'https://github.com/OpenZeppelin/openzeppelin-contracts-upgradeable'],
 ]);
 const topLevel = new Set([
-  '.gitmodules', '.releaserc.js', '.github/CODEOWNERS', 'CLAUDE.md', 'README.md', 'LICENSE.md',
+  '.gitmodules', '.releaserc.js', '.github/CODEOWNERS', 'CLAUDE.md', 'README.md', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md',
   'package.json', 'package-lock.json',
   'evm/FEES.md', 'evm/foundry.lock', 'evm/foundry.toml', 'evm/remappings.txt',
   'evm/release-artifacts/pot-profile.json',

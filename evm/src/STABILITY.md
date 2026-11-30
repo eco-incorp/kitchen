@@ -1,5 +1,24 @@
 # kitchen-evm v1 stability declaration
 
+## Unreleased: license headers
+
+Kitchen, KitchenProxy, Pot, Router and the generated Pot profile library now name the Eco, Inc.
+Proprietary License 1.1 in their SPDX headers. No ABI, storage layout or behavior changes, and no
+released tag or artifact is rewritten. The header is in each contract's compiler metadata, so the
+Pot, Router and KitchenProxy runtimes differ only in their metadata hash; the Kitchen implementation
+embeds the Pot's creation code and profile, so its executable bytes change too. That moves
+identities:
+
+- **Router and Kitchen implementation.** New content addresses, as for any Router or implementation
+  change.
+- **Pot profile.** The Pot runtime template hash and profile hash change, though no Pot address
+  does. An engine that binds the Pot profile must be paired with the new one before Pots are
+  minted on it, and a repeat `deployPot` refuses a Pot minted under the old profile.
+- **KitchenProxy.** Its runtime differs from the proxies already installed, whose address and
+  state upgrades preserve. Deployment refuses a different runtime at an occupied address, so a
+  release built from this tree cannot be installed over an existing proxy until that check accepts
+  the installed proxy.
+
 ## Unreleased: CREATE3 factory cutover
 
 New EVM Pot creation and prediction use CREATE3 through the existing factory selectors.

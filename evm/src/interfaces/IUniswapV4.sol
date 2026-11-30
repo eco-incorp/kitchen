@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Declares a subset of the Uniswap V4 types and interfaces published in Uniswap/v4-core and
+// Uniswap/v4-periphery (MIT). Upstream sources, revisions and notices: THIRD_PARTY_NOTICES.md.
 pragma solidity ^0.8.19;
 
 /// @title Uniswap V4 Core Types
@@ -41,80 +43,6 @@ interface IStateView {
     ) external view returns (uint128 liquidity);
 }
 
-/// @title IV4Quoter
-/// @notice Interface for quoting Uniswap V4 swaps
-interface IV4Quoter {
-    /// @notice Parameters for quoting an exact input single swap
-    struct QuoteExactSingleParams {
-        PoolKey poolKey;
-        bool zeroForOne;
-        uint128 exactAmount;
-        bytes hookData;
-    }
-
-    /// @notice Quote an exact input single swap
-    /// @param params The quote parameters
-    /// @return amountOut The expected output amount
-    /// @return gasEstimate The estimated gas cost
-    function quoteExactInputSingle(
-        QuoteExactSingleParams memory params
-    ) external returns (uint256 amountOut, uint256 gasEstimate);
-}
-
-/// @title ExactInputSingleParams for SAUCE inline encoding
-/// @notice Modified struct with bytes32 amountIn for SAUCE opcode injection
-/// @dev Used instead of abi.encodePacked for cleaner V4 swap encoding
-struct ExactInputSingleParamsInline {
-    PoolKey poolKey;
-    bool zeroForOne;
-    bytes32 amountInInline; // SAUCE inline opcode placeholder
-    uint128 amountOutMinimum;
-    bytes hookData;
-}
-
-/// @title IUniversalRouter
-/// @notice Interface for Uniswap's Universal Router execute with deadline
-interface IUniversalRouter {
-    /// @notice Execute a sequence of commands with deadline
-    /// @param commands A byte array of commands to execute
-    /// @param inputs An array of byte arrays containing inputs for each command
-    /// @param deadline The deadline by which the transaction must be executed
-    function execute(
-        bytes calldata commands,
-        bytes[] calldata inputs,
-        uint256 deadline
-    ) external payable;
-}
-
-/// @title IPermit2
-/// @notice Minimal interface for Permit2 allowance-based transfers
-interface IPermit2 {
-    /// @notice Approve a spender to transfer tokens via Permit2
-    /// @param token The token to approve
-    /// @param spender The spender address
-    /// @param amount The amount to approve
-    /// @param expiration The expiration timestamp
-    function approve(
-        address token,
-        address spender,
-        uint160 amount,
-        uint48 expiration
-    ) external;
-}
-
-/// @title Universal Router Commands for V4
-/// @notice Command bytes for Universal Router V4 operations
-library V4Commands {
-    // V4 swap commands (0x10 range)
-    uint8 internal constant V4_SWAP = 0x10;
-
-    // V4 Actions (encoded in inputs)
-    uint8 internal constant SWAP_EXACT_IN_SINGLE = 0x06;
-    uint8 internal constant SETTLE = 0x09; // settle(currency, amount, payerIsUser)
-    uint8 internal constant SETTLE_ALL = 0x0c;
-    uint8 internal constant TAKE_ALL = 0x0d;
-}
-
 /// @title PoolIdLibrary
 /// @notice Library for computing PoolId from PoolKey
 library PoolIdLibrary {
@@ -152,31 +80,6 @@ library CurrencyLibrary {
 
 /// @dev BalanceDelta is a packed int256 with amount0 in UPPER 128 bits and amount1 in LOWER 128 bits
 type BalanceDelta is int256;
-
-/// @title BalanceDeltaLibrary
-/// @notice Library for extracting amounts from BalanceDelta
-/// @dev BalanceDelta packs two int128 values: amount0 in UPPER 128 bits, amount1 in LOWER 128 bits
-library BalanceDeltaLibrary {
-    /// @notice Get the amount0 from the BalanceDelta (upper 128 bits)
-    function amount0(
-        BalanceDelta delta
-    ) internal pure returns (int128 _amount0) {
-        // Use arithmetic shift right (sar) to extract upper 128 bits and preserve sign
-        assembly ("memory-safe") {
-            _amount0 := sar(128, delta)
-        }
-    }
-
-    /// @notice Get the amount1 from the BalanceDelta (lower 128 bits)
-    function amount1(
-        BalanceDelta delta
-    ) internal pure returns (int128 _amount1) {
-        // Use signextend on byte 15 to extract lower 128 bits with sign preservation
-        assembly ("memory-safe") {
-            _amount1 := signextend(15, delta)
-        }
-    }
-}
 
 /// @notice Parameters for the swap function
 struct SwapParams {
