@@ -88,6 +88,8 @@ test("source publication accepts Kitchen imports and refuses unrelated sources",
   const { assertKitchenSources } = await verifier;
   const sources = {
     "src/Kitchen.sol": {},
+    "src/Router.sol": {},
+    "src/interfaces/IHandlers.sol": {},
     "src/interfaces/IKitchenDeployer.sol": {},
     "src/interfaces/IMaverickV2Pool.sol": {},
     "src/interfaces/IPancakeInfinity.sol": {},

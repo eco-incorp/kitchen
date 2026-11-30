@@ -1,5 +1,38 @@
 # kitchen-evm v1 stability declaration
 
+## Unreleased: Pot handlers
+
+The Router's `fallback` answers the new `IHandlers` ABI and runs the programs a Private Pot's owner
+registers per selector ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is claimed:
+every ABI change is additive, and the failure-data change below is classed as compatible.
+
+- **Additive:** `IHandlers` (`setHandler`, `handler`, `runReadOnly`, `setInterface`,
+  `supportsInterface`), shipped in `abis.json`; on `Router`, a payable `fallback`, the `HandlerSet`
+  and `InterfaceSet` events, and the `UnknownSelector`, `SharedPot`, `RouterFixed`, `NotOwner`,
+  `EngineHasNoCode`, `ProgramTooLarge`, `HandlerNotDeployed` and `SwapInFlight` errors. No `Router`
+  or `IRouter` function changes.
+- **Failure data:** a selector that neither the Pot nor the Router declares, and calldata of one to
+  three bytes, reverted with empty data; with no handler for it, it now reverts
+  `UnknownSelector(bytes4)`. `supportsInterface(bytes4)` reverted; it now answers, true for ERC-165
+  and for declared ids on a Private Pot whose Router is not fixed, false otherwise. A supported
+  caller that depends on either old failure would make this breaking, and it would then need an
+  explicit exception before release.
+- **Swaps:** each swap method and `flash` marks its leg in flight in the Pot's transient storage,
+  and a cook-mode handler reached while the mark is set reverts `SwapInFlight()`. Swap and flash
+  results and their failure data are unchanged: the mark opens after each swap's own checks. Each
+  leg pays for the mark in gas.
+- **Persisted schema:** handler records and declared interfaces live in the Pot's storage, under the
+  ERC-7201 namespaces `sauce.storage.Handlers` and `sauce.storage.Interfaces`, with each program in a
+  code contract `0x00 ++ engine ++ program`. Records outlive a Router switch, so a later Router that
+  reads these namespaces must read them this way.
+- **Identity:** `Pot.sol`, `Kitchen.sol` and `IKitchenDeployer.sol` are unchanged, so no Pot address,
+  Pot profile or Kitchen implementation moves. The Router's content address moves. An engine that
+  binds a fixed Router must be paired with this Router before fixed Private or Shared Pots are minted
+  on it. Dynamic Private Pots opt in with `Pot.setRouter`; a Pot minted by an earlier Kitchen release
+  is not qualified with this Router by the local tests, and needs its exact pair checked first.
+- **Value:** the `IHandlers` functions are declared non-payable or view, but reach payable fallbacks
+  that do not check `msg.value`; value sent with them stays in the Pot.
+
 ## Unreleased: CREATE3 factory cutover
 
 New EVM Pot creation and prediction use CREATE3 through the existing factory selectors.
@@ -117,7 +150,7 @@ Check that existing Pots will retain a supported deployment before upgrading. Se
 ## General stability policy
 
 Version 1.0.0 starts the stable compatibility policy documented in this package’s
-release notes. The commitment covers the published Router, IRouter, Pot, Kitchen, and KitchenProxy ABIs and their CREATE3 address derivation contract. Incompatible ABI or address-family changes require a major version.
+release notes. The commitment covers the published Router, IRouter, IHandlers, Pot, Kitchen, and KitchenProxy ABIs and their CREATE3 address derivation contract. Incompatible ABI or address-family changes require a major version.
 
 This declaration intentionally promotes the existing implementation to v1; it does
 not change runtime behavior. Documented differences between EVM and SVM remain.

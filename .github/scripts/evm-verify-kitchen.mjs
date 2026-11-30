@@ -30,6 +30,7 @@ const kitchenContracts = new Map([
 const kitchenSources = new Set([
   ...kitchenContracts.values(),
   "src/libraries/PotProfile.generated.sol",
+  "src/interfaces/IHandlers.sol",
   "src/interfaces/IKitchenDeployer.sol",
   "src/interfaces/IMaverickV2Pool.sol",
   "src/interfaces/IPancakeInfinity.sol",
