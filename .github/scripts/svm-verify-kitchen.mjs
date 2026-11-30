@@ -382,6 +382,17 @@ export async function idlReport(connection, cluster, program, idl) {
     ?? `IDL state unknown: ${state}`;
 }
 
+// The snapshot's block time. An old or unknown time means the endpoint or the cluster may be stalled; the byte
+// comparison still describes that snapshot, so this is a report line, not a failure: a halted cluster has nothing newer.
+const STALE_AFTER_MS = 10 * 60_000;
+export async function snapshotTime(connection, slot, now = Date.now()) {
+  const time = await connection.getBlockTime(slot).catch(() => null);
+  if (!time) return { readAt: 'time unknown', stale: `Snapshot time unknown: the match above is unconfirmed as current` };
+  const age = now - time * 1000;
+  return { readAt: new Date(time * 1000).toISOString(), stale: age <= STALE_AFTER_MS ? null
+    : `Snapshot is ${Math.round(age / 60_000)} min old: the RPC endpoint or the cluster may be stalled, so the match above describes that snapshot only` };
+}
+
 async function main(mode) {
   const options = inputs();
   const { version, cluster, dir, recordName } = options;
@@ -402,10 +413,9 @@ async function main(mode) {
     if (result.manifest.commit !== commit) throw new Error('Release manifest commit changed');
     checkRebuilt(readFileSync(built), result.artifact);
     const { slot, executableHash, programSlot, loaderSignature } = result.deployed;
-    // The snapshot's own time makes a stalled endpoint or cluster visible instead of looking current.
-    const readAt = await result.connection.getBlockTime(slot).then(time => (time ? new Date(time * 1000).toISOString() : 'time unknown'),
-      () => 'time unknown');
+    const { readAt, stale } = await snapshotTime(result.connection, slot);
     report(`Kitchen ${version} on ${cluster} (RPC: ${result.endpoint}, finalized slot ${slot} at ${readAt}): release, tag ${commit}, clean rebuild and program ${program} match: executable hash ${executableHash}, deployed at slot ${programSlot}`);
+    if (stale) report(stale);
     report(loaderSignature === 'confirmed'
       ? 'The deployment record\'s loader signature is the finalized deployment of that ProgramData slot'
       : `The deployment record's loader signature is unconfirmed: ${result.endpoint} keeps no transaction history; the byte comparison above stands`);

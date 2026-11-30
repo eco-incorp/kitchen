@@ -362,6 +362,24 @@ test('each cluster reports its own explorer registry, and an unreachable one is 
     /^Explorer: no hosted verified-build registry for solana-testnet/);
 });
 
+test('an old or unknown snapshot time is flagged as possibly stalled, on any cluster', async () => {
+  const { snapshotTime } = await verifier;
+  const now = Date.parse('2026-11-30T17:30:00Z');
+  const at = time => ({ getBlockTime: async slot => {
+    assert.equal(slot, 470864758);
+    if (time instanceof Error) throw time;
+    return time;
+  } });
+  assert.deepEqual(await snapshotTime(at(now / 1000 - 60), 470864758, now), { readAt: '2026-11-30T17:29:00.000Z', stale: null });
+  const frozen = await snapshotTime(at(Date.parse('2026-11-30T13:00:01Z') / 1000), 470864758, now);
+  assert.equal(frozen.readAt, '2026-11-30T13:00:01.000Z');
+  assert.match(frozen.stale, /^Snapshot is 270 min old: the RPC endpoint or the cluster may be stalled/);
+  for (const time of [null, new Error('503')]) {
+    assert.deepEqual(await snapshotTime(at(time), 470864758, now),
+      { readAt: 'time unknown', stale: 'Snapshot time unknown: the match above is unconfirmed as current' });
+  }
+});
+
 test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {
   const { name, on, jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
   assert.equal(name, 'Verify SVM Kitchen');

@@ -68,8 +68,10 @@ the recorded upgrade authority. Its deployment slot and capacity must equal the 
 `maxLen`, and the record's `deploymentSignature` must be the finalized loader transaction for that slot.
 The testnet fallback endpoint keeps no transaction history, so through it the signature is reported as
 unconfirmed rather than confirmed; a transaction it does return must still match. The report gives the
-cluster, the RPC used, the finalized slot it read and that slot's block time (an old time means a stalled
-endpoint or cluster), and the executable hash, which is what `solana-verify get-program-hash` computes.
+cluster, the RPC used, the finalized slot it read and that slot's block time, and the executable hash,
+which is what `solana-verify get-program-hash` computes. A snapshot more than 10 minutes old, or of
+unknown time, gets its own line saying the endpoint or cluster may be stalled and the match describes
+that snapshot only.
 
 The report then gives, without changing the byte comparison's outcome:
 
