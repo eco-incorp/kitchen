@@ -1,8 +1,0 @@
-{
-  "$comment": "The KitchenProxy every installed Kitchen runs at its fixed address, as released in kitchen-evm-v1.5.0 (source tag commit, abis.json digest, and the keccak256 of its KitchenProxy creation and runtime bytecode). Deploy and explorer verification compare installed proxies with these exact bytes when a selected release builds a different KitchenProxy. No new proxy is deployed from such a release. Changing this file performs no deployment or migration.",
-  "release": "1.5.0",
-  "commit": "02655cfc8546d54ef85c17287fcca5415aab3548",
-  "abisSha256": "bec45c29e624f9334fdb47789e9bf02c785b53ef6f4412c4152d3da03c3c5c0f",
-  "creationKeccak": "0x1cf66e57929c4e340622d123b82df59f5dbe38e49ba1f5946d8f98752ddefd8a",
-  "runtimeKeccak": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8"
-}

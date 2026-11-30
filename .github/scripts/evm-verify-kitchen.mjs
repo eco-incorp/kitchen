@@ -4,7 +4,6 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { INSTALLED_PROXY, pinnedProxyArtifact, releaseBuildsInstalledProxy } from "./evm-installed-proxy.mjs";
 import { fetchRelease, json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
 import { requireWriteApproval } from "./kitchen-write-approval.mjs";
 
@@ -122,17 +121,6 @@ export async function loadCreation(targets, chainId, key, { request = fetch, pau
   throw new Error(`Etherscan creation lookup on chain ${chainId} exhausted attempts: ${reason}`);
 }
 
-// Etherscan's license types include MIT (3) and No License (1); none names a custom proprietary license. The type follows
-// the SPDX identifier in the submitted contract's own source, so a historical MIT source stays MIT.
-const explorerLicenses = new Map([["MIT", "3"], ["LicenseRef-Eco-Proprietary-1.1", "1"]]);
-export function explorerLicense(name, sources) {
-  const content = sources?.[kitchenContracts.get(name)]?.content;
-  const spdx = /^\/\/ SPDX-License-Identifier: (\S+)\r?$/m.exec(typeof content === "string" ? content : "")?.[1];
-  const type = explorerLicenses.get(spdx);
-  if (!type) throw new Error(`${name}: no explorer license type for its source's SPDX identifier`);
-  return type;
-}
-
 function prepareContract(name, address, artifact, creation, root) {
   const args = constructorArgs(name, artifact, creation);
   const contract = `${kitchenContracts.get(name)}:${name}`;
@@ -163,7 +151,7 @@ function prepareContract(name, address, artifact, creation, root) {
     compilerversion: `v${compiler}`, codeformat: "solidity-standard-json-input",
     constructorArguments: args.slice(2), optimizationUsed: input.settings?.optimizer?.enabled ? "1" : "0",
     runs: String(input.settings?.optimizer?.runs ?? 200), evmVersion: input.settings?.evmVersion ?? "default",
-    licenseType: explorerLicense(name, input.sources),
+    licenseType: "3",
   };
 }
 
@@ -370,15 +358,13 @@ function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion,
   return targets;
 }
 
-function verificationBinding(dir, recordName, targets, creation, proxyDir) {
-  // The manifest already binds the artifacts. Include the exact record, addresses, and original constructor bytes,
-  // and the pinned release manifest when the installed KitchenProxy comes from it.
+function verificationBinding(dir, recordName, targets, creation) {
+  // The manifest already binds the artifacts. Include the exact record, addresses, and original constructor bytes.
   const hash = createHash("sha256");
 
   for (const file of ["manifest.json", "addresses.json", recordName]) {
     hash.update(readFileSync(join(dir, file))).update("\0");
   }
-  if (proxyDir) hash.update(readFileSync(join(proxyDir, "manifest.json"))).update("\0");
   for (const [, address] of targets) {
     hash.update(creation.get(address.toLowerCase()).toLowerCase()).update("\0");
   }
@@ -388,7 +374,7 @@ function verificationBinding(dir, recordName, targets, creation, proxyDir) {
 
 function parseOptions(args) {
   const switches = ["--prepare-release", "--preflight", "--submit"];
-  const fields = ["--version", "--chain", "--dir", "--root", "--pot", "--proxy-root"];
+  const fields = ["--version", "--chain", "--dir", "--root", "--pot"];
   const options = new Map();
 
   for (let i = 0; i < args.length; i++) {
@@ -439,51 +425,34 @@ async function main() {
   if (!network) throw new Error(`Unknown EVM chain: ${chain}`);
 
   const recordName = `deployment-kitchen-${chain}.json`;
-  // A release whose KitchenProxy differs from the installed one verifies that proxy from the pinned release and source.
-  const proxyDir = join(dir, "installed-proxy");
   if (prepareRelease) {
     if (!process.env.GH_TOKEN?.trim()) throw new Error("GH_TOKEN is required to read Kitchen release assets");
     const release = fetchRelease("kitchen-evm", releaseVersion, dir);
     execFileSync("gh", ["release", "download", `kitchen-evm-v${releaseVersion}`,
       "--repo", KITCHEN_REPO, "--dir", dir, "--pattern", recordName], { stdio: "inherit" });
     recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, true);
-    if (!releaseBuildsInstalledProxy(json(join(dir, "abis.json")).contracts)) {
-      const pinned = fetchRelease("kitchen-evm", INSTALLED_PROXY.release, proxyDir);
-      pinnedProxyArtifact(pinned.manifest, json(join(proxyDir, "abis.json")).contracts);
-    }
 
     return;
   }
 
   const release = validateRelease(dir, "kitchen-evm", releaseVersion, ["abis.json"]);
   const targets = recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, preflight || submit);
-  const head = (checkout) => execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], {
+  const source = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
     encoding: "utf8", env: { PATH: process.env.PATH },
   }).trim();
-  if (head(root) !== release.manifest.commit) throw new Error("Source checkout does not match the release manifest commit");
+  if (source !== release.manifest.commit) throw new Error("Source checkout does not match the release manifest commit");
 
   const { contracts } = json(join(dir, "abis.json"));
-  const pinnedProxy = !releaseBuildsInstalledProxy(contracts);
-  const proxyRoot = options.get("--proxy-root");
-  if (proxyRoot !== undefined && head(proxyRoot) !== INSTALLED_PROXY.commit) {
-    throw new Error("Installed KitchenProxy source checkout does not match its pinned commit");
-  }
-  if (pinnedProxy && proxyRoot === undefined) throw new Error("missing --proxy-root for the installed KitchenProxy source");
-  const proxyArtifact = pinnedProxy ? pinnedProxyArtifact(
-    validateRelease(proxyDir, "kitchen-evm", INSTALLED_PROXY.release, ["abis.json"]).manifest,
-    json(join(proxyDir, "abis.json")).contracts) : undefined;
   const key = process.env.ETHERSCAN_API_KEY;
   const explorer = explorerFor(network.id, preflight || submit ? key?.trim() : key);
   const creation = explorer.host
     ? await blockscoutCreation(explorer, targets)
     : await loadCreation(targets, network.id, explorer.params.apikey);
-  const prepared = targets.map(([name, address]) => name === "KitchenProxy" && pinnedProxy
-    ? prepareContract(name, address, proxyArtifact, creation.get(address.toLowerCase()), proxyRoot)
-    : prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
-  const bindingProxyDir = pinnedProxy ? proxyDir : undefined;
+  const prepared = targets.map(([name, address]) =>
+    prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
 
   if (!preflight) {
-    if (submit && verificationBinding(dir, recordName, targets, creation, bindingProxyDir) !== expectedBinding) {
+    if (submit && verificationBinding(dir, recordName, targets, creation) !== expectedBinding) {
       throw new Error("Release or creation data does not match the preflight");
     }
 
@@ -506,7 +475,7 @@ async function main() {
   }
 
   if (process.env.GITHUB_OUTPUT) {
-    const binding = verificationBinding(dir, recordName, targets, creation, bindingProxyDir);
+    const binding = verificationBinding(dir, recordName, targets, creation);
     appendFileSync(process.env.GITHUB_OUTPUT, `binding=${binding}\n`);
   }
 }

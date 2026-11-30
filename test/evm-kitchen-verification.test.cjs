@@ -335,10 +335,8 @@ test("protected submission requires recorded environment approval and the approv
   const script = join(__dirname, "..", ".github/scripts/evm-verify-kitchen.mjs");
   const commit = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const release = { package: "kitchen-evm", version: "1.3.0", commit };
-  // The KitchenProxy is the installed one, so this release's own artifact and source verify it.
-  const proxyCreation = require("./fixtures/kitchen-evm-1.5.0/abis.json").contracts.KitchenProxy.bytecode.toLowerCase();
   const contracts = Object.fromEntries(["Router", "Kitchen", "KitchenProxy", "Pot"].map((name) => [
-    name, { bytecode: name === "KitchenProxy" ? proxyCreation : "0x6001", abi: name === "KitchenProxy"
+    name, { bytecode: "0x6001", abi: name === "KitchenProxy"
       ? [{ type: "constructor", inputs: [{ type: "address" }] }] : [] },
   ]));
   const abis = JSON.stringify({ contracts });
@@ -361,8 +359,8 @@ test("protected submission requires recorded environment approval and the approv
 [ "\${FOUNDRY_FFI-unset}" = "false" ] || exit 1
 [ -z "\${ETHERSCAN_API_KEY+x}\${GH_TOKEN+x}\${GITHUB_TOKEN+x}\${FOUNDRY_RPC_URL+x}\${EXPECTED_VERIFICATION_BINDING+x}\${NODE_OPTIONS+x}" ] || exit 1
 case "$3" in
-bytecode) if [ "$2" = "src/KitchenProxy.sol:KitchenProxy" ]; then printf '%s\\n' '${proxyCreation}'; else printf '0x6001\\n'; fi;;
-standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/Kitchen.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/KitchenProxy.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/Pot.sol":{"content":"// SPDX-License-Identifier: MIT\\n"}},"settings":{}}';;
+bytecode) printf '0x6001\\n';;
+standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{}},"settings":{}}';;
 metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"}}';;
 *) exit 1;;
 esac
@@ -403,8 +401,7 @@ globalThis.fetch = async (url, options) => {
     assert.match(pathname, /^\\/api\\/v2\\/smart-contracts\\/0x[1-4]{40}$/);
     const args = pathname.endsWith(${JSON.stringify(deployment.kitchen)})
       ? (process.env.CHANGED_CREATION ? "${address("6").slice(2).padStart(64, "0")}" : "${argsWord}") : "";
-    const code = pathname.endsWith(${JSON.stringify(deployment.kitchen)}) ? "${proxyCreation}" : "0x6001";
-    return Response.json({ creation_bytecode: code + args, is_verified: verifiedAddresses.has(pathname.split("/").at(-1)) });
+    return Response.json({ creation_bytecode: "0x6001" + args, is_verified: verifiedAddresses.has(pathname.split("/").at(-1)) });
   }
   if (searchParams.get("action") === "verifysourcecode") {
     assert.equal(options.method, "POST");
@@ -412,7 +409,6 @@ globalThis.fetch = async (url, options) => {
     assert.match(address, /^0x[1-4]{40}$/);
     assert.equal(options.body.get("constructorArguments"), address === "${deployment.kitchen}" ? "${argsWord}" : "");
     assert.equal(options.body.get("compilerversion"), "v0.8.27+commit.12345678");
-    assert.equal(options.body.get("licenseType"), "3");
     assert.ok(JSON.parse(options.body.get("sourceCode")).sources["src/Router.sol"]);
     assert.doesNotMatch(options.body.toString(), /synthetic-gh-token/);
     appendFileSync(${JSON.stringify(trace)}, address + "\\n");

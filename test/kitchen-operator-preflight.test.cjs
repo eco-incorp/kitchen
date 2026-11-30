@@ -177,9 +177,7 @@ test("explorer CLI preflight performs GETs and leaves legacy verification submis
   const commit = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const release = { package: "kitchen-evm", version, commit };
   const names = ["Router", "Kitchen", "KitchenProxy", "Pot"];
-  // The installed KitchenProxy, so this release verifies it from its own artifact and source.
-  const proxyCreation = require("./fixtures/kitchen-evm-1.5.0/abis.json").contracts.KitchenProxy.bytecode.toLowerCase();
-  const contracts = Object.fromEntries(names.map((name) => [name, { bytecode: name === "KitchenProxy" ? proxyCreation : "0x6001", abi: [] }]));
+  const contracts = Object.fromEntries(names.map((name) => [name, { bytecode: "0x6001", abi: [] }]));
   const abis = { contracts };
   const abisSha256 = digest(abis);
   const record = { package: release.package, version, chain: "base-mainnet", chainId: 8453,
@@ -264,8 +262,8 @@ for (let i = 1; i < requested.length; i += 2) copyFileSync("kitchen-release/" + 
   assert.match(run("evm-verify-kitchen", args, { ETHERSCAN_API_KEY: " " }).stderr, /ETHERSCAN_API_KEY/);
   writeFileSync(join(dir, "forge"), `#!/bin/sh
 case "$3" in
-bytecode) if [ "$2" = "src/KitchenProxy.sol:KitchenProxy" ]; then printf '%s\\n' '${proxyCreation}'; else printf '0x6001\\n'; fi;;
-standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/Kitchen.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/KitchenProxy.sol":{"content":"// SPDX-License-Identifier: MIT\\n"},"src/Pot.sol":{"content":"// SPDX-License-Identifier: MIT\\n"}},"settings":{}}';;
+bytecode) printf '0x6001\\n';;
+standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{}},"settings":{}}';;
 metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"}}';;
 *) exit 1;;
 esac
@@ -288,8 +286,7 @@ esac
       assert.equal(init.method ?? "GET", "GET");
       assert.equal(init.body, undefined);
       if (action === "getcontractcreation") {
-        const result = endpoint.searchParams.get("contractaddresses").split(",").map((contractAddress) => ({ contractAddress,
-          creationBytecode: contractAddress === "${record.kitchen}" ? "${proxyCreation}" : "0x6001" }));
+        const result = endpoint.searchParams.get("contractaddresses").split(",").map((contractAddress) => ({ contractAddress, creationBytecode: "0x6001" }));
         return Response.json({ status: "1", result });
       }
       if (action === "getabi") {

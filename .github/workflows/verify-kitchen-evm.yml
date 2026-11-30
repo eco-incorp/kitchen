@@ -83,39 +83,13 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
           node ../.github/scripts/check-tree.mjs
           git submodule update --init
-      - name: Read the installed KitchenProxy source tag
-        id: proxy
-        shell: bash
-        run: |
-          tag="refs/tags/kitchen-evm-v$(node -p 'require("./.github/evm-installed-proxy.json").release')"
-          commit=$(node -p 'require("./.github/evm-installed-proxy.json").commit')
-          git check-ref-format "$tag"
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: eco-incorp/kitchen
-          ref: ${{ steps.proxy.outputs.tag }}
-          path: installed-proxy-source
-          persist-credentials: false
-      - name: Validate installed KitchenProxy source and initialize public dependencies
-        working-directory: installed-proxy-source
-        shell: bash
-        env:
-          PROXY_COMMIT: ${{ steps.proxy.outputs.commit }}
-        run: |
-          [[ "$(git rev-parse HEAD)" == "$PROXY_COMMIT" ]]
-          node ../.github/scripts/check-tree.mjs
-          git submodule update --init
       - name: Compare release source and creation bytecode; report explorer status
         id: verification
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           node .github/scripts/evm-verify-kitchen.mjs --preflight --version "$VERSION" \
-            --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm \
-            --proxy-root installed-proxy-source/evm
+            --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm
 
   submit:
     if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true
@@ -165,31 +139,6 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
           node ../.github/scripts/check-tree.mjs
           git submodule update --init
-      - name: Read the installed KitchenProxy source tag
-        id: proxy
-        shell: bash
-        run: |
-          tag="refs/tags/kitchen-evm-v$(node -p 'require("./.github/evm-installed-proxy.json").release')"
-          commit=$(node -p 'require("./.github/evm-installed-proxy.json").commit')
-          git check-ref-format "$tag"
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: eco-incorp/kitchen
-          ref: ${{ steps.proxy.outputs.tag }}
-          path: installed-proxy-source
-          persist-credentials: false
-      - name: Validate installed KitchenProxy source and initialize public dependencies
-        working-directory: installed-proxy-source
-        shell: bash
-        env:
-          PROXY_COMMIT: ${{ steps.proxy.outputs.commit }}
-        run: |
-          [[ "$(git rev-parse HEAD)" == "$PROXY_COMMIT" ]]
-          node ../.github/scripts/check-tree.mjs
-          git submodule update --init
       - name: Submit approved Kitchen source
         env:
           EXPECTED_VERIFICATION_BINDING: ${{ needs.preflight.outputs.binding }}
@@ -197,5 +146,4 @@ jobs:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           node .github/scripts/evm-verify-kitchen.mjs --submit --version "$VERSION" \
-            --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm \
-            --proxy-root installed-proxy-source/evm
+            --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm

@@ -11,7 +11,6 @@ import { concatHex, decodeAbiParameters, encodeAbiParameters, encodeFunctionData
 import { castDeploy, childEnvironment, runFoundry, signerAddress } from './cast-deploy.mjs';
 import { rpcUrl } from './chain-rpc.mjs';
 import { validateInitialExecutionFee } from './evm-kitchen-initial-fee.mjs';
-import { INSTALLED_PROXY, kitchenProxy, pinnedProxyArtifact, releaseBuildsInstalledProxy, requireInstalledProxy } from './evm-installed-proxy.mjs';
 import { predictPot, predictPotProxy, requireCreate3Activation, validatePotRuntime } from './evm-kitchen-profile.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
 import { checkCompatibility, compatibilityRules, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
@@ -302,9 +301,9 @@ const potCall = (kitchen, sig, salt, fixed) => ({ to: kitchen, data: fixed
 const readProbe = async (view, kitchen, salt, overrides, fixed = false) =>
   deployedAddress(await view.call(potCall(kitchen, 'predictPot', salt, fixed), overrides));
 
-async function rehearse({ view, target, owner, initialFee, contracts, proxy: proxyRelease, profile, chainId }) {
+async function rehearse({ view, target, owner, initialFee, contracts, profile, chainId }) {
   const { router, implementation, kitchen, calculated, routerCode, implementationCode, verificationPot, salt } = target;
-  const proxyBytecode = proxyRelease.artifact.bytecode;
+  const proxyBytecode = contracts.KitchenProxy.bytecode;
   if (!hex(proxyBytecode) || proxyBytecode === '0x') throw new Error('Missing Kitchen proxy creation bytecode');
   const proxy = concatHex([proxyBytecode, encodeAbiParameters([
     ...addressType, ...addressType, ...uintType,
@@ -314,7 +313,6 @@ async function rehearse({ view, target, owner, initialFee, contracts, proxy: pro
   ]);
   const implementationOverride = { [implementation]: codeOverride(implDeploy.expected) };
   const kitchenDeploy = await checkConstructor(view, calculated.kitchen, proxy, implementationOverride);
-  requireInstalledProxy(proxyRelease, kitchenDeploy.installed, kitchenDeploy.expected);
   const proxiable = async (at, overrides) => {
     eq(await view.call({ to: at, data: fn('proxiableUUID()') }, overrides), slot, 'UUPS implementation UUID');
   };
@@ -599,14 +597,8 @@ async function main() {
   const env = process.env;
   const ver = version(env.VERSION);
   const dir = 'kitchen-release';
-  // A release whose KitchenProxy differs from the installed one also reads the pinned release that built it.
-  const proxyDir = 'kitchen-proxy-release';
   if (phase === '--prepare') {
     const release = prepareDeployRelease(pkg, ver, dir);
-    if (!releaseBuildsInstalledProxy(json(join(dir, 'abis.json')).contracts)) {
-      const pinned = prepareDeployRelease(pkg, INSTALLED_PROXY.release, proxyDir);
-      pinnedProxyArtifact(pinned.manifest, json(join(proxyDir, 'abis.json')).contracts);
-    }
     appendFileSync(env.GITHUB_OUTPUT, `binding=${release.binding}\n`);
     return;
   }
@@ -630,8 +622,6 @@ async function main() {
   // Historical CREATE2 artifacts remain inspectable, but this workflow does not activate them.
   requireCreate3Activation({ scheme: release.addresses.pot?.scheme, acknowledged: 'true' });
   const { contracts } = json(join(dir, 'abis.json'));
-  const proxy = kitchenProxy(contracts, () => pinnedProxyArtifact(
-    checkedDeployRelease(pkg, INSTALLED_PROXY.release, proxyDir).manifest, json(join(proxyDir, 'abis.json')).contracts));
   const profile = json(join(dir, 'pot-profile.json'));
   const owner = address(env.KITCHEN_OWNER);
   const initialFee = BigInt(validateInitialExecutionFee(env.INITIAL_EXECUTION_FEE_WEI, contracts));
@@ -651,7 +641,7 @@ async function main() {
 
   try {
     const target = releaseTarget(release, contracts, dir, scratch);
-    const rehearseAt = at => rehearse({ view: at, target, owner, initialFee, contracts, proxy, profile, chainId: net.id });
+    const rehearseAt = at => rehearse({ view: at, target, owner, initialFee, contracts, profile, chainId: net.id });
     const rehearsal = await rehearseAt(view);
     const recordOnly = !receiptOnly && env.RECORD_ONLY === 'true';
     if (receiptOnly) requireReceiptInstall(rehearsal);
