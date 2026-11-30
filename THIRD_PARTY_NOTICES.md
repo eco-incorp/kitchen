@@ -57,10 +57,14 @@ file.
     `IV4Router.ExactInputSingleParams` in v4-periphery's [`IV4Router.sol`][v4p-router], it types the
     amount as `bytes32 amountInInline` instead of `uint128 amountIn` and has no `minHopPriceX36`.
   - `IPermit2.approve` matches `approve` in Permit2's [`IAllowanceTransfer.sol`][p2-at].
-- **Upstream file SPDX:** `MIT` in every file above.
+- **Upstream file SPDX:** `MIT` in each linked file: `Currency.sol`, `PoolId.sol`, `PoolKey.sol`,
+  `BalanceDelta.sol`, `PoolOperation.sol`, `IPoolManager.sol`, `TransientStateLibrary.sol` and
+  `IUnlockCallback.sol` in v4-core; `IStateView.sol`, `IV4Quoter.sol` and `IV4Router.sol` in
+  v4-periphery; and `IAllowanceTransfer.sol` in Permit2. `PoolManager.sol`, named above only to note
+  what it does not declare, is `BUSL-1.1`; Kitchen declares nothing from it.
 - **Upstream repository license:** `Uniswap/v4-core` has no root license file; its
-  [`licenses/MIT_LICENSE`][v4-mit] is notice A, beside a `BUSL_LICENSE` that the files above do not
-  use. `Uniswap/v4-periphery`'s root [`LICENSE`][v4p-license] is notice A. `Uniswap/permit2`'s root
+  [`licenses/MIT_LICENSE`][v4-mit] is notice A, beside a `BUSL_LICENSE` that no linked file uses.
+  `Uniswap/v4-periphery`'s root [`LICENSE`][v4p-license] is notice A. `Uniswap/permit2`'s root
   [`LICENSE`][p2-license] is notice C.
 - **Removed:** `IUniversalRouter.execute(bytes,bytes[],uint256)` and `V4Commands`, which nothing in
   the tree used. `execute` matches [`IUniversalRouter.sol`][ur-iur] and `V4Commands.V4_SWAP` (`0x10`)
@@ -85,7 +89,9 @@ file.
     returns the six key fields as separate values. Kitchen returns them as one struct of the same six
     static types; the selector and the return encoding are the same.
   - `ILockCallback` matches [`ILockCallback.sol`][inf-lcb].
-- **Upstream file SPDX:** `MIT` in every file above, with no copyright line.
+- **Upstream file SPDX:** `MIT`, with no copyright line, in each linked file: `PoolKey.sol`,
+  `IVault.sol`, `IPoolManager.sol`, `ICLPoolManager.sol`, `IBinPoolManager.sol` and
+  `ILockCallback.sol`.
 - **Upstream repository license:** the root [`LICENSE`][inf-license] is the GNU GPL version 2
   (notice B).
 
