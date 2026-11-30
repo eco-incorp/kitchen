@@ -1,0 +1,24 @@
+{
+  "package": "kitchen-evm",
+  "version": "1.5.0",
+  "commit": "02655cfc8546d54ef85c17287fcca5415aab3548",
+  "sourceTag": "kitchen-evm-v1.5.0",
+  "addressesSha256": "294dd98ae03c02234ce94b8f5031d36d770ee9b43e99f538ebfe6f3911edb15e",
+  "routerAddressing": "content",
+  "abis": {
+    "artifact": "abis.json",
+    "sha256": "bec45c29e624f9334fdb47789e9bf02c785b53ef6f4412c4152d3da03c3c5c0f",
+    "contracts": [
+      "IRouter",
+      "Kitchen",
+      "KitchenProxy",
+      "Pot",
+      "Router"
+    ]
+  },
+  "potProfile": {
+    "artifact": "pot-profile.json",
+    "sha256": "793002adc1520b3c69fb6411207589468fda3c22d23a5de3362a099b34181f83",
+    "profileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "package": "kitchen-evm",
+  "version": "1.5.0",
+  "commit": "02655cfc8546d54ef85c17287fcca5415aab3548",
+  "chainIndependent": true,
+  "factory": "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed",
+  "deployer": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+  "contracts": {
+    "router": {
+      "address": "0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6",
+      "addressing": "content",
+      "initCodeHash": "0xabdf43fa150354d58599ca783205da6b1be9dcc2f6c0cfeefc26b64c9e30439c",
+      "rawSalt": "0x6ab56944462222a2405ffb87d01a29e37890abc30000abdf43fa150354d58599",
+      "guardedSalt": "0xda700b077b79135942cfe3546c160a996d0dfa83829568aceac0f05c1d9ce7ab",
+      "derivation": "CREATE(CREATE2(factory, guardedSalt, keccak256(CreateX proxy initcode)), 1)"
+    },
+    "kitchen": {
+      "address": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "saltName": "Kitchen",
+      "rawSalt": "0x6ab56944462222a2405ffb87d01a29e37890abc3004b69746368656e00000002",
+      "guardedSalt": "0xb8d1641d5eba3797376adb85f5e4fd7049660a39bb1ecf9825588e60f4b4c324",
+      "derivation": "CREATE(CREATE2(factory, guardedSalt, keccak256(CreateX proxy initcode)), 1)",
+      "proxyKind": "uups",
+      "generation": 2,
+      "note": "Stable UUPS Kitchen. New Pots use CREATE3 under this proxy. Code changes do not move predictions or replace occupants. Existing Pots keep their bindings. Fixed/Shared Pots retain their mint-time Router."
+    },
+    "kitchenImplementation": {
+      "address": "0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c",
+      "addressing": "content",
+      "initCodeHash": "0x3ab58d69e902c66e8698ce8442c168664d41e601318710703523e1c497656b79",
+      "rawSalt": "0x6ab56944462222a2405ffb87d01a29e37890abc300003ab58d69e902c66e8698",
+      "guardedSalt": "0x9e5e1dc2feb48c1a6c48cebdc0c2de7a4428920294e31995dc81c686182b9d89",
+      "derivation": "CREATE(CREATE2(factory, guardedSalt, keccak256(CreateX proxy initcode)), 1)"
+    }
+  },
+  "pot": {
+    "scheme": "create3",
+    "deployer": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+    "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
+    "potProfileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167",
+    "fixedRouter": "0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6",
+    "saltFormula": "keccak256(abi.encode(owner, salt)) or keccak256(abi.encode(owner, salt, true)) for fixed/Shared",
+    "derivation": "CREATE(CREATE2(kitchen, gateSalt, potProxyInitCodeHash), 1)"
+  }
+}

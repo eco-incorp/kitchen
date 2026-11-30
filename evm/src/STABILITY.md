@@ -22,10 +22,14 @@ release built from this tree therefore has new identities:
   `deployPot` or `deploySharedPot` for a Pot minted under the old profile reverts
   `OccupiedPotMismatch` instead of returning it, because that Pot's runtime no longer hashes to the
   embedded template. The Pot itself, its address and its Router are unchanged.
-- **KitchenProxy.** Its runtime differs from the proxies already installed, whose address and
-  state upgrades preserve. Deployment refuses a different runtime at an occupied address, so a
-  release built from this tree cannot be installed over an existing proxy until that check accepts
-  the installed proxy.
+- **KitchenProxy.** Its build differs from the proxies already installed, whose fixed address,
+  bytecode and state upgrades preserve; no new proxy is deployed. Deployment and explorer
+  verification check an installed proxy against the `kitchen-evm-v1.5.0` build pinned in
+  `.github/evm-installed-proxy.json`, byte for byte, while the Router, Kitchen implementation and Pot
+  follow the selected release. Such a release refuses to deploy a proxy where none is installed.
+- **Explorer license type.** Each contract is submitted with the type its own SPDX line names: MIT (3)
+  for the historical MIT sources, including the installed KitchenProxy, and No License (1) for
+  `LicenseRef-Eco-Proprietary-1.1`, because Etherscan has no proprietary type.
 - **Solidity imports.** `IUniswapV4.sol` no longer declares `IUniversalRouter` or `V4Commands`.
   Source that imports either name from it no longer compiles. Nothing in this tree used them, no
   published ABI contains them, and its other declarations are unchanged.

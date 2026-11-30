@@ -26,6 +26,21 @@ deployment record against the release addresses. It checks Router, Kitchen imple
 KitchenProxy, and Pot against tagged Kitchen source and public creation data. The proxy's
 constructor arguments come from its original deployment, not its current implementation slot.
 
+Each chain with a `kitchen-evm-v1.5.0` deployment record runs the KitchenProxy that release builds;
+its deployment checked the installed runtime byte for byte, and no new proxy is deployed. When a
+selected release builds a different KitchenProxy, both workflows check the installed
+proxy against that pinned release instead: `.github/evm-installed-proxy.json` names its version,
+source commit, `abis.json` digest and the hashes of its creation and runtime bytecode. Deployment
+downloads that release through the same checked release path and requires the installed runtime
+byte for byte; it refuses to create a proxy from such a release. Explorer verification also checks
+out the pinned tag, rebuilds the proxy from it, and takes the constructor arguments from the
+proxy's original creation bytes. The Router, Kitchen implementation and Pot always follow the
+selected release. Any other release, source commit, digest or bytecode fails the run.
+
+The explorer license type follows the SPDX line in each submitted contract's own source:
+`MIT` submits MIT (3), and `LicenseRef-Eco-Proprietary-1.1` submits No License (1), because
+Etherscan offers no custom or proprietary type. Any other identifier stops the run.
+
 Leave `submit` off for a read-only preflight. It does not submit source or mutate deployment records.
 The release and its record must be in this repository; historical snapshots are not a substitute.
 For Etherscan V2, configure the repository secret `ETHERSCAN_API_KEY`.
