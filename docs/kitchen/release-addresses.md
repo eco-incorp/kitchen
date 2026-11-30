@@ -162,7 +162,8 @@ buffer closed, so the canonical account always holds a whole IDL. Only content t
 another program IDL is replaced: content it calls unrecognized is refused before anything is funded or
 signed. One `set_data` can grow the account by
 at most 10 KiB; a larger growth is refused before the scratch buffer is created or funded. A delegated
-IDL authority is removed. Before it initializes or replaces the canonical IDL or removes an authority,
+IDL authority is removed, and before a different IDL is written, because `set_data` keeps it; the account
+is then read again before the replacement. Before it initializes or replaces the canonical IDL or removes an authority,
 and before it reports any result, the job rechecks the release on GitHub and that the program still runs
 exactly the released executable under the same upgrade authority. A mismatch stops the run and nothing
 further is published; chunks already written stay in an unpublished buffer. A stopped run resumes from

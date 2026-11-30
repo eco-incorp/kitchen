@@ -5,8 +5,9 @@
 // and a scratch buffer at the program's "idl-scratch" seed. A first upload builds the canonical account in place: absent
 // -> allocate -> write each chunk that differs -> initialize. A canonical IDL that differs is never closed: the new one is
 // written to the scratch buffer and copied over with set_data, so the account always holds a whole IDL, then the
-// scratch buffer is closed. A delegated authority in the canonical header is removed, so only the upgrade authority can
-// change the IDL. Every step is checked on chain against the state it expects, and a stopped run resumes from what the
+// scratch buffer is closed. A delegated authority in the canonical header is removed, before any replacement starts
+// because set_data keeps it, so only the upgrade authority can change the IDL. Every step is checked on chain against
+// the state it expects, and a stopped run resumes from what the
 // chain holds.
 import { deflateSync, gunzipSync, inflateSync } from 'node:zlib';
 import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
@@ -130,6 +131,8 @@ export function nextStep(canonical, scratch, { program, authority, compressed, i
   // Checked before the scratch buffer is created or funded. shortcut: one set_data grows the account by at most 10 KiB;
   // add extend steps if a compressed IDL ever grows that much.
   if (HEADER_LEN + compressed.length - canonical.size > MAX_GROWTH) throw new Error('Release IDL grows the canonical account by more than 10 KiB');
+  // set_data keeps a delegated authority, so it is removed first; the next finalized read reclassifies the account.
+  if (canonical.authority !== null) return { step: 'remove-authority' };
   if (scratch.kind === 'absent') return { step: 'allocate', target: 'scratch' };
   if (scratch.kind !== 'buffer') throw new Error(`IDL scratch account: ${scratch.reason ?? 'not a buffer'}`);
   return bufferProgress('scratch', scratch, program, authority, compressed, { step: 'set-data' });

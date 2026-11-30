@@ -555,13 +555,15 @@ function evaluate(expression, context) {
 }
 
 // Runs the three jobs in dependency order. `outcome` is what a job that starts ends as (default success); the preflight's
-// first step fails a submit on another cluster, as the refusal step does. A cancelled job cancels the run.
-function runVerifyWorkflow(jobs, { inputs, outcome = {}, ref = 'refs/heads/main' }) {
+// first step fails a submit on another cluster, as the refusal step does. A cancelled job cancels the run, and
+// `cancelBefore` cancels it after the jobs before that one finished, before that job's condition is evaluated.
+function runVerifyWorkflow(jobs, { inputs, outcome = {}, ref = 'refs/heads/main', cancelBefore }) {
   const github = { repository: 'eco-incorp/kitchen', event_name: 'workflow_dispatch', ref,
     event: { repository: { default_branch: 'main', private: false } } };
   const needs = {};
   let cancelled = false;
   for (const name of ['preflight', 'upload-idl', 'submit']) {
+    if (name === cancelBefore) cancelled = true;
     const required = [jobs[name].needs ?? []].flat();
     const status = {
       success: () => !cancelled && required.every(need => needs[need].result === 'success'),
@@ -584,8 +586,8 @@ test('Verify SVM Kitchen starts each write only after the jobs it depends on suc
   const { jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
   assert.deepEqual(jobs['upload-idl'].needs, 'preflight');
   assert.deepEqual(jobs.submit.needs, ['preflight', 'upload-idl']);
-  const run = (inputs, outcome, ref) => runVerifyWorkflow(jobs, { inputs: { submit: false, upload_idl: false,
-    cluster: 'solana-mainnet', ...inputs }, outcome, ref });
+  const run = (inputs, outcome, ref, cancelBefore) => runVerifyWorkflow(jobs, { inputs: { submit: false, upload_idl: false,
+    cluster: 'solana-mainnet', ...inputs }, outcome, ref, cancelBefore });
   const ran = (preflight, upload, submit) => ({ preflight, 'upload-idl': upload, submit });
 
   // Default: read-only on every cluster.
@@ -616,6 +618,11 @@ test('Verify SVM Kitchen starts each write only after the jobs it depends on suc
     assert.deepEqual(run({ ...both, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
     assert.deepEqual(run({ submit: true, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
   }
+  // A run cancelled after its prerequisite jobs succeeded, before a write has started, starts no write.
+  assert.deepEqual(run(both, {}, undefined, 'upload-idl'), ran('success', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, {}, undefined, 'submit'), ran('success', 'success', 'skipped'));
+  assert.deepEqual(run({ submit: true }, {}, undefined, 'submit'), ran('success', 'skipped', 'skipped'));
+  assert.deepEqual(run({ upload_idl: true }, {}, undefined, 'upload-idl'), ran('skipped', 'skipped', 'skipped'));
 
   // Off the default branch nothing starts.
   for (const inputs of [{}, { upload_idl: true }, both]) {

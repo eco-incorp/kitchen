@@ -61,6 +61,8 @@ async function chain() {
       program.toBuffer().copy(header, 1);
       header[65] = 1;
       header[66] = 1;
+      // set_data replaces the data and header values but keeps the account's authority, as the upstream processor does.
+      if (code === 3) account.data.copy(header, 33, 33, 65);
       (code === 1 ? ix.data.subarray(1, 17) : account.data.subarray(67, 83)).copy(header, 67);
       ix.data.subarray(code === 1 ? 17 : 1).copy(header, 83);
       header.writeUInt32LE(written.length, 87);
@@ -306,7 +308,8 @@ test('canonical content the read-only report calls unrecognized is never overwri
     return { owner: PROGRAM_METADATA, data, lamports: 1_000 + data.length };
   };
   for (const account of [holding(compress(Buffer.from('{"a":1}'))), holding(compress(Buffer.from('not json'))),
-    holding(Buffer.from('x'), [9, 0, 1, 0]), holding(Buffer.from('truncated zlib'))]) {
+    holding(Buffer.from('x'), [9, 0, 1, 0]), holding(Buffer.from('truncated zlib')),
+    holding(compress(Buffer.from('{"a":1}')), [1, 2, 1, 0], other)]) {
     const state = await chain();
     state.put(canonical, account);
     const before = Buffer.from(account.data);
@@ -317,12 +320,22 @@ test('canonical content the read-only report calls unrecognized is never overwri
     assert.equal(state.scratch(), undefined);
   }
 
-  // Another program IDL, even under a delegated authority, is still replaced through the scratch buffer.
+  // Another program IDL under a delegated authority: the delegate is removed first, then the account is read again and
+  // replaced through the scratch buffer. set_data keeps an authority, so it must already be gone.
   const state = await chain();
   state.put(canonical, holding(compress(idlOf('older')), [1, 2, 1, 0], other));
-  assert.equal(await uploadIdl(state.options(idl)), 'uploaded');
-  assert.equal(state.sent[0], 'allocate scratch');
+  const send = state.options(idl).send;
+  const options = state.options(idl, { send: async ixs => {
+    if (ixs.some(ix => ix.programId.equals(PROGRAM_METADATA) && ix.data[0] === 3)) {
+      assert.ok(state.canonical().data.subarray(33, 65).every(byte => byte === 0), 'delegate removed before set_data');
+    }
+    return send(ixs);
+  } });
+  assert.equal(await uploadIdl(options), 'uploaded');
+  assert.deepEqual(state.sent.slice(0, 3), ['recheck', 'remove-authority', 'allocate scratch']);
+  assert.ok(state.sent.indexOf('set-data') > state.sent.indexOf('remove-authority'));
   assert.deepEqual(stored(state.canonical()), idl);
+  assert.ok(state.canonical().data.subarray(33, 65).every(byte => byte === 0));
   assert.equal(state.scratch(), undefined);
 });
 
