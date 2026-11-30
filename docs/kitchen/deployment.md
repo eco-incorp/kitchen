@@ -80,7 +80,7 @@ Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHu
 | `ALCHEMY_API_KEY` | Repository | Alchemy-backed RPC reads, including the `main`-only Router archive check; not needed for public Solana testnet |
 | `ETHERSCAN_API_KEY` | Repository | Etherscan lookup and submission; not needed for Blockscout |
 | `EVM_DEPLOYER_PRIVATE_KEY` | `release-deploy` only | EVM deploy, fee apply, and HyperCore activation |
-| `SOLANA_DEPLOYER_PRIVATE_KEY` | `release-deploy` only | Solana deployment or fee change by the confirmed upgrade authority |
+| `SOLANA_DEPLOYER_PRIVATE_KEY` | `release-deploy` only | Solana deployment, fee change or explorer verification PDA by the confirmed upgrade authority |
 | `SOLANA_KITCHEN_PROGRAM_KEYPAIR` | `release-deploy` only | Initial Solana deployment for the released program ID |
 
 These workflows read no repository variable. Do not define chain signing keys at repository or organization scope. Read-only jobs do not use an environment. Both deploy and both manual compatibility callers pass only the named `ALCHEMY_API_KEY` to the reusable preflight. No PR CI job receives a provider key or signer.

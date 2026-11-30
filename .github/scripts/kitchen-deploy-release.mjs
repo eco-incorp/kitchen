@@ -160,6 +160,15 @@ export function prepareDeployRelease(pkg, ver, dir, request = gh) {
   return checkedDeployRelease(pkg, ver, dir);
 }
 
+// Reads a deployment record attached to the exact release, checked against GitHub's asset digest.
+export function downloadDeploymentRecord(pkg, ver, dir, recordName, request = gh) {
+  const { id, digest } = requiredInput(assertRemoteRelease(pkg, ver, dir, request), recordName);
+  const bytes = download(id, request);
+  checkedDigest(recordName, bytes, digest);
+  writeFileSync(join(dir, recordName), bytes, { flag: 'wx' });
+  return bytes;
+}
+
 export function assertDeploymentRecordSlot(pkg, ver, dir, expectedBinding, recordName, expectedRecordBytes) {
   if (!/^deployment-kitchen-[a-z0-9]+-(?:mainnet|testnet|devnet)\.json$/.test(recordName)) {
     throw new Error('Invalid Kitchen deployment record name');

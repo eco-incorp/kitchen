@@ -13,6 +13,7 @@ const workflows = [
   ['update-kitchen-fee', 'apply', 'apply', true],
   ['activate-hypercore', 'activate', 'activate', true],
   ['verify-kitchen-evm', 'submit', 'submit', false],
+  ['verify-kitchen-svm', 'submit', 'submit', true],
 ];
 const readOnly = { contents: 'read' };
 const signingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR)\b/;
