@@ -1,5 +1,6 @@
 {
   "name": "kitchen-workflow-tools",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "devDependencies": {
     "@msgpack/msgpack": "3.1.3",

@@ -1,4 +1,3 @@
-```
 Eco, Inc. Proprietary License 1.1
 License text copyright (c) 2026 Eco, Inc., All Rights Reserved.
 -----------------------------------------------------------------------------
@@ -184,4 +183,3 @@ Annex A: Core Components in Published Packages
    svm/engine-mainnet.so, svm/kitchen.so, V12RuntimeBytecode.json, and the
    bytecode (but not the ABI) in Router.json, V12Kitchen.json,
    V12KitchenProxy.json, V12Pot.json, and V12QuoteRouter.json.
-```

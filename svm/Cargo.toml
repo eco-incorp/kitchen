@@ -2,6 +2,9 @@
 members = ["programs/*"]
 resolver = "2"
 
+[workspace.package]
+license-file = "../LICENSE.md"
+
 [workspace.dependencies]
 solana-program = "4"
 
