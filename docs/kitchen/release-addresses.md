@@ -72,7 +72,7 @@ counts as verified only when the upgrade authority's single entry is marked veri
 and names this repository, the release commit, and the executable hash as both the on-chain and the built
 hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry has a
 `signer` that is neither a public key nor null (historical rows), lacks a string `on_chain_hash`,
-`executable_hash`, `repo_url` or `commit` (rows without one report `"None"`) or a boolean `is_verified`, or
+`executable_hash`, `repo_url` or `commit` (rows without one report `"None"`) or a boolean `is_verified` or `is_closed`, or
 the authority has more than one entry.
 
 Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster or while

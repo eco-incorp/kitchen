@@ -25,8 +25,8 @@ export const PDA_WRITE = {
 export const BUILD_PARAMS_ACCOUNT = createHash('sha256').update('account:BuildParams').digest().subarray(0, 8);
 // The /status-all entry fields this check reads; others are ignored. Rows without a commit report the string "None".
 // `signer` is a base58 key, or null on historical rows, which never count for the upgrade authority.
-const STATUS_FIELDS = { is_verified: 'boolean', on_chain_hash: 'string', executable_hash: 'string', repo_url: 'string',
-  commit: 'string' };
+const STATUS_FIELDS = { is_verified: 'boolean', is_closed: 'boolean', on_chain_hash: 'string', executable_hash: 'string',
+  repo_url: 'string', commit: 'string' };
 function validSigner(signer) {
   if (signer === null) return true;
   try { return typeof signer === 'string' && new PublicKey(signer).toBase58() === signer; } catch { return false; }
@@ -104,8 +104,7 @@ export const verificationBinding = ({ releaseBinding, recordPin, recordBytes, cl
 // exact build, explicitly not closed, counts. A malformed entry or a duplicate authority row leaves the state unknown.
 export function explorerState(entries, { authority, commit, executableHash }) {
   if (entries.some(entry => entry === null || typeof entry !== 'object' || !validSigner(entry.signer)
-      || Object.entries(STATUS_FIELDS).some(([field, type]) => typeof entry[field] !== type)
-      || ('is_closed' in entry && typeof entry.is_closed !== 'boolean'))) {
+      || Object.entries(STATUS_FIELDS).some(([field, type]) => typeof entry[field] !== type))) {
     throw new Error('OtterSec status unavailable (malformed entry)');
   }
   const mine = entries.filter(entry => entry.signer === authority);

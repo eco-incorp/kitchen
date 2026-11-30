@@ -152,6 +152,7 @@ test('submits once, reuses an exact PDA on retry, rechecks before signing and qu
   for (const [failure, error, calls] of [
     [{ statuses: [new Error('OtterSec status unavailable (HTTP 503)')] }, /unavailable/, ['status']],
     [{ statuses: [[verified[0], verified[0]]] }, /several entries/, ['status']],
+    [{ statuses: [[{ ...verified[0], is_closed: undefined }]] }, /malformed entry/, ['status']],
     [{ statuses: [[]], pda: stale }, /single otter-verify PDA write/, ['status', 'pda', 'export']],
     [{ statuses: [[]], pda: await buildAccount({ signer: Keypair.generate().publicKey }) }, /does not belong/, ['status', 'pda']],
     [{ statuses: [[]], pda: await buildAccount({ owner: SystemProgram.programId }) }, /not owned/, ['status', 'pda']],
@@ -185,13 +186,14 @@ test('reports confirmed only for one well-formed authority entry binding reposit
     assert.equal(explorerState([{ ...entry, ...change }], target), 'other-build');
   }
   const { is_closed: _closed, ...unknownClosure } = entry;
-  for (const entries of [[{ ...entry, is_verified: false }], [{ ...entry, is_closed: true }], [unknownClosure], [other],
+  for (const entries of [[{ ...entry, is_verified: false }], [{ ...entry, is_closed: true }], [other],
     [historical], [{ ...historical, commit }], []]) {
     assert.equal(explorerState(entries, target), 'unverified');
   }
   for (const entries of [[null], ['row'], [{ ...entry, is_verified: 'true' }], [{ ...entry, commit: null }],
     [{ ...entry, executable_hash: undefined }], [{ ...other, signer: 7 }, entry], [{ ...other, signer: '' }, entry],
-    [{ ...other, signer: 'not-a-key' }, entry], [{ ...other, signer: undefined }, entry], [{ ...entry, is_closed: 'false' }]]) {
+    [{ ...other, signer: 'not-a-key' }, entry], [{ ...other, signer: undefined }, entry], [{ ...entry, is_closed: 'false' }],
+    [unknownClosure], [{ ...historical, is_closed: undefined }, entry]]) {
     assert.throws(() => explorerState(entries, target), /malformed entry/);
   }
   assert.throws(() => explorerState([entry, { ...entry, commit: 'None' }], target), /several entries/);
