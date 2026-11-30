@@ -1,0 +1,178 @@
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { inflateSync } = require('node:zlib');
+const { test } = require('node:test');
+const { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram } = require('@solana/web3.js');
+
+const idlModule = import('../.github/scripts/svm-kitchen-idl.mjs');
+const program = Keypair.fromSeed(Buffer.alloc(32, 1)).publicKey;
+const programData = Keypair.fromSeed(Buffer.alloc(32, 2)).publicKey;
+const authority = Keypair.fromSeed(Buffer.alloc(32, 3)).publicKey;
+const other = Keypair.fromSeed(Buffer.alloc(32, 4)).publicKey;
+// An IDL that compresses to several write chunks.
+const idlOf = label => Buffer.from(JSON.stringify({ address: program.toBase58(), label, docs: Array.from({ length: 120 },
+  (_, i) => createHash('sha256').update(`${label}${i}`).digest('hex')) }));
+
+// A stand-in for the Program Metadata program's account effects, checking each instruction's account layout.
+async function chain() {
+  const { HEADER_LEN, PROGRAM_METADATA, idlAddress } = await idlModule;
+  const accounts = new Map();
+  const get = key => accounts.get(key.toBase58());
+  const put = (key, account) => accounts.set(key.toBase58(), account);
+  const apply = ix => {
+    if (ix.programId.equals(ComputeBudgetProgram.programId)) return;
+    if (ix.programId.equals(SystemProgram.programId)) {
+      const to = ix.keys[1].pubkey;
+      put(to, { owner: SystemProgram.programId, data: Buffer.alloc(0), lamports: 0, ...get(to) });
+      get(to).lamports += Number(ix.data.readBigUInt64LE(4));
+      return;
+    }
+    assert.ok(ix.programId.equals(PROGRAM_METADATA));
+    const [target, signer] = ix.keys;
+    assert.ok(signer.pubkey.equals(authority) && signer.isSigner && target.isWritable);
+    const code = ix.data[0];
+    if (code !== 0) {
+      const at = code === 3 ? 3 : 2;
+      assert.ok(ix.keys[at].pubkey.equals(program) && ix.keys[at + 1].pubkey.equals(programData));
+    }
+    const account = get(target.pubkey);
+    if (code === 7) {
+      assert.equal(account?.data.length ?? 0, 0);
+      const data = Buffer.alloc(HEADER_LEN);
+      data[0] = 1;
+      program.toBuffer().copy(data, 1);
+      authority.toBuffer().copy(data, 33);
+      data[65] = 1;
+      ix.data.copy(data, 66, 1, 17);
+      put(target.pubkey, { owner: PROGRAM_METADATA, data, lamports: account?.lamports ?? 0 });
+    } else if (code === 0) {
+      assert.ok(ix.keys[2].pubkey.equals(PROGRAM_METADATA));
+      const offset = HEADER_LEN + ix.data.readUInt32LE(1);
+      const chunk = ix.data.subarray(5);
+      const data = Buffer.alloc(Math.max(account.data.length, offset + chunk.length));
+      account.data.copy(data);
+      chunk.copy(data, offset);
+      account.data = data;
+    } else if (code === 1 || code === 3) {
+      const source = code === 1 ? account : get(ix.keys[2].pubkey);
+      const written = source.data.subarray(HEADER_LEN);
+      const header = Buffer.alloc(HEADER_LEN);
+      header[0] = 2;
+      program.toBuffer().copy(header, 1);
+      header[65] = 1;
+      header[66] = 1;
+      (code === 1 ? ix.data.subarray(1, 17) : account.data.subarray(67, 83)).copy(header, 67);
+      ix.data.subarray(code === 1 ? 17 : 1).copy(header, 83);
+      header.writeUInt32LE(written.length, 87);
+      account.data = Buffer.concat([header, written]);
+    } else if (code === 2) {
+      account.data.fill(0, 33, 65);
+    } else if (code === 6) {
+      assert.ok(ix.keys.at(-1).pubkey.equals(authority) && ix.keys.at(-1).isWritable);
+      accounts.delete(target.pubkey.toBase58());
+    } else {
+      assert.fail(`unexpected instruction ${code}`);
+    }
+  };
+  const sent = [];
+  return {
+    accounts, put, sent, canonical: () => get(idlAddress(program, 'canonical')),
+    scratch: () => get(idlAddress(program, 'scratch')),
+    options: (idl, overrides = {}) => ({ program, programData, authority, idl, log: line => sent.push(line.split(':')[0]),
+      read: async keys => keys.map(get).map(account => account && { ...account, data: Buffer.from(account.data) }),
+      rent: async size => 1_000 + size, send: async ixs => { ixs.forEach(apply); return 'sig'; }, pause: async () => {},
+      ...overrides }),
+  };
+}
+
+const stored = account => inflateSync(account.data.subarray(96, 96 + account.data.readUInt32LE(87)));
+
+test('a first upload builds the canonical IDL in place, funded once, and a rerun sends nothing', async () => {
+  const { uploadIdl, WRITE_CHUNK, compress } = await idlModule;
+  const fake = await chain();
+  const idl = idlOf('first');
+  const chunks = Math.ceil(compress(idl).length / WRITE_CHUNK);
+  assert.ok(chunks > 2);
+  assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
+  assert.deepEqual(fake.sent, ['allocate canonical', ...Array.from({ length: chunks }, (_, i) =>
+    `write canonical ${i * WRITE_CHUNK}..${Math.min((i + 1) * WRITE_CHUNK, compress(idl).length)}`), 'initialize']);
+  assert.deepEqual(stored(fake.canonical()), idl);
+  assert.equal(fake.canonical().data.subarray(33, 65).every(byte => byte === 0), true);
+  assert.equal(fake.canonical().lamports, 1_000 + 96 + compress(idl).length);
+
+  fake.sent.length = 0;
+  assert.equal(await uploadIdl(fake.options(idl)), 'unchanged');
+  assert.deepEqual(fake.sent, []);
+});
+
+test('an interrupted upload resumes with the chunks the chain still lacks', async () => {
+  const { uploadIdl } = await idlModule;
+  const fake = await chain();
+  const idl = idlOf('resume');
+  let budget = 3;
+  const flaky = fake.options(idl);
+  const send = flaky.send;
+  await assert.rejects(uploadIdl({ ...flaky, send: async ixs => {
+    if (budget-- <= 0) throw new Error('blockhash expired');
+    return send(ixs);
+  } }), /5 IDL transactions in a row failed; rerun/);
+  assert.deepEqual(fake.sent, ['allocate canonical', 'write canonical 0..900', 'write canonical 900..1800']);
+
+  fake.sent.length = 0;
+  assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
+  assert.equal(fake.sent[0], 'write canonical 1800..2700');
+  assert.ok(!fake.sent.includes('allocate canonical'));
+  assert.deepEqual(stored(fake.canonical()), idl);
+});
+
+test('a changed IDL is written to scratch, copied over and the scratch buffer closed', async () => {
+  const { uploadIdl } = await idlModule;
+  const fake = await chain();
+  await uploadIdl(fake.options(idlOf('old')));
+  fake.sent.length = 0;
+  const next = idlOf('new');
+  assert.equal(await uploadIdl(fake.options(next)), 'uploaded');
+  assert.equal(fake.sent[0], 'allocate scratch');
+  assert.ok(fake.sent.every(step => !step.includes('canonical')));
+  assert.deepEqual(fake.sent.slice(-2), ['set-data', 'close scratch']);
+  assert.deepEqual(stored(fake.canonical()), next);
+  assert.equal(fake.scratch(), undefined);
+});
+
+test('a delegated authority is removed, and states only a human should resolve refuse before signing', async () => {
+  const { uploadIdl, PROGRAM_METADATA, idlAddress } = await idlModule;
+  const idl = idlOf('state');
+  const fake = await chain();
+  await uploadIdl(fake.options(idl));
+  other.toBuffer().copy(fake.canonical().data, 33);
+  fake.sent.length = 0;
+  assert.equal(await uploadIdl(fake.options(idl)), 'uploaded');
+  assert.deepEqual(fake.sent, ['remove-authority']);
+
+  const refused = async (setup, message) => {
+    const state = await chain();
+    setup(state);
+    await assert.rejects(uploadIdl(state.options(idl, { send: async () => assert.fail('signed') })), message);
+  };
+  const canonical = idlAddress(program, 'canonical');
+  await refused(state => state.put(canonical, { owner: other, data: Buffer.alloc(0), lamports: 1 }), /owned by/);
+  await refused(state => {
+    const data = Buffer.alloc(96);
+    data[0] = 1;
+    program.toBuffer().copy(data, 1);
+    other.toBuffer().copy(data, 33);
+    data[65] = 1;
+    data.write('idl', 66);
+    state.put(canonical, { owner: PROGRAM_METADATA, data, lamports: 1 });
+  }, /held by/);
+  await refused(state => {
+    const data = Buffer.concat([Buffer.alloc(96), Buffer.from('x')]);
+    data[0] = 2;
+    program.toBuffer().copy(data, 1);
+    data[66] = 1;
+    data.write('idl', 67);
+    Buffer.from([1, 0, 1, 0]).copy(data, 83);
+    data.writeUInt32LE(1, 87);
+    state.put(canonical, { owner: PROGRAM_METADATA, data, lamports: 1 });
+  }, /immutable/);
+});

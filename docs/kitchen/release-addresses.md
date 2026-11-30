@@ -113,6 +113,24 @@ finalizes, read the PDA back with `solana-verify get-program-pda -u https://api.
 commit, arguments and the deployed slot, then run `solana-verify remote submit-job -u
 https://api.mainnet-beta.solana.com --program-id <Kitchen program ID> --uploader <multisig vault>`.
 
+### On-chain IDL
+
+Set `upload_idl` to true to publish the release's `kitchen-idl.json` as the program's canonical Program
+Metadata account (program `ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S`, seed `idl`), where Anchor 1.x
+clients and explorers read it. It works on any cluster and while the repository is private, and it needs
+no deployment record, so an IDL-only run skips the preflight. After `release-deploy` approval, the
+`upload-idl` job checks every downloaded release asset against its GitHub digest and the IDL's address
+against the release and executable. It then requires the finalized ProgramData to hold exactly the
+released executable and `SOLANA_DEPLOYER_PRIVATE_KEY` to be its current upgrade authority, and rechecks
+the release on GitHub before the first signature.
+
+The upload rereads both IDL accounts before every finalized transaction and stops on any account it
+does not own. A first upload allocates the canonical account, writes each zlib-compressed chunk and
+initializes it. A different IDL is written to the `idl-scratch` buffer, copied over with `set_data` and the
+buffer closed, so the canonical account always holds a whole IDL. A delegated IDL authority is removed. A
+stopped run resumes from what the chain holds, and a run that finds the release IDL already in place
+sends nothing. With `submit` also set, the explorer submission waits for the upload.
+
 ## Recover a package mirror
 
 If the GitHub Release was published but the npm mirror failed, the release workflow does not replay promotion. Reconcile the exact package version and `release-<version>` tag using the approved release manifest, digests and license. If the npm version is missing, only the package owner may publish the verified mirror with separate approval. Never move or delete the existing Git tag to retry.

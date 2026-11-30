@@ -15,6 +15,10 @@ on:
           - solana-devnet
           - solana-testnet
         required: true
+      upload_idl:
+        description: Upload the release IDL to the program's canonical on-chain IDL account (any cluster; needs no deployment record)
+        type: boolean
+        default: false
       submit:
         description: After preflight, write the verification PDA and queue OtterSec verification (mainnet, public repository)
         type: boolean
@@ -32,7 +36,8 @@ jobs:
           echo "Run this verification from eco-incorp/kitchen on the main default branch" >&2
           exit 1
   preflight:
-    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    # An IDL-only run skips the record-based preflight: the upload does its own checks and needs no deployment record.
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.submit || !inputs.upload_idl)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -129,9 +134,42 @@ jobs:
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: node .github/scripts/svm-verify-kitchen.mjs preflight
 
+  # Writes the released kitchen-idl.json to the program's canonical Program Metadata account. Independent of the
+  # preflight: before signing it checks the release digests, that the finalized ProgramData holds exactly the released
+  # executable, and that the signing key is the program's current upgrade authority.
+  upload-idl:
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.upload_idl == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    env: *verify-env
+    defaults: *verify-defaults
+    steps:
+      - *checkout
+      - *setup-node
+      - name: Verify protected write approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - *install
+      - name: Upload the release IDL and read it back
+        env:
+          # Read-only contents scope: the release download and its recheck immediately before signing.
+          GH_TOKEN: ${{ github.token }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
+        run: node .github/scripts/svm-verify-kitchen.mjs idl
+
   submit:
-    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true && inputs.cluster == 'solana-mainnet' && github.event.repository.private == false
-    needs: preflight
+    # With upload_idl also set, the explorer submission waits for the IDL upload to succeed.
+    if: always() && needs.preflight.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.upload-idl.result) && github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true && inputs.cluster == 'solana-mainnet' && github.event.repository.private == false
+    needs: [preflight, upload-idl]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: release-deploy

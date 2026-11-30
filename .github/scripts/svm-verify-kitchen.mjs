@@ -11,7 +11,8 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } from './kitchen-deploy-release.mjs';
 import { json, KITCHEN_REPO, sha256, version as releaseVersion } from './release-artifacts.mjs';
 import { classifyDeployment, installedLoaderSignature, protectedKey, releasedArtifact } from './svm-kitchen-deploy.mjs';
-import { feeAccounts, uint } from './svm-kitchen-instructions.mjs';
+import { idlAddress, uploadIdl } from './svm-kitchen-idl.mjs';
+import { feeAccounts, LOADER, uint } from './svm-kitchen-instructions.mjs';
 
 export const SOLANA_VERIFY = '0.5.2';
 export const REPO_URL = `https://github.com/${KITCHEN_REPO}`;
@@ -274,6 +275,22 @@ function report(line) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`);
 }
 
+// The current upgrade authority of a Kitchen whose finalized ProgramData holds exactly the released bytes. Needs no
+// deployment record: what an IDL upload must know is that this program runs the release and who may sign for it.
+export async function releasedInstall(connection, genesis, artifact) {
+  if (await connection.getGenesisHash() !== genesis) throw new Error('unexpected Solana cluster genesis');
+  const program = new PublicKey(artifact.idl.address);
+  const programData = PublicKey.findProgramAddressSync([program.toBuffer()], LOADER)[0];
+  const values = await connection.getMultipleAccountsInfo([program, programData], { commitment: 'finalized' });
+  const data = values[1]?.data;
+  if (!data || data.length < 45 || data[12] !== 1) throw new Error('Kitchen is not deployed with an upgrade authority');
+  const authority = new PublicKey(data.subarray(13, 45));
+  const state = classifyDeployment({ values: [...values, null], image: artifact.image, idl: artifact.idl,
+    accounts: { kitchen_program: program, program_data: programData }, authority });
+  if (state.state !== 'current') throw new Error(`Deployed Kitchen is not the released executable (${state.state})`);
+  return { program, programData, authority };
+}
+
 function inputs(env = process.env) {
   const version = releaseVersion(env.VERSION);
   const clusters = json(new URL('../chains.json', import.meta.url)).svm;
@@ -335,7 +352,25 @@ async function main(mode) {
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `binding=${result.binding}\n`);
     return;
   }
-  if (mode !== 'submit') throw new Error('expected prepare, preflight or submit');
+  if (mode === 'idl') {
+    const { addresses } = prepareDeployRelease('kitchen-svm', version, dir);
+    const artifact = releasedArtifact(dir, version, addresses.programs?.kitchen?.programId);
+    const connection = new Connection(rpcUrl(options.chain, process.env.ALCHEMY_API_KEY), 'finalized');
+    const { program, programData, authority } = await releasedInstall(connection, options.chain.genesis, artifact);
+    const signer = protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', authority);
+    // Right before the first signature: the release on GitHub is still the one downloaded.
+    assertRemoteRelease('kitchen-svm', version, dir);
+    const outcome = await uploadIdl({ program, programData, authority, idl: readFileSync(join(dir, 'kitchen-idl.json')),
+      read: accounts => connection.getMultipleAccountsInfo(accounts, { commitment: 'finalized' }),
+      rent: size => connection.getMinimumBalanceForRentExemption(size, 'finalized'),
+      send: instructions => sendAndConfirmTransaction(connection, new Transaction().add(...instructions), [signer],
+        { commitment: 'finalized' }),
+      log: report });
+    report(`${outcome === 'unchanged' ? 'Already holds' : 'Now holds'} the release kitchen-idl.json (${artifact.idlSha256}): ` +
+      `${cluster} canonical IDL ${idlAddress(program, 'canonical').toBase58()} for program ${program.toBase58()}`);
+    return;
+  }
+  if (mode !== 'submit') throw new Error('expected prepare, preflight, idl or submit');
 
   if (cluster !== MAINNET) throw new Error('Explorer verification is mainnet-only');
   if (!/^[0-9a-f]{64}$/.test(process.env.EXPECTED_VERIFICATION_BINDING ?? '')) throw new Error('EXPECTED_VERIFICATION_BINDING is required');
