@@ -242,15 +242,18 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   const loader = { programIdIndex: 3, accountKeyIndexes: [1, 2, 4, 4, 4, 4, 0], data: uint(3, 4) };
   const message = { compiledInstructions: [loader], isAccountSigner: index => index === 0,
     staticAccountKeys: [authority, accounts.program_data, accounts.kitchen_program, LOADER, SystemProgram.programId] };
-  const connection = (data, { cluster = genesis, signatureSlot = 55 } = {}) => ({
+  const connection = (data, { cluster = genesis, signatureSlot = 55, seen = true, statusError } = {}) => ({
     getGenesisHash: async () => cluster,
     getMultipleAccountsInfoAndContext: async () => ({ context: { slot: 90 }, value: [programAccount, data, null] }),
-    getSignatureStatuses: async () => ({ value: [{ slot: signatureSlot, err: null, confirmationStatus: 'finalized' }] }),
+    getSignatureStatuses: async () => {
+      if (statusError) throw statusError;
+      return { value: [seen ? { slot: signatureSlot, err: null, confirmationStatus: 'finalized' } : null] };
+    },
     getTransaction: async () => ({ slot: signatureSlot, meta: { err: null }, transaction: { message } }),
   });
   const record = { authority, accounts, slot: 55, maxLen: elf.length + 16, deploymentSignature: '1'.repeat(64) };
   const deployed = await deployedKitchen(connection(programData(elf)), genesis, artifact, record);
-  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(elf) });
+  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(elf), loaderSignature: 'confirmed' });
   await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))), genesis, artifact, record),
     /not the released executable \(upgrade\)/);
   await assert.rejects(deployedKitchen(connection(programData(elf, Keypair.generate().publicKey)), genesis, artifact, record),
@@ -260,6 +263,33 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   await assert.rejects(deployedKitchen(connection(programData(elf)), genesis, artifact, { ...record, maxLen: 1 }), /slot or capacity/);
   await assert.rejects(deployedKitchen(connection(programData(elf), { signatureSlot: 56 }), genesis, artifact, record),
     /exact finalized loader signature/);
+  // An endpoint without transaction history leaves the signature unconfirmed, never confirmed; the byte checks still
+  // apply, a transaction it does return must match, and an endpoint with history that lacks it fails.
+  assert.deepEqual(await deployedKitchen(connection(programData(elf), { seen: false }), genesis, artifact, record, false),
+    { slot: 90, programSlot: 55, executableHash: hash(elf), loaderSignature: 'unconfirmed' });
+  await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8])), { seen: false }), genesis,
+    artifact, record, false), /not the released executable/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { signatureSlot: 56 }), genesis, artifact, record, false),
+    /exact finalized loader signature/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { seen: false }), genesis, artifact, record),
+    /not freshly finalized/);
+  // Agave's documented history-unavailable error counts as no status, only where history is not expected. Any other
+  // error, and that error from an endpoint expected to keep history, fails.
+  const rpcError = code => Object.assign(new Error(`failed to get signature status: ${code}`), { code });
+  assert.equal((await deployedKitchen(connection(programData(elf), { statusError: rpcError(-32011) }), genesis, artifact, record,
+    false)).loaderSignature, 'unconfirmed');
+  for (const statusError of [rpcError(-32005), new Error('socket hang up')]) {
+    await assert.rejects(deployedKitchen(connection(programData(elf), { statusError }), genesis, artifact, record, false),
+      new RegExp(statusError.message));
+  }
+  await assert.rejects(deployedKitchen(connection(programData(elf), { statusError: rpcError(-32011) }), genesis, artifact, record),
+    /-32011/);
+  // One signature asked, so exactly one entry: an empty, longer or undefined reply is broken, not "unconfirmed".
+  const reply = value => ({ ...connection(programData(elf)), getSignatureStatuses: async () => ({ value }) });
+  for (const value of [[], [null, null], [undefined], undefined]) {
+    await assert.rejects(deployedKitchen(reply(value), genesis, artifact, record, false), /Malformed signature status reply/);
+  }
+  assert.equal((await deployedKitchen(reply([null]), genesis, artifact, record, false)).loaderSignature, 'unconfirmed');
 
   checkRebuilt(Buffer.from(elf), artifact);
   assert.throws(() => checkRebuilt(Buffer.concat([elf, Buffer.of(0)]), artifact), /differs from the released kitchen\.so/);
@@ -271,13 +301,115 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   }
 });
 
+test('the IDL upload signs only for a Kitchen holding exactly the released bytes, and needs no record', async () => {
+  const { installRecheck, releasedInstall } = await verifier;
+  const { feeAccounts, LOADER, uint } = await instructions;
+  const programDataKey = feeAccounts(idl, authority).program_data;
+  const programAccount = { owner: LOADER, executable: true, data: Buffer.concat([uint(2, 4), programDataKey.toBuffer()]) };
+  const programData = (bytes, signer = authority) => ({ owner: LOADER, executable: false, data: Buffer.concat([uint(3, 4),
+    uint(55, 8), signer ? Buffer.concat([Buffer.of(1), signer.toBuffer()]) : Buffer.alloc(33), bytes, Buffer.alloc(16)]) });
+  const connection = (values, cluster = genesis) => ({ getGenesisHash: async () => cluster,
+    getMultipleAccountsInfo: async (keys, options) => {
+      assert.deepEqual([keys, options], [[program, programDataKey], { commitment: 'finalized' }]);
+      return values;
+    } });
+  assert.deepEqual(await releasedInstall(connection([programAccount, programData(elf)]), genesis, artifact),
+    { program, programData: programDataKey, authority });
+  await assert.rejects(releasedInstall(connection([programAccount, programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))]),
+    genesis, artifact), /not the released executable \(upgrade\)/);
+  await assert.rejects(releasedInstall(connection([programAccount, programData(elf, null)]), genesis, artifact),
+    /not deployed with an upgrade authority/);
+  await assert.rejects(releasedInstall(connection([null, null]), genesis, artifact), /not deployed with an upgrade authority/);
+  await assert.rejects(releasedInstall(connection([programAccount, programData(elf)], 'other'), genesis, artifact), /genesis/);
+
+  // The recheck binds to the identity verified before the upload: the release, the exact executable and the authority.
+  const installed = await releasedInstall(connection([programAccount, programData(elf)]), genesis, artifact);
+  const recheck = (values, release = () => {}) => installRecheck(connection(values), genesis, artifact, installed, release)();
+  await recheck([programAccount, programData(elf)]);
+  await assert.rejects(recheck([programAccount, programData(elf, Keypair.generate().publicKey)]), /upgrade authority changed/);
+  await assert.rejects(recheck([programAccount, programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))]),
+    /not the released executable \(upgrade\)/);
+  await assert.rejects(recheck([programAccount, programData(elf)], () => { throw new Error('release asset changed'); }),
+    /release asset changed/);
+});
+
+test('only a read-only testnet preflight falls back once to a same-genesis endpoint without history', async () => {
+  const { clusterConnection, TESTNET_FALLBACK_RPC } = await verifier;
+  const chains = JSON.parse(readFileSync(join(root, '.github/chains.json'), 'utf8')).svm;
+  const calls = [];
+  const connect = answers => url => {
+    calls.push(url);
+    return { getGenesisHash: async () => { if (answers[url] instanceof Error) throw answers[url]; return answers[url]; } };
+  };
+  const route = async (cluster, answers, readOnly = true) => {
+    calls.length = 0;
+    const { endpoint, history } = await clusterConnection({ cluster, chain: chains[cluster] },
+      { readOnly, connect: connect(answers), apiKey: 'key' });
+    return { endpoint, history, calls: [...calls] };
+  };
+  for (const cluster of ['solana-mainnet', 'solana-devnet']) {
+    assert.deepEqual(await route(cluster, {}),
+      { endpoint: 'Alchemy', history: true, calls: [`https://${chains[cluster].alchemy}.g.alchemy.com/v2/key`] });
+  }
+  const { publicRpc: official, genesis: testnet } = chains['solana-testnet'];
+  const down = new Error('503 Service Unavailable');
+  assert.deepEqual(await route('solana-testnet', { [official]: testnet }), { endpoint: official, history: true, calls: [official] });
+  assert.deepEqual(await route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: testnet }),
+    { endpoint: TESTNET_FALLBACK_RPC, history: false, calls: [official, TESTNET_FALLBACK_RPC] });
+  // Anything that may sign keeps the configured provider: no probe and no fallback, even with it down.
+  assert.deepEqual(await route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: testnet }, false),
+    { endpoint: official, history: true, calls: [official] });
+  // Another cluster's genesis is an identity failure, never skipped; with both endpoints down the run fails.
+  await assert.rejects(route('solana-testnet', { [official]: genesis }), /does not serve solana-testnet: unexpected genesis/);
+  await assert.rejects(route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: genesis }), /does not serve/);
+  await assert.rejects(route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: down }),
+    /No solana-testnet RPC answered: .*503.*503/);
+});
+
+test('each cluster reports its own explorer registry, and an unreachable one is unknown, not unverified', async () => {
+  const { explorerReport, REPO_URL } = await verifier;
+  const id = program.toBase58();
+  const target = { authority: authority.toBase58(), commit, executableHash: 'e'.repeat(64) };
+  const entry = { signer: target.authority, is_verified: true, is_closed: false, on_chain_hash: target.executableHash,
+    executable_hash: target.executableHash, repo_url: REPO_URL, commit };
+  const requested = [];
+  const answer = body => async url => {
+    requested.push(url);
+    return { status: 200, json: async () => body };
+  };
+  assert.equal(await explorerReport('solana-mainnet', id, target, answer([entry])), 'OtterSec reports this exact build verified');
+  assert.equal(await explorerReport('solana-devnet', id, target, answer([])), 'Not explorer-verified on solana-devnet for this exact build');
+  assert.deepEqual(requested, [`https://verify.osec.io/status-all/${id}`, `https://verify-devnet.osec.io/status-all/${id}`]);
+  assert.equal(await explorerReport('solana-devnet', id, target, async () => { throw new TypeError('fetch failed'); }),
+    'Explorer state unknown (OtterSec\'s solana-devnet registry): fetch failed');
+  assert.match(await explorerReport('solana-testnet', id, target, async () => assert.fail('requested')),
+    /^Explorer: no hosted verified-build registry for solana-testnet/);
+});
+
+test('an old or unknown snapshot time is flagged as possibly stalled, on any cluster', async () => {
+  const { snapshotTime } = await verifier;
+  const now = Date.parse('2026-11-30T17:30:00Z');
+  const at = time => ({ getBlockTime: async slot => {
+    assert.equal(slot, 470864758);
+    if (time instanceof Error) throw time;
+    return time;
+  } });
+  assert.deepEqual(await snapshotTime(at(now / 1000 - 60), 470864758, now), { readAt: '2026-11-30T17:29:00.000Z', stale: null });
+  const frozen = await snapshotTime(at(Date.parse('2026-11-30T13:00:01Z') / 1000), 470864758, now);
+  assert.equal(frozen.readAt, '2026-11-30T13:00:01.000Z');
+  assert.match(frozen.stale, /^Snapshot is 270 min old: the RPC endpoint or the cluster may be stalled/);
+  for (const time of [null, new Error('503')]) {
+    assert.deepEqual(await snapshotTime(at(time), 470864758, now),
+      { readAt: 'time unknown', stale: 'Snapshot time unknown: the match above is unconfirmed as current' });
+  }
+});
+
 test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {
   const { name, on, jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
   assert.equal(name, 'Verify SVM Kitchen');
   assert.deepEqual(on.workflow_dispatch.inputs.cluster.options,
     Object.keys(JSON.parse(readFileSync(join(root, '.github/chains.json'), 'utf8')).svm));
   assert.equal(jobs.preflight.environment, undefined);
-  assert.match(jobs.submit.if, /inputs\.cluster == 'solana-mainnet' && github\.event\.repository\.private == false$/);
   // The submit step rechecks the release on GitHub right before signing, with the job's read-only token.
   const submit = jobs.submit.steps.find(step => step.run === 'node .github/scripts/svm-verify-kitchen.mjs submit');
   assert.equal(submit.env.GH_TOKEN, '${{ github.token }}');
@@ -363,4 +495,137 @@ test('submission refuses another cluster and a missing preflight binding before 
   assert.match(run({ CLUSTER: 'solana-devnet' }).stderr, /mainnet-only/);
   assert.match(run({ CLUSTER: 'solana-mainnet' }).stderr, /EXPECTED_VERIFICATION_BINDING/);
   assert.match(run({ CLUSTER: 'solana-moonnet' }).stderr, /Unknown Solana cluster/);
+});
+
+// The subset of GitHub Actions expressions the Verify SVM Kitchen job conditions use: literals, dotted context paths,
+// !, ==, !=, &&, || and parentheses, and the status functions. A condition with no status function gets the implicit
+// success() of its needs, as on GitHub.
+function evaluate(expression, context) {
+  const tokens = expression.match(/\s*(&&|\|\||==|!=|!|\(|\)|,|'[^']*'|[A-Za-z_][\w.-]*)/g).map(token => token.trim());
+  assert.equal(tokens.join(''), expression.replace(/\s+/g, ''), 'unparsed expression text');
+  let at = 0;
+  const peek = () => tokens[at];
+  const take = expected => {
+    const token = tokens[at++];
+    if (expected !== undefined) assert.equal(token, expected);
+    return token;
+  };
+  const primary = () => {
+    const token = take();
+    if (token === '!') return !primary();
+    if (token === '(') {
+      const value = or();
+      take(')');
+      return value;
+    }
+    if (token.startsWith('\'')) return token.slice(1, -1);
+    if (token === 'true' || token === 'false') return token === 'true';
+    if (peek() === '(') {
+      take('(');
+      take(')');
+      assert.ok(Object.hasOwn(context.status, token), `unexpected function ${token}`);
+      return context.status[token]();
+    }
+    return token.split('.').reduce((value, key) => value?.[key], context) ?? null;
+  };
+  const comparison = () => {
+    const left = primary();
+    if (peek() !== '==' && peek() !== '!=') return left;
+    return take() === '==' ? left === primary() : left !== primary();
+  };
+  const and = () => {
+    let value = comparison();
+    while (peek() === '&&') {
+      take();
+      value = comparison() && value;
+    }
+    return value;
+  };
+  const or = () => {
+    let value = and();
+    while (peek() === '||') {
+      take();
+      value = and() || value;
+    }
+    return value;
+  };
+  const value = or();
+  assert.equal(at, tokens.length, 'trailing expression text');
+  return value;
+}
+
+// Runs the three jobs in dependency order. `outcome` is what a job that starts ends as (default success); the preflight's
+// first step fails a submit on another cluster, as the refusal step does. A cancelled job cancels the run, and
+// `cancelBefore` cancels it after the jobs before that one finished, before that job's condition is evaluated.
+function runVerifyWorkflow(jobs, { inputs, outcome = {}, ref = 'refs/heads/main', cancelBefore }) {
+  const github = { repository: 'eco-incorp/kitchen', event_name: 'workflow_dispatch', ref,
+    event: { repository: { default_branch: 'main', private: false } } };
+  const needs = {};
+  let cancelled = false;
+  for (const name of ['preflight', 'upload-idl', 'submit']) {
+    if (name === cancelBefore) cancelled = true;
+    const required = [jobs[name].needs ?? []].flat();
+    const status = {
+      success: () => !cancelled && required.every(need => needs[need].result === 'success'),
+      cancelled: () => cancelled,
+      always: () => true,
+      failure: () => required.some(need => needs[need].result === 'failure'),
+    };
+    const condition = jobs[name].if;
+    const explicit = /\b(?:success|failure|cancelled|always)\(\)/.test(condition);
+    const starts = (explicit || status.success()) && evaluate(condition, { inputs, needs, github, status });
+    const refused = name === 'preflight' && inputs.submit && inputs.cluster !== 'solana-mainnet';
+    const result = !starts ? 'skipped' : refused ? 'failure' : outcome[name] ?? 'success';
+    if (result === 'cancelled') cancelled = true;
+    needs[name] = { result };
+  }
+  return Object.fromEntries(Object.entries(needs).map(([name, { result }]) => [name, result]));
+}
+
+test('Verify SVM Kitchen starts each write only after the jobs it depends on succeeded, and none after a cancel', () => {
+  const { jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
+  assert.deepEqual(jobs['upload-idl'].needs, 'preflight');
+  assert.deepEqual(jobs.submit.needs, ['preflight', 'upload-idl']);
+  const run = (inputs, outcome, ref, cancelBefore) => runVerifyWorkflow(jobs, { inputs: { submit: false, upload_idl: false,
+    cluster: 'solana-mainnet', ...inputs }, outcome, ref, cancelBefore });
+  const ran = (preflight, upload, submit) => ({ preflight, 'upload-idl': upload, submit });
+
+  // Default: read-only on every cluster.
+  for (const cluster of ['solana-mainnet', 'solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ cluster }), ran('success', 'skipped', 'skipped'), cluster);
+  }
+  // IDL alone: no preflight, no deployment record or rebuild; the upload job's own guard stops it where Program Metadata
+  // is missing.
+  for (const cluster of ['solana-mainnet', 'solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ cluster, upload_idl: true }), ran('skipped', 'success', 'skipped'), cluster);
+  }
+  assert.deepEqual(run({ upload_idl: true }, { 'upload-idl': 'failure' }), ran('skipped', 'failure', 'skipped'));
+
+  // Explorer submission alone.
+  assert.deepEqual(run({ submit: true }), ran('success', 'skipped', 'success'));
+  assert.deepEqual(run({ submit: true }, { preflight: 'failure' }), ran('failure', 'skipped', 'skipped'));
+  assert.deepEqual(run({ submit: true }, { preflight: 'cancelled' }), ran('cancelled', 'skipped', 'skipped'));
+
+  // Both: the upload waits for a successful preflight, and the submission for a successful upload.
+  const both = { submit: true, upload_idl: true };
+  assert.deepEqual(run(both), ran('success', 'success', 'success'));
+  assert.deepEqual(run(both, { preflight: 'failure' }), ran('failure', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, { preflight: 'cancelled' }), ran('cancelled', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, { 'upload-idl': 'failure' }), ran('success', 'failure', 'skipped'));
+  assert.deepEqual(run(both, { 'upload-idl': 'cancelled' }), ran('success', 'cancelled', 'skipped'));
+  // The preflight's cluster refusal stops both writes on devnet and testnet.
+  for (const cluster of ['solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ ...both, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
+    assert.deepEqual(run({ submit: true, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
+  }
+  // A run cancelled after its prerequisite jobs succeeded, before a write has started, starts no write.
+  assert.deepEqual(run(both, {}, undefined, 'upload-idl'), ran('success', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, {}, undefined, 'submit'), ran('success', 'success', 'skipped'));
+  assert.deepEqual(run({ submit: true }, {}, undefined, 'submit'), ran('success', 'skipped', 'skipped'));
+  assert.deepEqual(run({ upload_idl: true }, {}, undefined, 'upload-idl'), ran('skipped', 'skipped', 'skipped'));
+
+  // Off the default branch nothing starts.
+  for (const inputs of [{}, { upload_idl: true }, both]) {
+    assert.deepEqual(run(inputs, {}, 'refs/heads/feature'), ran('skipped', 'skipped', 'skipped'));
+  }
 });

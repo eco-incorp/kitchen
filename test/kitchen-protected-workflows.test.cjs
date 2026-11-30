@@ -15,6 +15,9 @@ const workflows = [
   ['verify-kitchen-evm', 'submit', 'submit', false],
   ['verify-kitchen-svm', 'submit', 'submit', true],
 ];
+// A second approval-gated signer in the same workflow, opted in by its own input. Alone it needs no preflight and runs its
+// own checks before signing; combined with the first writer it waits for the preflight.
+const independentWriters = { 'verify-kitchen-svm': { 'upload-idl': 'upload_idl' } };
 const readOnly = { contents: 'read' };
 const signingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR)\b/;
 const permissionsFor = file => ({
@@ -28,14 +31,16 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     const { on, permissions, jobs } = load(readFileSync(join(root, '.github/workflows', `${file}.yml`), 'utf8'));
     assert.deepEqual(Object.keys(on), ['workflow_dispatch']);
     assert.deepEqual(permissions, readOnly);
-    assert.equal(on.workflow_dispatch.inputs[input].type, 'boolean');
-    assert.equal(on.workflow_dispatch.inputs[input].default, false);
-    const writer = jobs[jobName];
+    const writers = { [jobName]: input, ...independentWriters[file] };
+    for (const opt of Object.values(writers)) {
+      assert.equal(on.workflow_dispatch.inputs[opt].type, 'boolean');
+      assert.equal(on.workflow_dispatch.inputs[opt].default, false);
+    }
     // A deploy workflow's receipt-only job is approval-gated in the same environment, but holds no signer and no write scope.
     const receipt = file.startsWith('deploy-') ? jobs.receipt : undefined;
     assert.deepEqual(
-      Object.entries(jobs).filter(([, job]) => job.environment !== undefined).map(([name, job]) => [name, job.environment]),
-      [[jobName, 'release-deploy'], ...(receipt ? [['receipt', 'release-deploy']] : [])],
+      Object.entries(jobs).filter(([, job]) => job.environment !== undefined).map(([name, job]) => [name, job.environment]).sort(),
+      [...Object.keys(writers), ...(receipt ? ['receipt'] : [])].map(name => [name, 'release-deploy']).sort(),
     );
     if (receipt) {
       assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
@@ -44,38 +49,41 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       const firstSecret = receipt.steps.findIndex(step => /secrets\./.test(JSON.stringify(step)));
       assert.ok(approval !== -1 && firstSecret > approval, 'receipt approval precedes any provider key');
     }
-    assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
-    assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
-    assert.match(writer.if, new RegExp(`\\binputs\\.${input}\\b`));
-    assert.ok(writer.needs, 'write depends on successful read-only preflight');
-    if (file !== 'verify-kitchen-evm') {
-      const approval = writer.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs'));
-      const sensitive = writer.steps.findIndex(step => file.startsWith('release-')
-        ? step.run?.includes('kitchen-release-publish.mjs')
-        : signingSecret.test(JSON.stringify(step)));
-      assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signing or publishing');
-      assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
-      assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
-    }
-    if (chainWriter) assert.deepEqual(writer.concurrency, {
-      group: 'kitchen-production-writes', 'cancel-in-progress': false,
-    });
+    assert.ok(jobs[jobName].needs, 'write depends on successful read-only preflight');
+    for (const [name, opt] of Object.entries(writers)) {
+      const writer = jobs[name];
+      assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
+      assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
+      assert.match(writer.if, new RegExp(`\\binputs\\.${opt}\\b`));
+      if (file !== 'verify-kitchen-evm') {
+        const approval = writer.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs'));
+        const sensitive = writer.steps.findIndex(step => file.startsWith('release-')
+          ? step.run?.includes('kitchen-release-publish.mjs')
+          : signingSecret.test(JSON.stringify(step)));
+        assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signing or publishing');
+        assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
+        assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
+      }
+      if (chainWriter) assert.deepEqual(writer.concurrency, {
+        group: 'kitchen-production-writes', 'cancel-in-progress': false,
+      });
 
-    assert.doesNotMatch(JSON.stringify(writer.env ?? {}), /secrets\./);
-    for (const step of writer.steps) {
-      if (step.uses) assert.match(step.uses, /^(?:\.\/|.+@[a-f0-9]{40}$)/);
-      if (/^npm (?:install|ci)\b/m.test(step.run ?? '')) {
-        assert.equal(step.run, 'npm ci --ignore-scripts --no-audit --no-fund');
-        assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\./);
+      assert.doesNotMatch(JSON.stringify(writer.env ?? {}), /secrets\./);
+      for (const step of writer.steps) {
+        if (step.uses) assert.match(step.uses, /^(?:\.\/|.+@[a-f0-9]{40}$)/);
+        if (/^npm (?:install|ci)\b/m.test(step.run ?? '')) {
+          assert.equal(step.run, 'npm ci --ignore-scripts --no-audit --no-fund');
+          assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\./);
+        }
       }
     }
     for (const [name, job] of Object.entries(jobs)) {
-      const expected = name === jobName ? permissionsFor(file) : receipt && name === 'receipt' ? receipt.permissions : readOnly;
+      const expected = Object.hasOwn(writers, name) ? permissionsFor(file) : receipt && name === 'receipt' ? receipt.permissions : readOnly;
       assert.deepEqual(job.permissions ?? permissions, expected, name);
       for (const step of job.steps ?? []) {
         if (step.uses?.startsWith('actions/checkout@')) assert.equal(step.with['persist-credentials'], false, name);
       }
-      if (name !== jobName) assert.doesNotMatch(JSON.stringify(job), signingSecret, name);
+      if (!Object.hasOwn(writers, name)) assert.doesNotMatch(JSON.stringify(job), signingSecret, name);
     }
   });
 }

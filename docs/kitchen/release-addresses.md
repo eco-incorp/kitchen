@@ -49,8 +49,14 @@ verification at those addresses, dispatch a fresh run; it skips verified address
 
 Run **Verify SVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the default branch.
 Supply the release version and the Solana cluster. The preflight is read-only and needs no
-environment; mainnet and devnet read through the repository `ALCHEMY_API_KEY`, testnet through its
-public endpoint. It works while the repository is private.
+environment; mainnet and devnet read through the repository `ALCHEMY_API_KEY`. On testnet the read-only
+preflight reads through its pinned public endpoint and, when that does not answer (it often returns HTTP
+503), once through `https://solana-testnet-rpc.publicnode.com`. Every testnet endpoint used must return
+the pinned testnet genesis; one that returns another genesis fails the run. The fallback is for the
+read-only preflight only: the jobs that sign, the IDL upload and the explorer submission, read and send
+through the configured endpoint and never use it. The submission's `solana-verify` calls (`export-pda-tx`
+and `remote submit-job`) separately read mainnet's public endpoint, `https://api.mainnet-beta.solana.com`,
+as before. It works while the repository is private.
 
 The preflight binds the `kitchen-svm-v<version>` tag to the release manifest commit and checks every
 downloaded asset against its GitHub digest. The release must carry the cluster's
@@ -64,19 +70,40 @@ must equal the released `kitchen.so` byte for byte.
 In one finalized snapshot, the deployed ProgramData must hold exactly those bytes plus zero padding, under
 the recorded upgrade authority. Its deployment slot and capacity must equal the record's `slot` and
 `maxLen`, and the record's `deploymentSignature` must be the finalized loader transaction for that slot.
-The report gives the executable hash, which is what `solana-verify get-program-hash` computes.
+The testnet fallback endpoint keeps no transaction history, so through it the signature is reported as
+unconfirmed rather than confirmed when its one status entry is null or it returns Agave's
+history-unavailable error (`-32011`). A reply without exactly one entry, any other error, or a returned
+transaction that does not match fails the run. The report gives the
+cluster, the RPC used, the finalized slot it read and that slot's block time, and the executable hash,
+which is what `solana-verify get-program-hash` computes. A snapshot more than 10 minutes old, or of
+unknown time, gets its own line saying the endpoint or cluster may be stalled and the match describes
+that snapshot only.
 
-Explorer verification is mainnet-only: OtterSec's API verifies mainnet programs, and Solana Explorer,
-Solscan and SolanaFM show its result. On mainnet the preflight also reports OtterSec's current status. It
-counts as verified only when the upgrade authority's single entry is marked verified, has `is_closed: false`,
-and names this repository, the release commit, and the executable hash as both the on-chain and the built
-hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry has a
-`signer` that is neither a public key nor null (historical rows), lacks a string `on_chain_hash`,
-`executable_hash`, `repo_url` or `commit` (rows without one report `"None"`) or a boolean `is_verified` or `is_closed`, or
-the authority has more than one entry.
+The report then gives, without changing the byte comparison's outcome:
 
-Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster or while
-the repository is private, because OtterSec clones the tagged source anonymously. With `submit`, the
+- **Explorer status.** OtterSec keeps a verified-build registry for mainnet and a separate one for devnet,
+  which is what Solana Explorer, Solscan and SolanaFM read; testnet has none. The status counts as
+  verified only when the upgrade authority's single entry is marked verified, has `is_closed: false`, and
+  names this repository, the release commit, and the executable hash as both the on-chain and the built
+  hash. The status is unknown, never unverified, if the registry cannot be reached, the reply is not an
+  HTTP 200 JSON array, any entry has a `signer` that is neither a public key nor null (historical rows),
+  lacks a string `on_chain_hash`, `executable_hash`, `repo_url` or `commit` (rows without one report
+  `"None"`) or a boolean `is_verified` or `is_closed`, or the authority has more than one entry.
+- **IDL status.** Whether the program's canonical Program Metadata IDL holds exactly this release's
+  `kitchen-idl.json`; holds those bytes but with a delegated authority that can still change them; holds
+  another program IDL (a JSON object with an `instructions` array); is not published; holds something the
+  workflow cannot read as a program IDL (another owner or program, an unfinished buffer, undecodable or
+  non-IDL content; reported without upload advice, to inspect first); or cannot be published because the
+  cluster has no Program Metadata program. A failed read is reported as unknown.
+
+| Cluster | Byte verification | Explorer registry | Explorer submission | On-chain IDL upload |
+| --- | --- | --- | --- | --- |
+| mainnet | yes | read | yes, public repository only | yes |
+| devnet | yes | read | no | yes |
+| testnet | yes; signature unconfirmed through the fallback | none | no | no Program Metadata program |
+
+Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster, because the
+pinned `solana-verify` 0.5.2 submits only to mainnet's registry, and while the repository is private, because OtterSec clones the tagged source anonymously. With `submit`, the
 preflight also rebuilds the way OtterSec's worker does: the repository root mounted with
 `--workspace-path svm --library-name kitchen -- --workspace`. That rebuild must match too. A library
 build without `--workspace` selects only the Kitchen package and produces different bytes. After
@@ -112,6 +139,38 @@ finalizes, read the PDA back with `solana-verify get-program-pda -u https://api.
 --program-id <Kitchen program ID> --signer <multisig vault>`. Confirm it names exactly that repository,
 commit, arguments and the deployed slot, then run `solana-verify remote submit-job -u
 https://api.mainnet-beta.solana.com --program-id <Kitchen program ID> --uploader <multisig vault>`.
+
+### On-chain IDL
+
+Set `upload_idl` to true to publish the release's `kitchen-idl.json` as the program's canonical Program
+Metadata account (program `ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S`, seed `idl`), where Anchor 1.x
+clients and explorers read it. The Program Metadata program must be deployed on the cluster. It is on
+mainnet and devnet but not on testnet, so on testnet the job stops before signing and the preflight's
+read-only verification is what that cluster supports. The upload works while the repository is private
+and needs no deployment record, so an IDL-only run skips the preflight.
+
+After `release-deploy` approval, the `upload-idl` job checks every downloaded release asset against its
+GitHub digest and the IDL's address against the release and executable. It then requires the finalized
+ProgramData to hold exactly the released executable and `SOLANA_DEPLOYER_PRIVATE_KEY` to be its current
+upgrade authority, checks the Program Metadata program is an executable account, and rechecks the
+release on GitHub before the first signature.
+
+The upload rereads both IDL accounts before every finalized transaction and stops on any account it
+does not own. A first upload allocates the canonical account, writes each zlib-compressed chunk and
+initializes it. A different IDL is written to the `idl-scratch` buffer, copied over with `set_data` and the
+buffer closed, so the canonical account always holds a whole IDL. Only content the preflight reports as
+another program IDL is replaced: content it calls unrecognized is refused before anything is funded or
+signed. One `set_data` can grow the account by
+at most 10 KiB; a larger growth is refused before the scratch buffer is created or funded. A delegated
+IDL authority is removed, and before a different IDL is written, because `set_data` keeps it; the account
+is then read again before the replacement. Before it initializes or replaces the canonical IDL or removes an authority,
+and before it reports any result, the job rechecks the release on GitHub and that the program still runs
+exactly the released executable under the same upgrade authority. A mismatch stops the run and nothing
+further is published; chunks already written stay in an unpublished buffer. A stopped run resumes from
+what the chain holds, and a run that finds the release IDL already in place sends nothing. With `submit`
+also set, the upload starts only after the preflight succeeds, and the explorer submission only after the
+upload succeeds. A refused, failed or cancelled earlier job starts neither write, and a cancelled run
+starts no write at all.
 
 ## Recover a package mirror
 
