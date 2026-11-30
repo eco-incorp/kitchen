@@ -19,7 +19,9 @@ executable bytes change too. A release built from this tree therefore has new id
   change.
 - **Pot profile.** The release's `pot-profile.json` has a new `runtimeTemplateHash` and, derived from
   it, a new `profileHash`, though no Pot address moves. An engine that binds the Pot profile must be
-  paired with the new one before Pots are minted on it.
+  paired with the new one before Pots are minted on it. The Pot init-code hash that `potInitCodeHash()`
+  exposes (the keccak of the Pot creation code) changes too; CREATE3 Pot address predictions for the
+  same inputs do not, since they do not depend on the init code.
 - **Old-profile factory retries.** After the Kitchen is upgraded to this implementation, a repeat
   `deployPot` or `deploySharedPot` for a Pot minted under the old profile reverts
   `OccupiedPotMismatch` instead of returning it, because that Pot's runtime no longer hashes to the
