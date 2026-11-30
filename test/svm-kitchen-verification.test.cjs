@@ -242,10 +242,13 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   const loader = { programIdIndex: 3, accountKeyIndexes: [1, 2, 4, 4, 4, 4, 0], data: uint(3, 4) };
   const message = { compiledInstructions: [loader], isAccountSigner: index => index === 0,
     staticAccountKeys: [authority, accounts.program_data, accounts.kitchen_program, LOADER, SystemProgram.programId] };
-  const connection = (data, { cluster = genesis, signatureSlot = 55, seen = true } = {}) => ({
+  const connection = (data, { cluster = genesis, signatureSlot = 55, seen = true, statusError } = {}) => ({
     getGenesisHash: async () => cluster,
     getMultipleAccountsInfoAndContext: async () => ({ context: { slot: 90 }, value: [programAccount, data, null] }),
-    getSignatureStatuses: async () => ({ value: [seen ? { slot: signatureSlot, err: null, confirmationStatus: 'finalized' } : null] }),
+    getSignatureStatuses: async () => {
+      if (statusError) throw statusError;
+      return { value: [seen ? { slot: signatureSlot, err: null, confirmationStatus: 'finalized' } : null] };
+    },
     getTransaction: async () => ({ slot: signatureSlot, meta: { err: null }, transaction: { message } }),
   });
   const record = { authority, accounts, slot: 55, maxLen: elf.length + 16, deploymentSignature: '1'.repeat(64) };
@@ -270,6 +273,17 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
     /exact finalized loader signature/);
   await assert.rejects(deployedKitchen(connection(programData(elf), { seen: false }), genesis, artifact, record),
     /not freshly finalized/);
+  // Agave's documented history-unavailable error counts as no status, only where history is not expected. Any other
+  // error, and that error from an endpoint expected to keep history, fails.
+  const rpcError = code => Object.assign(new Error(`failed to get signature status: ${code}`), { code });
+  assert.equal((await deployedKitchen(connection(programData(elf), { statusError: rpcError(-32011) }), genesis, artifact, record,
+    false)).loaderSignature, 'unconfirmed');
+  for (const statusError of [rpcError(-32005), new Error('socket hang up')]) {
+    await assert.rejects(deployedKitchen(connection(programData(elf), { statusError }), genesis, artifact, record, false),
+      new RegExp(statusError.message));
+  }
+  await assert.rejects(deployedKitchen(connection(programData(elf), { statusError: rpcError(-32011) }), genesis, artifact, record),
+    /-32011/);
 
   checkRebuilt(Buffer.from(elf), artifact);
   assert.throws(() => checkRebuilt(Buffer.concat([elf, Buffer.of(0)]), artifact), /differs from the released kitchen\.so/);
@@ -313,7 +327,7 @@ test('the IDL upload signs only for a Kitchen holding exactly the released bytes
     /release asset changed/);
 });
 
-test('each cluster reads through its own RPC; testnet falls back once to a same-genesis endpoint without history', async () => {
+test('only a read-only testnet preflight falls back once to a same-genesis endpoint without history', async () => {
   const { clusterConnection, TESTNET_FALLBACK_RPC } = await verifier;
   const chains = JSON.parse(readFileSync(join(root, '.github/chains.json'), 'utf8')).svm;
   const calls = [];
@@ -321,9 +335,10 @@ test('each cluster reads through its own RPC; testnet falls back once to a same-
     calls.push(url);
     return { getGenesisHash: async () => { if (answers[url] instanceof Error) throw answers[url]; return answers[url]; } };
   };
-  const route = async (cluster, answers) => {
+  const route = async (cluster, answers, readOnly = true) => {
     calls.length = 0;
-    const { endpoint, history } = await clusterConnection({ cluster, chain: chains[cluster] }, connect(answers), 'key');
+    const { endpoint, history } = await clusterConnection({ cluster, chain: chains[cluster] },
+      { readOnly, connect: connect(answers), apiKey: 'key' });
     return { endpoint, history, calls: [...calls] };
   };
   for (const cluster of ['solana-mainnet', 'solana-devnet']) {
@@ -335,6 +350,9 @@ test('each cluster reads through its own RPC; testnet falls back once to a same-
   assert.deepEqual(await route('solana-testnet', { [official]: testnet }), { endpoint: official, history: true, calls: [official] });
   assert.deepEqual(await route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: testnet }),
     { endpoint: TESTNET_FALLBACK_RPC, history: false, calls: [official, TESTNET_FALLBACK_RPC] });
+  // Anything that may sign keeps the configured provider: no probe and no fallback, even with it down.
+  assert.deepEqual(await route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: testnet }, false),
+    { endpoint: official, history: true, calls: [official] });
   // Another cluster's genesis is an identity failure, never skipped; with both endpoints down the run fails.
   await assert.rejects(route('solana-testnet', { [official]: genesis }), /does not serve solana-testnet: unexpected genesis/);
   await assert.rejects(route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: genesis }), /does not serve/);

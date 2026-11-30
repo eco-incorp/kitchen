@@ -251,3 +251,33 @@ test('the read-only IDL state distinguishes a missing Program Metadata program, 
   other.toBuffer().copy(fake.canonical().data, 33);
   assert.equal(await idlState(deployed, program, idl), 'differs');
 });
+
+test('a canonical account the workflow cannot read as this program\'s IDL is unrecognized, with no upload advice', async () => {
+  const { idlState, PROGRAM_METADATA } = await idlModule;
+  const { idlReport } = await import('../.github/scripts/svm-verify-kitchen.mjs');
+  const { LOADER } = await import('../.github/scripts/svm-kitchen-instructions.mjs');
+  const idl = idlOf('unrecognized');
+  const connection = account => ({ getMultipleAccountsInfo: async () => [{ executable: true, owner: LOADER }, account] });
+  const header = kind => {
+    const data = Buffer.alloc(97);
+    data[0] = kind;
+    program.toBuffer().copy(data, 1);
+    data.writeUInt32LE(1, 87);
+    return data;
+  };
+  const metadata = header(2);
+  metadata[66] = 1;
+  metadata.write('idl', 67);
+  // Encoding 9 is not one the workflow can decode.
+  Buffer.from([9, 0, 1, 0]).copy(metadata, 83);
+  const buffer = header(1);
+  buffer[65] = 1;
+  buffer.write('idl', 66);
+  for (const account of [{ owner: other, data: Buffer.alloc(8), lamports: 1 }, { owner: PROGRAM_METADATA, data: metadata, lamports: 1 },
+    { owner: PROGRAM_METADATA, data: buffer, lamports: 1 }, { owner: PROGRAM_METADATA, data: Buffer.alloc(10), lamports: 1 }]) {
+    assert.equal(await idlState(connection(account), program, idl), 'unrecognized');
+  }
+  const line = await idlReport(connection({ owner: other, data: Buffer.alloc(8), lamports: 1 }), 'solana-devnet', program, idl);
+  assert.match(line, /cannot read as this program's IDL; inspect it before publishing$/);
+  assert.doesNotMatch(line, /upload_idl/);
+});

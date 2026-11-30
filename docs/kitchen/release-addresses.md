@@ -49,10 +49,12 @@ verification at those addresses, dispatch a fresh run; it skips verified address
 
 Run **Verify SVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the default branch.
 Supply the release version and the Solana cluster. The preflight is read-only and needs no
-environment; mainnet and devnet read through the repository `ALCHEMY_API_KEY`. Testnet reads through
-its pinned public endpoint and, when that does not answer (it often returns HTTP 503), once through
-`https://solana-testnet-rpc.publicnode.com`. Every testnet endpoint used must return the pinned testnet
-genesis; one that returns another genesis fails the run. It works while the repository is private.
+environment; mainnet and devnet read through the repository `ALCHEMY_API_KEY`. On testnet the read-only
+preflight reads through its pinned public endpoint and, when that does not answer (it often returns HTTP
+503), once through `https://solana-testnet-rpc.publicnode.com`. Every testnet endpoint used must return
+the pinned testnet genesis; one that returns another genesis fails the run. Jobs that can sign, the IDL
+upload and the explorer submission, use only the configured endpoint. It works while the repository is
+private.
 
 The preflight binds the `kitchen-svm-v<version>` tag to the release manifest commit and checks every
 downloaded asset against its GitHub digest. The release must carry the cluster's
@@ -67,7 +69,8 @@ In one finalized snapshot, the deployed ProgramData must hold exactly those byte
 the recorded upgrade authority. Its deployment slot and capacity must equal the record's `slot` and
 `maxLen`, and the record's `deploymentSignature` must be the finalized loader transaction for that slot.
 The testnet fallback endpoint keeps no transaction history, so through it the signature is reported as
-unconfirmed rather than confirmed; a transaction it does return must still match. The report gives the
+unconfirmed rather than confirmed when it returns no status or Agave's history-unavailable error
+(`-32011`). Any other error fails the run, and a transaction it does return must still match. The report gives the
 cluster, the RPC used, the finalized slot it read and that slot's block time, and the executable hash,
 which is what `solana-verify get-program-hash` computes. A snapshot more than 10 minutes old, or of
 unknown time, gets its own line saying the endpoint or cluster may be stalled and the match describes
@@ -84,8 +87,10 @@ The report then gives, without changing the byte comparison's outcome:
   lacks a string `on_chain_hash`, `executable_hash`, `repo_url` or `commit` (rows without one report
   `"None"`) or a boolean `is_verified` or `is_closed`, or the authority has more than one entry.
 - **IDL status.** Whether the program's canonical Program Metadata IDL holds exactly this release's
-  `kitchen-idl.json`, holds something else, is not published, or cannot be published because the cluster
-  has no Program Metadata program. An unreadable state is reported as unknown.
+  `kitchen-idl.json`, holds another IDL, is not published, holds something the workflow cannot read as
+  this program's IDL (another owner or program, an unfinished buffer, or undecodable content; reported
+  without upload advice, to inspect first), or cannot be published because the cluster has no Program
+  Metadata program. A failed read is reported as unknown.
 
 | Cluster | Byte verification | Explorer registry | Explorer submission | On-chain IDL upload |
 | --- | --- | --- | --- | --- |

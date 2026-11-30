@@ -87,12 +87,15 @@ export function checkRebuilt(built, artifact) {
   if (!built.equals(artifact.image)) throw new Error('A clean rebuild of the tagged source differs from the released kitchen.so');
 }
 
-// The cluster's RPC for this workflow. Testnet tries its pinned public endpoint, then the known same-cluster fallback, each
-// once; an endpoint that answers with another genesis fails the run instead of being skipped. `history` is false for an
+// The cluster's RPC for this workflow: the configured provider. Only a read-only preflight on testnet tries the pinned
+// public endpoint, then the known same-cluster fallback, each once; an endpoint that answers with another genesis fails
+// the run instead of being skipped. Anything that signs keeps the configured provider. `history` is false for an
 // endpoint that keeps no transaction history.
-export async function clusterConnection({ cluster, chain }, connect = url => new Connection(url, 'finalized'),
-  apiKey = process.env.ALCHEMY_API_KEY) {
-  if (cluster !== TESTNET) return { connection: connect(rpcUrl(chain, apiKey)), endpoint: 'Alchemy', history: true };
+export async function clusterConnection({ cluster, chain }, { readOnly = false, connect = url => new Connection(url, 'finalized'),
+  apiKey = process.env.ALCHEMY_API_KEY } = {}) {
+  if (cluster !== TESTNET || !readOnly) {
+    return { connection: connect(rpcUrl(chain, apiKey)), endpoint: chain.publicRpc ?? 'Alchemy', history: true };
+  }
   const failures = [];
   for (const [url, history] of [[rpcUrl(chain), true], [TESTNET_FALLBACK_RPC, false]]) {
     const connection = connect(url);
@@ -107,10 +110,14 @@ export async function clusterConnection({ cluster, chain }, connect = url => new
   throw new Error(`No ${cluster} RPC answered: ${failures.join('; ')}`);
 }
 
+// Agave's JSON-RPC error for a node that keeps no transaction history.
+export const HISTORY_UNAVAILABLE = -32011;
+
 // Exact released bytes, zero padding, and the recorded upgrade authority, all from one finalized snapshot. The record's
 // slot and capacity must be the ones its writer read from that ProgramData. An endpoint without transaction history
-// cannot show the record's loader transaction: that leaves the signature unconfirmed, never confirmed. A transaction it
-// does return must be the exact loader deployment.
+// cannot show the record's loader transaction: no status, or its documented history-unavailable error, leaves the
+// signature unconfirmed, never confirmed. Any other error fails, and a transaction it does return must be the exact
+// loader deployment.
 export async function deployedKitchen(connection, genesis, artifact, record, history = true) {
   const { authority, accounts } = record;
   if (await connection.getGenesisHash() !== genesis) throw new Error('unexpected Solana cluster genesis');
@@ -122,8 +129,11 @@ export async function deployedKitchen(connection, genesis, artifact, record, his
     throw new Error('Deployment record slot or capacity differs from the deployed ProgramData');
   }
   const deployed = { slot: context.slot, programSlot: state.programSlot, executableHash: state.previousExecutableHash };
-  const unseen = !history && !(await connection.getSignatureStatuses([record.deploymentSignature],
-    { searchTransactionHistory: true })).value[0];
+  const unseen = !history && !(await connection.getSignatureStatuses([record.deploymentSignature], { searchTransactionHistory: true })
+    .then(({ value: [status] }) => status, error => {
+      if (error?.code !== HISTORY_UNAVAILABLE) throw error;
+      return null;
+    }));
   if (unseen) return { ...deployed, loaderSignature: 'unconfirmed' };
   await installedLoaderSignature(connection, record.deploymentSignature, { ...state, accounts });
   return { ...deployed, loaderSignature: 'confirmed' };
@@ -357,13 +367,13 @@ function inputs(env = process.env) {
 }
 
 // Everything a read-only preflight and a submission must agree on, re-derived from the downloaded release.
-async function checked({ version, cluster, chain, dir, recordName }, program) {
+async function checked({ version, cluster, chain, dir, recordName }, program, readOnly = false) {
   const { binding: releaseBinding, manifest } = checkedDeployRelease('kitchen-svm', version, dir);
   const recipe = releaseRecipe(manifest);
   const artifact = releasedArtifact(dir, version, program);
   const { bytes: recordBytes, pin: recordPin } = pinnedRecord(dir, recordName);
   const record = checkRecord(recordBytes, { version, cluster, genesis: chain.genesis, artifact });
-  const { connection, endpoint, history } = await clusterConnection({ cluster, chain });
+  const { connection, endpoint, history } = await clusterConnection({ cluster, chain }, { readOnly });
   const bind = deployed => verificationBinding({ releaseBinding, recordPin, recordBytes, cluster, genesis: chain.genesis, program,
     record, deployed });
   const deployed = await deployedKitchen(connection, chain.genesis, artifact, record, history);
@@ -378,6 +388,8 @@ export async function idlReport(connection, cluster, program, idl) {
   return { current: 'IDL: the canonical IDL holds this release\'s kitchen-idl.json',
     absent: `IDL: not published on ${cluster}; dispatch with upload_idl to publish it`,
     differs: 'IDL: the canonical IDL is not exactly this release\'s kitchen-idl.json; dispatch with upload_idl to replace it',
+    unrecognized: 'IDL: the canonical IDL account holds something this workflow cannot read as this program\'s IDL; ' +
+      'inspect it before publishing',
     unavailable: `IDL: upload unavailable; the Program Metadata program is not deployed on ${cluster}` }[state]
     ?? `IDL state unknown: ${state}`;
 }
@@ -409,7 +421,7 @@ async function main(mode) {
   if (mode === 'preflight') {
     const { RELEASE_COMMIT: commit, SOURCE_DIR: source, BUILT_SO: built } = process.env;
     const program = sourceProgram(source, commit);
-    const result = await checked(options, program);
+    const result = await checked(options, program, true);
     if (result.manifest.commit !== commit) throw new Error('Release manifest commit changed');
     checkRebuilt(readFileSync(built), result.artifact);
     const { slot, executableHash, programSlot, loaderSignature } = result.deployed;
@@ -429,8 +441,7 @@ async function main(mode) {
   if (mode === 'idl') {
     const { addresses } = prepareDeployRelease('kitchen-svm', version, dir);
     const artifact = releasedArtifact(dir, version, addresses.programs?.kitchen?.programId);
-    const { connection, endpoint } = await clusterConnection(options);
-    report(`IDL upload on ${cluster} via ${endpoint}`);
+    const { connection } = await clusterConnection(options);
     const installed = await releasedInstall(connection, options.chain.genesis, artifact);
     const { program, programData, authority } = installed;
     await requireProgramMetadata(connection, cluster);
