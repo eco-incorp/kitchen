@@ -284,6 +284,12 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   }
   await assert.rejects(deployedKitchen(connection(programData(elf), { statusError: rpcError(-32011) }), genesis, artifact, record),
     /-32011/);
+  // One signature asked, so exactly one entry: an empty, longer or undefined reply is broken, not "unconfirmed".
+  const reply = value => ({ ...connection(programData(elf)), getSignatureStatuses: async () => ({ value }) });
+  for (const value of [[], [null, null], [undefined], undefined]) {
+    await assert.rejects(deployedKitchen(reply(value), genesis, artifact, record, false), /Malformed signature status reply/);
+  }
+  assert.equal((await deployedKitchen(reply([null]), genesis, artifact, record, false)).loaderSignature, 'unconfirmed');
 
   checkRebuilt(Buffer.from(elf), artifact);
   assert.throws(() => checkRebuilt(Buffer.concat([elf, Buffer.of(0)]), artifact), /differs from the released kitchen\.so/);

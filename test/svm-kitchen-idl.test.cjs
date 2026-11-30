@@ -10,8 +10,8 @@ const programData = Keypair.fromSeed(Buffer.alloc(32, 2)).publicKey;
 const authority = Keypair.fromSeed(Buffer.alloc(32, 3)).publicKey;
 const other = Keypair.fromSeed(Buffer.alloc(32, 4)).publicKey;
 // An IDL that compresses to several write chunks.
-const idlOf = label => Buffer.from(JSON.stringify({ address: program.toBase58(), label, docs: Array.from({ length: 120 },
-  (_, i) => createHash('sha256').update(`${label}${i}`).digest('hex')) }));
+const idlOf = label => Buffer.from(JSON.stringify({ address: program.toBase58(), label, instructions: [],
+  docs: Array.from({ length: 120 }, (_, i) => createHash('sha256').update(`${label}${i}`).digest('hex')) }));
 
 // A stand-in for the Program Metadata program's account effects, checking each instruction's account layout.
 async function chain() {
@@ -248,8 +248,9 @@ test('the read-only IDL state distinguishes a missing Program Metadata program, 
   await uploadIdl(fake.options(idl));
   assert.equal(await idlState(deployed, program, idl), 'current');
   assert.equal(await idlState(deployed, program, idlOf('other')), 'differs');
+  // The same bytes with a delegated authority are never "different bytes".
   other.toBuffer().copy(fake.canonical().data, 33);
-  assert.equal(await idlState(deployed, program, idl), 'differs');
+  assert.equal(await idlState(deployed, program, idl), 'delegated');
 });
 
 test('a canonical account the workflow cannot read as this program\'s IDL is unrecognized, with no upload advice', async () => {
@@ -258,25 +259,28 @@ test('a canonical account the workflow cannot read as this program\'s IDL is unr
   const { LOADER } = await import('../.github/scripts/svm-kitchen-instructions.mjs');
   const idl = idlOf('unrecognized');
   const connection = account => ({ getMultipleAccountsInfo: async () => [{ executable: true, owner: LOADER }, account] });
-  const header = kind => {
-    const data = Buffer.alloc(97);
-    data[0] = kind;
+  const metadataWith = (content, values = [1, 0, 1, 0]) => {
+    const data = Buffer.concat([Buffer.alloc(96), content]);
+    data[0] = 2;
     program.toBuffer().copy(data, 1);
-    data.writeUInt32LE(1, 87);
+    data[65] = 1;
+    data[66] = 1;
+    data.write('idl', 67);
+    Buffer.from(values).copy(data, 83);
+    data.writeUInt32LE(content.length, 87);
     return data;
   };
-  const metadata = header(2);
-  metadata[66] = 1;
-  metadata.write('idl', 67);
-  // Encoding 9 is not one the workflow can decode.
-  Buffer.from([9, 0, 1, 0]).copy(metadata, 83);
-  const buffer = header(1);
+  const buffer = Buffer.alloc(97);
+  buffer[0] = 1;
+  program.toBuffer().copy(buffer, 1);
   buffer[65] = 1;
   buffer.write('idl', 66);
-  for (const account of [{ owner: other, data: Buffer.alloc(8), lamports: 1 }, { owner: PROGRAM_METADATA, data: metadata, lamports: 1 },
-    { owner: PROGRAM_METADATA, data: buffer, lamports: 1 }, { owner: PROGRAM_METADATA, data: Buffer.alloc(10), lamports: 1 }]) {
-    assert.equal(await idlState(connection(account), program, idl), 'unrecognized');
+  // Encoding 9 cannot be decoded; '{"a":1}' and 'x' decode but are not a JSON program IDL.
+  for (const data of [metadataWith(Buffer.from('x'), [9, 0, 1, 0]), metadataWith(Buffer.from('{"a":1}')),
+    metadataWith(Buffer.from('x')), buffer, Buffer.alloc(10)]) {
+    assert.equal(await idlState(connection({ owner: PROGRAM_METADATA, data, lamports: 1 }), program, idl), 'unrecognized');
   }
+  assert.equal(await idlState(connection({ owner: other, data: Buffer.alloc(8), lamports: 1 }), program, idl), 'unrecognized');
   const line = await idlReport(connection({ owner: other, data: Buffer.alloc(8), lamports: 1 }), 'solana-devnet', program, idl);
   assert.match(line, /cannot read as this program's IDL; inspect it before publishing$/);
   assert.doesNotMatch(line, /upload_idl/);

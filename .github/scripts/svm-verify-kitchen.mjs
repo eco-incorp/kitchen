@@ -129,12 +129,17 @@ export async function deployedKitchen(connection, genesis, artifact, record, his
     throw new Error('Deployment record slot or capacity differs from the deployed ProgramData');
   }
   const deployed = { slot: context.slot, programSlot: state.programSlot, executableHash: state.previousExecutableHash };
-  const unseen = !history && !(await connection.getSignatureStatuses([record.deploymentSignature], { searchTransactionHistory: true })
-    .then(({ value: [status] }) => status, error => {
-      if (error?.code !== HISTORY_UNAVAILABLE) throw error;
-      return null;
-    }));
-  if (unseen) return { ...deployed, loaderSignature: 'unconfirmed' };
+  // One signature was asked for, so exactly one entry must come back: an explicit null (or the history-unavailable
+  // error) is "not seen"; a missing, extra or undefined entry is a broken reply and fails.
+  const status = history ? undefined : await connection.getSignatureStatuses([record.deploymentSignature],
+    { searchTransactionHistory: true }).then(({ value }) => {
+    if (!Array.isArray(value) || value.length !== 1 || value[0] === undefined) throw new Error('Malformed signature status reply');
+    return value[0];
+  }, error => {
+    if (error?.code !== HISTORY_UNAVAILABLE) throw error;
+    return null;
+  });
+  if (status === null) return { ...deployed, loaderSignature: 'unconfirmed' };
   await installedLoaderSignature(connection, record.deploymentSignature, { ...state, accounts });
   return { ...deployed, loaderSignature: 'confirmed' };
 }
@@ -387,7 +392,9 @@ export async function idlReport(connection, cluster, program, idl) {
   const state = await idlState(connection, program, idl).catch(error => error.message ?? String(error));
   return { current: 'IDL: the canonical IDL holds this release\'s kitchen-idl.json',
     absent: `IDL: not published on ${cluster}; dispatch with upload_idl to publish it`,
-    differs: 'IDL: the canonical IDL is not exactly this release\'s kitchen-idl.json; dispatch with upload_idl to replace it',
+    differs: 'IDL: the canonical IDL is another program IDL, not this release\'s kitchen-idl.json; dispatch with upload_idl to replace it',
+    delegated: 'IDL: the canonical IDL holds this release\'s kitchen-idl.json bytes, but a delegated authority can still ' +
+      'change it; dispatch with upload_idl to remove that authority',
     unrecognized: 'IDL: the canonical IDL account holds something this workflow cannot read as this program\'s IDL; ' +
       'inspect it before publishing',
     unavailable: `IDL: upload unavailable; the Program Metadata program is not deployed on ${cluster}` }[state]

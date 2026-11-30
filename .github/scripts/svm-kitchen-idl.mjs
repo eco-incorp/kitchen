@@ -164,9 +164,15 @@ const describe = ({ step, target, start, end }) => [step, target, start === unde
 
 const metadataProgram = account => account?.executable === true && account.owner.equals(LOADER);
 
-// Read-only: whether the canonical IDL holds exactly `idl` with no delegated authority ('current'), another readable IDL
-// ('differs'), nothing ('absent'), an account this cannot read as the program's IDL ('unrecognized': another owner or
-// program, an unfinished buffer, or undecodable content), or the cluster has no Program Metadata program ('unavailable').
+// A JSON object with an `instructions` array, which every Anchor IDL format has: enough to call it another IDL.
+const programIdl = bytes => {
+  try { return Array.isArray(JSON.parse(bytes).instructions); } catch { return false; }
+};
+
+// Read-only: whether the canonical IDL holds exactly `idl` ('current'), those bytes but with a delegated authority that
+// can still change them ('delegated'), another program IDL ('differs'), nothing ('absent'), something this cannot read
+// as an IDL for the program ('unrecognized': another owner or program, an unfinished buffer, undecodable content, or
+// data that is not a JSON IDL), or the cluster has no Program Metadata program ('unavailable').
 export async function idlState(connection, program, idl) {
   const [metadata, account] = await connection.getMultipleAccountsInfo([PROGRAM_METADATA, idlAddress(program, 'canonical')],
     { commitment: 'finalized' });
@@ -176,7 +182,8 @@ export async function idlState(connection, program, idl) {
   const readable = state.kind === 'metadata' && state.program.equals(program) && state.canonical
     && state.seed.equals(SEEDS.canonical) && state.content !== null;
   if (!readable) return 'unrecognized';
-  return state.content.equals(idl) && !(state.authority !== null && state.mutable) ? 'current' : 'differs';
+  if (state.content.equals(idl)) return state.authority !== null && state.mutable ? 'delegated' : 'current';
+  return programIdl(state.content) ? 'differs' : 'unrecognized';
 }
 
 // The Program Metadata program must be deployed on the cluster before anything is signed or funded.
