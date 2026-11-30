@@ -200,14 +200,16 @@ test('the release and install are rechecked before publishing and before reporti
 test('an IDL that would grow the canonical account past one set_data refuses before scratch is created or funded', async () => {
   const { uploadIdl, PROGRAM_METADATA, idlAddress, compress } = await idlModule;
   const fake = await chain();
-  const data = Buffer.concat([Buffer.alloc(96), Buffer.from('x')]);
+  // A small program IDL, so the only refusal left is the growth limit.
+  const small = Buffer.from('{"instructions":[]}');
+  const data = Buffer.concat([Buffer.alloc(96), small]);
   data[0] = 2;
   program.toBuffer().copy(data, 1);
   data[65] = 1;
   data[66] = 1;
   data.write('idl', 67);
   Buffer.from([1, 0, 1, 0]).copy(data, 83);
-  data.writeUInt32LE(1, 87);
+  data.writeUInt32LE(small.length, 87);
   fake.put(idlAddress(program, 'canonical'), { owner: PROGRAM_METADATA, data, lamports: 1 });
   const large = Buffer.from(JSON.stringify(Array.from({ length: 600 }, (_, i) => createHash('sha256').update(`${i}`).digest('hex'))));
   assert.ok(compress(large).length > 10_240);
@@ -284,4 +286,69 @@ test('a canonical account the workflow cannot read as this program\'s IDL is unr
   const line = await idlReport(connection({ owner: other, data: Buffer.alloc(8), lamports: 1 }), 'solana-devnet', program, idl);
   assert.match(line, /cannot read as this program's IDL; inspect it before publishing$/);
   assert.doesNotMatch(line, /upload_idl/);
+});
+
+test('canonical content the read-only report calls unrecognized is never overwritten; a program IDL still is', async () => {
+  const { uploadIdl, compress, idlAddress, PROGRAM_METADATA } = await idlModule;
+  const idl = idlOf('release');
+  const canonical = idlAddress(program, 'canonical');
+  // A mutable canonical metadata account of this program holding `content` under the header `values`.
+  const holding = (content, values = [1, 2, 1, 0], delegate = null) => {
+    const data = Buffer.concat([Buffer.alloc(96), content]);
+    data[0] = 2;
+    program.toBuffer().copy(data, 1);
+    if (delegate) delegate.toBuffer().copy(data, 33);
+    data[65] = 1;
+    data[66] = 1;
+    data.write('idl', 67);
+    Buffer.from(values).copy(data, 83);
+    data.writeUInt32LE(content.length, 87);
+    return { owner: PROGRAM_METADATA, data, lamports: 1_000 + data.length };
+  };
+  for (const account of [holding(compress(Buffer.from('{"a":1}'))), holding(compress(Buffer.from('not json'))),
+    holding(Buffer.from('x'), [9, 0, 1, 0]), holding(Buffer.from('truncated zlib'))]) {
+    const state = await chain();
+    state.put(canonical, account);
+    const before = Buffer.from(account.data);
+    await assert.rejects(uploadIdl(state.options(idl, {
+      rent: async () => assert.fail('funded'), send: async () => assert.fail('signed'),
+    })), /cannot read as a program IDL; inspect it before publishing/);
+    assert.deepEqual(state.canonical().data, before);
+    assert.equal(state.scratch(), undefined);
+  }
+
+  // Another program IDL, even under a delegated authority, is still replaced through the scratch buffer.
+  const state = await chain();
+  state.put(canonical, holding(compress(idlOf('older')), [1, 2, 1, 0], other));
+  assert.equal(await uploadIdl(state.options(idl)), 'uploaded');
+  assert.equal(state.sent[0], 'allocate scratch');
+  assert.deepEqual(stored(state.canonical()), idl);
+  assert.equal(state.scratch(), undefined);
+});
+
+test('the IDL signer is checked in order: Program Metadata, then the upgrade-authority key, then the release', async () => {
+  const { idlSigner } = await import('../.github/scripts/svm-verify-kitchen.mjs');
+  const { LOADER } = await import('../.github/scripts/svm-kitchen-instructions.mjs');
+  const steps = [];
+  const connection = executable => ({ getAccountInfo: async () => {
+    steps.push('metadata');
+    return executable ? { executable: true, owner: LOADER } : null;
+  } });
+  const key = fails => () => {
+    steps.push('key');
+    if (fails) throw new Error('not the upgrade authority');
+    return 'signer';
+  };
+  const release = fails => () => {
+    steps.push('release');
+    if (fails) throw new Error('release changed');
+  };
+  assert.equal(await idlSigner(connection(true), 'solana-devnet', authority, release(false), key(false)), 'signer');
+  assert.deepEqual(steps.splice(0), ['metadata', 'key', 'release']);
+  await assert.rejects(idlSigner(connection(false), 'solana-testnet', authority, release(false), key(false)), /not deployed on solana-testnet/);
+  assert.deepEqual(steps.splice(0), ['metadata']);
+  await assert.rejects(idlSigner(connection(true), 'solana-mainnet', authority, release(false), key(true)), /upgrade authority/);
+  assert.deepEqual(steps.splice(0), ['metadata', 'key']);
+  await assert.rejects(idlSigner(connection(true), 'solana-mainnet', authority, release(true), key(false)), /release changed/);
+  assert.deepEqual(steps.splice(0), ['metadata', 'key', 'release']);
 });

@@ -15,8 +15,8 @@ const workflows = [
   ['verify-kitchen-evm', 'submit', 'submit', false],
   ['verify-kitchen-svm', 'submit', 'submit', true],
 ];
-// A second approval-gated signer in the same workflow, opted in by its own input. It needs no preflight: it runs its own
-// checks before signing.
+// A second approval-gated signer in the same workflow, opted in by its own input. Alone it needs no preflight and runs its
+// own checks before signing; combined with the first writer it waits for the preflight.
 const independentWriters = { 'verify-kitchen-svm': { 'upload-idl': 'upload_idl' } };
 const readOnly = { contents: 'read' };
 const signingSecret = /secrets\.(?:[A-Z_]*PRIVATE_KEY|[A-Z_]*KEYPAIR)\b/;

@@ -410,7 +410,6 @@ test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and remove
   assert.deepEqual(on.workflow_dispatch.inputs.cluster.options,
     Object.keys(JSON.parse(readFileSync(join(root, '.github/chains.json'), 'utf8')).svm));
   assert.equal(jobs.preflight.environment, undefined);
-  assert.match(jobs.submit.if, /inputs\.cluster == 'solana-mainnet' && github\.event\.repository\.private == false$/);
   // The submit step rechecks the release on GitHub right before signing, with the job's read-only token.
   const submit = jobs.submit.steps.find(step => step.run === 'node .github/scripts/svm-verify-kitchen.mjs submit');
   assert.equal(submit.env.GH_TOKEN, '${{ github.token }}');
@@ -496,4 +495,130 @@ test('submission refuses another cluster and a missing preflight binding before 
   assert.match(run({ CLUSTER: 'solana-devnet' }).stderr, /mainnet-only/);
   assert.match(run({ CLUSTER: 'solana-mainnet' }).stderr, /EXPECTED_VERIFICATION_BINDING/);
   assert.match(run({ CLUSTER: 'solana-moonnet' }).stderr, /Unknown Solana cluster/);
+});
+
+// The subset of GitHub Actions expressions the Verify SVM Kitchen job conditions use: literals, dotted context paths,
+// !, ==, !=, &&, || and parentheses, and the status functions. A condition with no status function gets the implicit
+// success() of its needs, as on GitHub.
+function evaluate(expression, context) {
+  const tokens = expression.match(/\s*(&&|\|\||==|!=|!|\(|\)|,|'[^']*'|[A-Za-z_][\w.-]*)/g).map(token => token.trim());
+  assert.equal(tokens.join(''), expression.replace(/\s+/g, ''), 'unparsed expression text');
+  let at = 0;
+  const peek = () => tokens[at];
+  const take = expected => {
+    const token = tokens[at++];
+    if (expected !== undefined) assert.equal(token, expected);
+    return token;
+  };
+  const primary = () => {
+    const token = take();
+    if (token === '!') return !primary();
+    if (token === '(') {
+      const value = or();
+      take(')');
+      return value;
+    }
+    if (token.startsWith('\'')) return token.slice(1, -1);
+    if (token === 'true' || token === 'false') return token === 'true';
+    if (peek() === '(') {
+      take('(');
+      take(')');
+      assert.ok(Object.hasOwn(context.status, token), `unexpected function ${token}`);
+      return context.status[token]();
+    }
+    return token.split('.').reduce((value, key) => value?.[key], context) ?? null;
+  };
+  const comparison = () => {
+    const left = primary();
+    if (peek() !== '==' && peek() !== '!=') return left;
+    return take() === '==' ? left === primary() : left !== primary();
+  };
+  const and = () => {
+    let value = comparison();
+    while (peek() === '&&') {
+      take();
+      value = comparison() && value;
+    }
+    return value;
+  };
+  const or = () => {
+    let value = and();
+    while (peek() === '||') {
+      take();
+      value = and() || value;
+    }
+    return value;
+  };
+  const value = or();
+  assert.equal(at, tokens.length, 'trailing expression text');
+  return value;
+}
+
+// Runs the three jobs in dependency order. `outcome` is what a job that starts ends as (default success); the preflight's
+// first step fails a submit on another cluster, as the refusal step does. A cancelled job cancels the run.
+function runVerifyWorkflow(jobs, { inputs, outcome = {}, ref = 'refs/heads/main' }) {
+  const github = { repository: 'eco-incorp/kitchen', event_name: 'workflow_dispatch', ref,
+    event: { repository: { default_branch: 'main', private: false } } };
+  const needs = {};
+  let cancelled = false;
+  for (const name of ['preflight', 'upload-idl', 'submit']) {
+    const required = [jobs[name].needs ?? []].flat();
+    const status = {
+      success: () => !cancelled && required.every(need => needs[need].result === 'success'),
+      cancelled: () => cancelled,
+      always: () => true,
+      failure: () => required.some(need => needs[need].result === 'failure'),
+    };
+    const condition = jobs[name].if;
+    const explicit = /\b(?:success|failure|cancelled|always)\(\)/.test(condition);
+    const starts = (explicit || status.success()) && evaluate(condition, { inputs, needs, github, status });
+    const refused = name === 'preflight' && inputs.submit && inputs.cluster !== 'solana-mainnet';
+    const result = !starts ? 'skipped' : refused ? 'failure' : outcome[name] ?? 'success';
+    if (result === 'cancelled') cancelled = true;
+    needs[name] = { result };
+  }
+  return Object.fromEntries(Object.entries(needs).map(([name, { result }]) => [name, result]));
+}
+
+test('Verify SVM Kitchen starts each write only after the jobs it depends on succeeded, and none after a cancel', () => {
+  const { jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
+  assert.deepEqual(jobs['upload-idl'].needs, 'preflight');
+  assert.deepEqual(jobs.submit.needs, ['preflight', 'upload-idl']);
+  const run = (inputs, outcome, ref) => runVerifyWorkflow(jobs, { inputs: { submit: false, upload_idl: false,
+    cluster: 'solana-mainnet', ...inputs }, outcome, ref });
+  const ran = (preflight, upload, submit) => ({ preflight, 'upload-idl': upload, submit });
+
+  // Default: read-only on every cluster.
+  for (const cluster of ['solana-mainnet', 'solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ cluster }), ran('success', 'skipped', 'skipped'), cluster);
+  }
+  // IDL alone: no preflight, no deployment record or rebuild; the upload job's own guard stops it where Program Metadata
+  // is missing.
+  for (const cluster of ['solana-mainnet', 'solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ cluster, upload_idl: true }), ran('skipped', 'success', 'skipped'), cluster);
+  }
+  assert.deepEqual(run({ upload_idl: true }, { 'upload-idl': 'failure' }), ran('skipped', 'failure', 'skipped'));
+
+  // Explorer submission alone.
+  assert.deepEqual(run({ submit: true }), ran('success', 'skipped', 'success'));
+  assert.deepEqual(run({ submit: true }, { preflight: 'failure' }), ran('failure', 'skipped', 'skipped'));
+  assert.deepEqual(run({ submit: true }, { preflight: 'cancelled' }), ran('cancelled', 'skipped', 'skipped'));
+
+  // Both: the upload waits for a successful preflight, and the submission for a successful upload.
+  const both = { submit: true, upload_idl: true };
+  assert.deepEqual(run(both), ran('success', 'success', 'success'));
+  assert.deepEqual(run(both, { preflight: 'failure' }), ran('failure', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, { preflight: 'cancelled' }), ran('cancelled', 'skipped', 'skipped'));
+  assert.deepEqual(run(both, { 'upload-idl': 'failure' }), ran('success', 'failure', 'skipped'));
+  assert.deepEqual(run(both, { 'upload-idl': 'cancelled' }), ran('success', 'cancelled', 'skipped'));
+  // The preflight's cluster refusal stops both writes on devnet and testnet.
+  for (const cluster of ['solana-devnet', 'solana-testnet']) {
+    assert.deepEqual(run({ ...both, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
+    assert.deepEqual(run({ submit: true, cluster }), ran('failure', 'skipped', 'skipped'), cluster);
+  }
+
+  // Off the default branch nothing starts.
+  for (const inputs of [{}, { upload_idl: true }, both]) {
+    assert.deepEqual(run(inputs, {}, 'refs/heads/feature'), ran('skipped', 'skipped', 'skipped'));
+  }
 });

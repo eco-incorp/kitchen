@@ -16,7 +16,7 @@ on:
           - solana-testnet
         required: true
       upload_idl:
-        description: Upload the release IDL to the program's canonical on-chain IDL account (needs the Program Metadata program, on mainnet and devnet; no deployment record needed)
+        description: Upload the release IDL to the program's canonical on-chain IDL account (needs the Program Metadata program, on mainnet and devnet; alone it needs no deployment record; with submit it runs after a successful preflight)
         type: boolean
         default: false
       submit:
@@ -134,11 +134,16 @@ jobs:
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: node .github/scripts/svm-verify-kitchen.mjs preflight
 
-  # Writes the released kitchen-idl.json to the program's canonical Program Metadata account. Independent of the
-  # preflight: before signing it checks the release digests, that the finalized ProgramData holds exactly the released
-  # executable, and that the signing key is the program's current upgrade authority.
+  # Writes the released kitchen-idl.json to the program's canonical Program Metadata account. Alone it needs no
+  # deployment record or rebuild: before signing it checks the release digests, that the finalized ProgramData holds
+  # exactly the released executable, and that the signing key is the program's current upgrade authority. With submit it
+  # runs only after the preflight succeeded, so a refused, failed or cancelled preflight publishes nothing.
   upload-idl:
-    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.upload_idl == true
+    if: >-
+      github.repository == 'eco-incorp/kitchen' && !cancelled() && github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.upload_idl == true
+      && ((inputs.submit == true && needs.preflight.result == 'success') || (inputs.submit != true && needs.preflight.result == 'skipped'))
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release-deploy
@@ -167,8 +172,14 @@ jobs:
         run: node .github/scripts/svm-verify-kitchen.mjs idl
 
   submit:
-    # With upload_idl also set, the explorer submission waits for the IDL upload to succeed.
-    if: always() && needs.preflight.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.upload-idl.result) && github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true && inputs.cluster == 'solana-mainnet' && github.event.repository.private == false
+    # With upload_idl also set, the explorer submission waits for the IDL upload to succeed; without it the upload job
+    # must have been skipped. A cancelled run starts neither write.
+    if: >-
+      github.repository == 'eco-incorp/kitchen' && !cancelled() && needs.preflight.result == 'success'
+      && ((inputs.upload_idl == true && needs.upload-idl.result == 'success') || (inputs.upload_idl != true && needs.upload-idl.result == 'skipped'))
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && github.event.repository.default_branch == 'main' && inputs.submit == true && inputs.cluster == 'solana-mainnet'
+      && github.event.repository.private == false
     needs: [preflight, upload-idl]
     runs-on: ubuntu-latest
     timeout-minutes: 90

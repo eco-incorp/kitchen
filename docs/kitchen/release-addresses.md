@@ -158,14 +158,18 @@ release on GitHub before the first signature.
 The upload rereads both IDL accounts before every finalized transaction and stops on any account it
 does not own. A first upload allocates the canonical account, writes each zlib-compressed chunk and
 initializes it. A different IDL is written to the `idl-scratch` buffer, copied over with `set_data` and the
-buffer closed, so the canonical account always holds a whole IDL. One `set_data` can grow the account by
+buffer closed, so the canonical account always holds a whole IDL. Only content the preflight reports as
+another program IDL is replaced: content it calls unrecognized is refused before anything is funded or
+signed. One `set_data` can grow the account by
 at most 10 KiB; a larger growth is refused before the scratch buffer is created or funded. A delegated
 IDL authority is removed. Before it initializes or replaces the canonical IDL or removes an authority,
 and before it reports any result, the job rechecks the release on GitHub and that the program still runs
 exactly the released executable under the same upgrade authority. A mismatch stops the run and nothing
 further is published; chunks already written stay in an unpublished buffer. A stopped run resumes from
 what the chain holds, and a run that finds the release IDL already in place sends nothing. With `submit`
-also set, the explorer submission waits for the upload.
+also set, the upload starts only after the preflight succeeds, and the explorer submission only after the
+upload succeeds. A refused, failed or cancelled earlier job starts neither write, and a cancelled run
+starts no write at all.
 
 ## Recover a package mirror
 

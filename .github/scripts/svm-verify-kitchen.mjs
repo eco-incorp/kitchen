@@ -361,6 +361,16 @@ export const installRecheck = (connection, genesis, artifact, { programData, aut
   }
 };
 
+// Before anything is funded or signed, in this order: the cluster has the Program Metadata program, the protected key
+// is the program's upgrade authority, and the release on GitHub is still the one downloaded.
+export async function idlSigner(connection, cluster, authority, assertRelease,
+  key = () => protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', authority)) {
+  await requireProgramMetadata(connection, cluster);
+  const signer = key();
+  assertRelease();
+  return signer;
+}
+
 function inputs(env = process.env) {
   const version = releaseVersion(env.VERSION);
   const clusters = json(new URL('../chains.json', import.meta.url)).svm;
@@ -451,12 +461,9 @@ async function main(mode) {
     const { connection } = await clusterConnection(options);
     const installed = await releasedInstall(connection, options.chain.genesis, artifact);
     const { program, programData, authority } = installed;
-    await requireProgramMetadata(connection, cluster);
-    const signer = protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', authority);
     const recheck = installRecheck(connection, options.chain.genesis, artifact, installed,
       () => assertRemoteRelease('kitchen-svm', version, dir));
-    // Right before the first signature: the release on GitHub is still the one downloaded.
-    assertRemoteRelease('kitchen-svm', version, dir);
+    const signer = await idlSigner(connection, cluster, authority, () => assertRemoteRelease('kitchen-svm', version, dir));
     const outcome = await uploadIdl({ program, programData, authority, idl: readFileSync(join(dir, 'kitchen-idl.json')),
       read: accounts => connection.getMultipleAccountsInfo(accounts, { commitment: 'finalized' }),
       rent: size => connection.getMinimumBalanceForRentExemption(size, 'finalized'),

@@ -123,6 +123,10 @@ export function nextStep(canonical, scratch, { program, authority, compressed, i
     return { step: 'done' };
   }
   if (!canonical.mutable) throw new Error('IDL canonical account is immutable and differs from the release IDL');
+  // Only content the read-only report calls another program IDL is replaced; what it calls unrecognized is not.
+  if (canonical.content === null || !programIdl(canonical.content)) {
+    throw new Error('IDL canonical account holds content this workflow cannot read as a program IDL; inspect it before publishing');
+  }
   // Checked before the scratch buffer is created or funded. shortcut: one set_data grows the account by at most 10 KiB;
   // add extend steps if a compressed IDL ever grows that much.
   if (HEADER_LEN + compressed.length - canonical.size > MAX_GROWTH) throw new Error('Release IDL grows the canonical account by more than 10 KiB');
