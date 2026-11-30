@@ -58,7 +58,7 @@ jobs:
         env:
           PRIVATE: ${{ github.event.repository.private }}
         run: |
-          [[ "$CLUSTER" == solana-mainnet ]] || { echo "Explorer verification is mainnet-only" >&2; exit 1; }
+          [[ "$CLUSTER" == solana-mainnet ]] || { echo "Explorer submission is mainnet-only: the pinned solana-verify submits to no other cluster. Run without submit for this cluster's read-only verification" >&2; exit 1; }
           [[ "$PRIVATE" == false ]] || { echo "Explorer verification needs the public Kitchen repository" >&2; exit 1; }
       - &checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,7 +125,7 @@ jobs:
               --workspace-path "$tree/svm" --library-name kitchen -- --workspace
             cmp "$RUNNER_TEMP/kitchen-rebuilt.so" "$RUNNER_TEMP/kitchen-explorer.so"
           fi
-      - name: Compare release, rebuild and deployed Kitchen; report explorer status
+      - name: Compare release, rebuild and deployed Kitchen; report signature, explorer and IDL status
         id: verification
         env:
           RELEASE_COMMIT: ${{ steps.release.outputs.commit }}

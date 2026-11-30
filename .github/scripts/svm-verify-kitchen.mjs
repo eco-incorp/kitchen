@@ -11,7 +11,7 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } from './kitchen-deploy-release.mjs';
 import { json, KITCHEN_REPO, sha256, version as releaseVersion } from './release-artifacts.mjs';
 import { classifyDeployment, installedLoaderSignature, protectedKey, releasedArtifact } from './svm-kitchen-deploy.mjs';
-import { idlAddress, requireProgramMetadata, uploadIdl } from './svm-kitchen-idl.mjs';
+import { idlAddress, idlState, requireProgramMetadata, uploadIdl } from './svm-kitchen-idl.mjs';
 import { feeAccounts, LOADER, uint } from './svm-kitchen-instructions.mjs';
 
 export const SOLANA_VERIFY = '0.5.2';
@@ -33,9 +33,15 @@ function validSigner(signer) {
   try { return typeof signer === 'string' && new PublicKey(signer).toBase58() === signer; } catch { return false; }
 }
 const OTTER_API = 'https://verify.osec.io';
-// The CLI only ever receives this public endpoint, never a provider key. OtterSec verifies mainnet only.
+// The CLI only ever receives this public endpoint, never a provider key. The pinned solana-verify submits to mainnet only.
 const MAINNET = 'solana-mainnet';
+const TESTNET = 'solana-testnet';
 const MAINNET_PUBLIC_RPC = 'https://api.mainnet-beta.solana.com';
+// OtterSec's verified-build registry per cluster, as Solana Explorer reads it. Testnet has none.
+export const REGISTRIES = { [MAINNET]: OTTER_API, 'solana-devnet': 'https://verify-devnet.osec.io' };
+// shortcut: testnet's pinned public RPC often answers HTTP 503, so this same-cluster endpoint is tried next. It keeps no
+// transaction history. Drop it once the pinned endpoint is reliable again.
+export const TESTNET_FALLBACK_RPC = 'https://solana-testnet-rpc.publicnode.com';
 const PRIORITY_MICROLAMPORTS = 100_000n;
 const IMAGE = /^solanafoundation\/solana-verifiable-build@sha256:[0-9a-f]{64}$/;
 const RECORD_FIELDS = ['package', 'program', 'version', 'cluster', 'genesisHash', 'programId', 'idl', 'idlSha256',
@@ -81,9 +87,31 @@ export function checkRebuilt(built, artifact) {
   if (!built.equals(artifact.image)) throw new Error('A clean rebuild of the tagged source differs from the released kitchen.so');
 }
 
+// The cluster's RPC for this workflow. Testnet tries its pinned public endpoint, then the known same-cluster fallback, each
+// once; an endpoint that answers with another genesis fails the run instead of being skipped. `history` is false for an
+// endpoint that keeps no transaction history.
+export async function clusterConnection({ cluster, chain }, connect = url => new Connection(url, 'finalized'),
+  apiKey = process.env.ALCHEMY_API_KEY) {
+  if (cluster !== TESTNET) return { connection: connect(rpcUrl(chain, apiKey)), endpoint: 'Alchemy', history: true };
+  const failures = [];
+  for (const [url, history] of [[rpcUrl(chain), true], [TESTNET_FALLBACK_RPC, false]]) {
+    const connection = connect(url);
+    const genesis = await connection.getGenesisHash().catch(error => {
+      failures.push(`${url}: ${error.message.slice(0, 160)}`);
+      return null;
+    });
+    if (genesis === null) continue;
+    if (genesis !== chain.genesis) throw new Error(`${url} does not serve ${cluster}: unexpected genesis`);
+    return { connection, endpoint: url, history };
+  }
+  throw new Error(`No ${cluster} RPC answered: ${failures.join('; ')}`);
+}
+
 // Exact released bytes, zero padding, and the recorded upgrade authority, all from one finalized snapshot. The record's
-// slot and capacity must be the ones its writer read from that ProgramData.
-export async function deployedKitchen(connection, genesis, artifact, record) {
+// slot and capacity must be the ones its writer read from that ProgramData. An endpoint without transaction history
+// cannot show the record's loader transaction: that leaves the signature unconfirmed, never confirmed. A transaction it
+// does return must be the exact loader deployment.
+export async function deployedKitchen(connection, genesis, artifact, record, history = true) {
   const { authority, accounts } = record;
   if (await connection.getGenesisHash() !== genesis) throw new Error('unexpected Solana cluster genesis');
   const { context, value } = await connection.getMultipleAccountsInfoAndContext(
@@ -93,8 +121,12 @@ export async function deployedKitchen(connection, genesis, artifact, record) {
   if (state.programSlot !== record.slot || state.capacity !== record.maxLen) {
     throw new Error('Deployment record slot or capacity differs from the deployed ProgramData');
   }
+  const deployed = { slot: context.slot, programSlot: state.programSlot, executableHash: state.previousExecutableHash };
+  const unseen = !history && !(await connection.getSignatureStatuses([record.deploymentSignature],
+    { searchTransactionHistory: true })).value[0];
+  if (unseen) return { ...deployed, loaderSignature: 'unconfirmed' };
   await installedLoaderSignature(connection, record.deploymentSignature, { ...state, accounts });
-  return { slot: context.slot, programSlot: state.programSlot, executableHash: state.previousExecutableHash };
+  return { ...deployed, loaderSignature: 'confirmed' };
 }
 
 export const verificationBinding = ({ releaseBinding, recordPin, recordBytes, cluster, genesis, program, record, deployed }) =>
@@ -117,13 +149,26 @@ export function explorerState(entries, { authority, commit, executableHash }) {
 }
 
 // Anything but a JSON array from HTTP 200 leaves the explorer state unknown; it never counts as unverified.
-export async function readExplorer(program, request = fetch) {
-  const response = await request(`${OTTER_API}/status-all/${program}`, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+export async function readExplorer(program, request = fetch, registry = OTTER_API) {
+  const response = await request(`${registry}/status-all/${program}`, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
   if (response.status !== 200) throw new Error(`OtterSec status unavailable (HTTP ${response.status})`);
   let entries;
   try { entries = await response.json(); } catch { throw new Error('OtterSec status unavailable (not JSON)'); }
   if (!Array.isArray(entries)) throw new Error('OtterSec status unavailable (unexpected shape)');
   return entries;
+}
+
+// The cluster's explorer status line. Only read after the byte comparison passed, and it never changes that outcome: a
+// registry that cannot be reached leaves the explorer state unknown.
+export async function explorerReport(cluster, program, target, request = fetch) {
+  const registry = REGISTRIES[cluster];
+  if (!registry) return `Explorer: no hosted verified-build registry for ${cluster}; the byte comparison above is the check`;
+  const name = cluster === MAINNET ? 'OtterSec' : `OtterSec's ${cluster} registry`;
+  const state = await readExplorer(program, request, registry).then(entries => explorerState(entries, target))
+    .catch(error => error.message ?? String(error));
+  return { verified: `${name} reports this exact build verified`,
+    'other-build': `${name} reports a different build or source as verified; this release is not explorer-verified there`,
+    unverified: `Not explorer-verified on ${cluster} for this exact build` }[state] ?? `Explorer state unknown (${name}): ${state}`;
 }
 
 function readString(data, at) {
@@ -318,13 +363,23 @@ async function checked({ version, cluster, chain, dir, recordName }, program) {
   const artifact = releasedArtifact(dir, version, program);
   const { bytes: recordBytes, pin: recordPin } = pinnedRecord(dir, recordName);
   const record = checkRecord(recordBytes, { version, cluster, genesis: chain.genesis, artifact });
-  const connection = new Connection(rpcUrl(chain, process.env.ALCHEMY_API_KEY), 'finalized');
+  const { connection, endpoint, history } = await clusterConnection({ cluster, chain });
   const bind = deployed => verificationBinding({ releaseBinding, recordPin, recordBytes, cluster, genesis: chain.genesis, program,
     record, deployed });
-  const deployed = await deployedKitchen(connection, chain.genesis, artifact, record);
+  const deployed = await deployedKitchen(connection, chain.genesis, artifact, record, history);
   // A fresh finalized read of the ProgramData, slot, hash and authority, bound like the preflight.
-  const rebind = async () => bind(await deployedKitchen(connection, chain.genesis, artifact, record));
-  return { manifest, recipe, artifact, record, connection, deployed, binding: bind(deployed), rebind };
+  const rebind = async () => bind(await deployedKitchen(connection, chain.genesis, artifact, record, history));
+  return { manifest, recipe, artifact, record, connection, endpoint, deployed, binding: bind(deployed), rebind };
+}
+
+// The on-chain IDL line: read-only and informative; it never changes the byte comparison's outcome.
+export async function idlReport(connection, cluster, program, idl) {
+  const state = await idlState(connection, program, idl).catch(error => error.message ?? String(error));
+  return { current: 'IDL: the canonical IDL holds this release\'s kitchen-idl.json',
+    absent: `IDL: not published on ${cluster}; dispatch with upload_idl to publish it`,
+    differs: 'IDL: the canonical IDL is not exactly this release\'s kitchen-idl.json; dispatch with upload_idl to replace it',
+    unavailable: `IDL: upload unavailable; the Program Metadata program is not deployed on ${cluster}` }[state]
+    ?? `IDL state unknown: ${state}`;
 }
 
 async function main(mode) {
@@ -346,26 +401,26 @@ async function main(mode) {
     const result = await checked(options, program);
     if (result.manifest.commit !== commit) throw new Error('Release manifest commit changed');
     checkRebuilt(readFileSync(built), result.artifact);
-    const { executableHash, programSlot } = result.deployed;
-    report(`Kitchen ${version} release, tag ${commit}, clean rebuild and ${cluster} program ${program} match: executable hash ${executableHash}, deployed at slot ${programSlot}`);
-    if (cluster !== MAINNET) {
-      report('Explorer verification is mainnet-only; the byte comparison above is the check for this cluster');
-    } else {
-      // The byte checks above already passed; an explorer outage leaves its state unknown, not this run failed.
-      const state = await readExplorer(program)
-        .then(entries => explorerState(entries, { authority: result.record.authority.toBase58(), commit, executableHash }))
-        .catch(error => error.message);
-      report({ verified: 'OtterSec reports this exact build verified',
-        'other-build': 'OtterSec reports a different build or source as verified; this release is not explorer-verified',
-        unverified: 'Not explorer-verified for this exact build' }[state] ?? `Explorer state unknown: ${state}`);
-    }
+    const { slot, executableHash, programSlot, loaderSignature } = result.deployed;
+    // The snapshot's own time makes a stalled endpoint or cluster visible instead of looking current.
+    const readAt = await result.connection.getBlockTime(slot).then(time => (time ? new Date(time * 1000).toISOString() : 'time unknown'),
+      () => 'time unknown');
+    report(`Kitchen ${version} on ${cluster} (RPC: ${result.endpoint}, finalized slot ${slot} at ${readAt}): release, tag ${commit}, clean rebuild and program ${program} match: executable hash ${executableHash}, deployed at slot ${programSlot}`);
+    report(loaderSignature === 'confirmed'
+      ? 'The deployment record\'s loader signature is the finalized deployment of that ProgramData slot'
+      : `The deployment record's loader signature is unconfirmed: ${result.endpoint} keeps no transaction history; the byte comparison above stands`);
+    // The byte checks above already passed; neither line below can change that outcome.
+    report(await explorerReport(cluster, program, { authority: result.record.authority.toBase58(), commit, executableHash }));
+    if (cluster !== MAINNET) report('Explorer submission: mainnet only; the pinned solana-verify 0.5.2 submits to no other cluster');
+    report(await idlReport(result.connection, cluster, new PublicKey(program), readFileSync(join(dir, 'kitchen-idl.json'))));
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `binding=${result.binding}\n`);
     return;
   }
   if (mode === 'idl') {
     const { addresses } = prepareDeployRelease('kitchen-svm', version, dir);
     const artifact = releasedArtifact(dir, version, addresses.programs?.kitchen?.programId);
-    const connection = new Connection(rpcUrl(options.chain, process.env.ALCHEMY_API_KEY), 'finalized');
+    const { connection, endpoint } = await clusterConnection(options);
+    report(`IDL upload on ${cluster} via ${endpoint}`);
     const installed = await releasedInstall(connection, options.chain.genesis, artifact);
     const { program, programData, authority } = installed;
     await requireProgramMetadata(connection, cluster);

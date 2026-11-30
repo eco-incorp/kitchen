@@ -242,15 +242,15 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   const loader = { programIdIndex: 3, accountKeyIndexes: [1, 2, 4, 4, 4, 4, 0], data: uint(3, 4) };
   const message = { compiledInstructions: [loader], isAccountSigner: index => index === 0,
     staticAccountKeys: [authority, accounts.program_data, accounts.kitchen_program, LOADER, SystemProgram.programId] };
-  const connection = (data, { cluster = genesis, signatureSlot = 55 } = {}) => ({
+  const connection = (data, { cluster = genesis, signatureSlot = 55, seen = true } = {}) => ({
     getGenesisHash: async () => cluster,
     getMultipleAccountsInfoAndContext: async () => ({ context: { slot: 90 }, value: [programAccount, data, null] }),
-    getSignatureStatuses: async () => ({ value: [{ slot: signatureSlot, err: null, confirmationStatus: 'finalized' }] }),
+    getSignatureStatuses: async () => ({ value: [seen ? { slot: signatureSlot, err: null, confirmationStatus: 'finalized' } : null] }),
     getTransaction: async () => ({ slot: signatureSlot, meta: { err: null }, transaction: { message } }),
   });
   const record = { authority, accounts, slot: 55, maxLen: elf.length + 16, deploymentSignature: '1'.repeat(64) };
   const deployed = await deployedKitchen(connection(programData(elf)), genesis, artifact, record);
-  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(elf) });
+  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(elf), loaderSignature: 'confirmed' });
   await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))), genesis, artifact, record),
     /not the released executable \(upgrade\)/);
   await assert.rejects(deployedKitchen(connection(programData(elf, Keypair.generate().publicKey)), genesis, artifact, record),
@@ -260,6 +260,16 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   await assert.rejects(deployedKitchen(connection(programData(elf)), genesis, artifact, { ...record, maxLen: 1 }), /slot or capacity/);
   await assert.rejects(deployedKitchen(connection(programData(elf), { signatureSlot: 56 }), genesis, artifact, record),
     /exact finalized loader signature/);
+  // An endpoint without transaction history leaves the signature unconfirmed, never confirmed; the byte checks still
+  // apply, a transaction it does return must match, and an endpoint with history that lacks it fails.
+  assert.deepEqual(await deployedKitchen(connection(programData(elf), { seen: false }), genesis, artifact, record, false),
+    { slot: 90, programSlot: 55, executableHash: hash(elf), loaderSignature: 'unconfirmed' });
+  await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8])), { seen: false }), genesis,
+    artifact, record, false), /not the released executable/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { signatureSlot: 56 }), genesis, artifact, record, false),
+    /exact finalized loader signature/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { seen: false }), genesis, artifact, record),
+    /not freshly finalized/);
 
   checkRebuilt(Buffer.from(elf), artifact);
   assert.throws(() => checkRebuilt(Buffer.concat([elf, Buffer.of(0)]), artifact), /differs from the released kitchen\.so/);
@@ -301,6 +311,55 @@ test('the IDL upload signs only for a Kitchen holding exactly the released bytes
     /not the released executable \(upgrade\)/);
   await assert.rejects(recheck([programAccount, programData(elf)], () => { throw new Error('release asset changed'); }),
     /release asset changed/);
+});
+
+test('each cluster reads through its own RPC; testnet falls back once to a same-genesis endpoint without history', async () => {
+  const { clusterConnection, TESTNET_FALLBACK_RPC } = await verifier;
+  const chains = JSON.parse(readFileSync(join(root, '.github/chains.json'), 'utf8')).svm;
+  const calls = [];
+  const connect = answers => url => {
+    calls.push(url);
+    return { getGenesisHash: async () => { if (answers[url] instanceof Error) throw answers[url]; return answers[url]; } };
+  };
+  const route = async (cluster, answers) => {
+    calls.length = 0;
+    const { endpoint, history } = await clusterConnection({ cluster, chain: chains[cluster] }, connect(answers), 'key');
+    return { endpoint, history, calls: [...calls] };
+  };
+  for (const cluster of ['solana-mainnet', 'solana-devnet']) {
+    assert.deepEqual(await route(cluster, {}),
+      { endpoint: 'Alchemy', history: true, calls: [`https://${chains[cluster].alchemy}.g.alchemy.com/v2/key`] });
+  }
+  const { publicRpc: official, genesis: testnet } = chains['solana-testnet'];
+  const down = new Error('503 Service Unavailable');
+  assert.deepEqual(await route('solana-testnet', { [official]: testnet }), { endpoint: official, history: true, calls: [official] });
+  assert.deepEqual(await route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: testnet }),
+    { endpoint: TESTNET_FALLBACK_RPC, history: false, calls: [official, TESTNET_FALLBACK_RPC] });
+  // Another cluster's genesis is an identity failure, never skipped; with both endpoints down the run fails.
+  await assert.rejects(route('solana-testnet', { [official]: genesis }), /does not serve solana-testnet: unexpected genesis/);
+  await assert.rejects(route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: genesis }), /does not serve/);
+  await assert.rejects(route('solana-testnet', { [official]: down, [TESTNET_FALLBACK_RPC]: down }),
+    /No solana-testnet RPC answered: .*503.*503/);
+});
+
+test('each cluster reports its own explorer registry, and an unreachable one is unknown, not unverified', async () => {
+  const { explorerReport, REPO_URL } = await verifier;
+  const id = program.toBase58();
+  const target = { authority: authority.toBase58(), commit, executableHash: 'e'.repeat(64) };
+  const entry = { signer: target.authority, is_verified: true, is_closed: false, on_chain_hash: target.executableHash,
+    executable_hash: target.executableHash, repo_url: REPO_URL, commit };
+  const requested = [];
+  const answer = body => async url => {
+    requested.push(url);
+    return { status: 200, json: async () => body };
+  };
+  assert.equal(await explorerReport('solana-mainnet', id, target, answer([entry])), 'OtterSec reports this exact build verified');
+  assert.equal(await explorerReport('solana-devnet', id, target, answer([])), 'Not explorer-verified on solana-devnet for this exact build');
+  assert.deepEqual(requested, [`https://verify.osec.io/status-all/${id}`, `https://verify-devnet.osec.io/status-all/${id}`]);
+  assert.equal(await explorerReport('solana-devnet', id, target, async () => { throw new TypeError('fetch failed'); }),
+    'Explorer state unknown (OtterSec\'s solana-devnet registry): fetch failed');
+  assert.match(await explorerReport('solana-testnet', id, target, async () => assert.fail('requested')),
+    /^Explorer: no hosted verified-build registry for solana-testnet/);
 });
 
 test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {

@@ -162,10 +162,25 @@ export function stepInstructions(step, { program, programData, authority, compre
 
 const describe = ({ step, target, start, end }) => [step, target, start === undefined ? '' : `${start}..${end}`].filter(Boolean).join(' ');
 
+const metadataProgram = account => account?.executable === true && account.owner.equals(LOADER);
+
+// Read-only: whether the canonical IDL holds exactly `idl` with no delegated authority ('current'), something else
+// ('differs'), nothing ('absent'), or the cluster has no Program Metadata program ('unavailable').
+export async function idlState(connection, program, idl) {
+  const [metadata, account] = await connection.getMultipleAccountsInfo([PROGRAM_METADATA, idlAddress(program, 'canonical')],
+    { commitment: 'finalized' });
+  if (!metadataProgram(metadata)) return 'unavailable';
+  const state = observe(account);
+  if (state.kind === 'absent') return 'absent';
+  const current = state.kind === 'metadata' && state.program.equals(program) && state.canonical
+    && state.seed.equals(SEEDS.canonical) && state.content?.equals(idl) === true && !(state.authority !== null && state.mutable);
+  return current ? 'current' : 'differs';
+}
+
 // The Program Metadata program must be deployed on the cluster before anything is signed or funded.
 export async function requireProgramMetadata(connection, cluster) {
   const account = await connection.getAccountInfo(PROGRAM_METADATA, { commitment: 'finalized' });
-  if (!account?.executable || !account.owner.equals(LOADER)) {
+  if (!metadataProgram(account)) {
     throw new Error(`The Program Metadata program ${PROGRAM_METADATA.toBase58()} is not deployed on ${cluster}, so the IDL ` +
       'cannot be published there; nothing was signed. Run without upload_idl to verify the release read-only.');
   }

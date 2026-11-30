@@ -231,3 +231,23 @@ test('the Program Metadata program must be an executable upgradeable-loader prog
       /not deployed on solana-testnet, so the IDL cannot be published there; nothing was signed/);
   }
 });
+
+test('the read-only IDL state distinguishes a missing Program Metadata program, absent, current and different', async () => {
+  const { idlState, uploadIdl } = await idlModule;
+  const { LOADER } = await import('../.github/scripts/svm-kitchen-instructions.mjs');
+  const fake = await chain();
+  const idl = idlOf('read-only');
+  const read = fake.options(idl).read;
+  const connection = metadata => ({ getMultipleAccountsInfo: async (keys, options) => {
+    assert.deepEqual(options, { commitment: 'finalized' });
+    return [metadata, (await read(keys))[1]];
+  } });
+  const deployed = connection({ executable: true, owner: LOADER });
+  assert.equal(await idlState(connection(null), program, idl), 'unavailable');
+  assert.equal(await idlState(deployed, program, idl), 'absent');
+  await uploadIdl(fake.options(idl));
+  assert.equal(await idlState(deployed, program, idl), 'current');
+  assert.equal(await idlState(deployed, program, idlOf('other')), 'differs');
+  other.toBuffer().copy(fake.canonical().data, 33);
+  assert.equal(await idlState(deployed, program, idl), 'differs');
+});
