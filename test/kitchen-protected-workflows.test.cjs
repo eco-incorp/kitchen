@@ -30,10 +30,19 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     assert.equal(on.workflow_dispatch.inputs[input].type, 'boolean');
     assert.equal(on.workflow_dispatch.inputs[input].default, false);
     const writer = jobs[jobName];
+    // A deploy workflow's receipt-only job is approval-gated in the same environment, but holds no signer and no write scope.
+    const receipt = file.startsWith('deploy-') ? jobs.receipt : undefined;
     assert.deepEqual(
       Object.entries(jobs).filter(([, job]) => job.environment !== undefined).map(([name, job]) => [name, job.environment]),
-      [[jobName, 'release-deploy']],
+      [[jobName, 'release-deploy'], ...(receipt ? [['receipt', 'release-deploy']] : [])],
     );
+    if (receipt) {
+      assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
+      assert.match(receipt.if, /github\.ref == 'refs\/heads\/main'.*inputs\.receipt_only == true$/);
+      const approval = receipt.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs release-deploy'));
+      const firstSecret = receipt.steps.findIndex(step => /secrets\./.test(JSON.stringify(step)));
+      assert.ok(approval !== -1 && firstSecret > approval, 'receipt approval precedes any provider key');
+    }
     assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
     assert.match(writer.if, new RegExp(`\\binputs\\.${input}\\b`));
@@ -60,7 +69,8 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       }
     }
     for (const [name, job] of Object.entries(jobs)) {
-      assert.deepEqual(job.permissions ?? permissions, name === jobName ? permissionsFor(file) : readOnly, name);
+      const expected = name === jobName ? permissionsFor(file) : receipt && name === 'receipt' ? receipt.permissions : readOnly;
+      assert.deepEqual(job.permissions ?? permissions, expected, name);
       for (const step of job.steps ?? []) {
         if (step.uses?.startsWith('actions/checkout@')) assert.equal(step.with['persist-credentials'], false, name);
       }

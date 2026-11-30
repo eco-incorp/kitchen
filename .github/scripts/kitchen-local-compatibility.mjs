@@ -86,7 +86,9 @@ export async function checkCompatibility({ target, rules, kitchen, version, plan
     addressesSha256, plan, kitchen.router, kitchen.program,
     proof ? [proof.version, proof.address, proof.runtimeSha256, proof.probe, selected.installed.authority, proof.elfLength]
       : [exception, rules.absence]]));
-  return { status, pairBinding, binding: sha256(JSON.stringify([pairBinding, phase, status])) };
+  const counterpart = proof && { version: proof.version, address: proof.address, runtimeSha256: proof.runtimeSha256,
+    probe: proof.probe, ...(family === 'svm' ? { elfLength: proof.elfLength, authority: selected.installed.authority } : {}) };
+  return { status, pairBinding, binding: sha256(JSON.stringify([pairBinding, phase, status])), ...(counterpart && { counterpart }) };
 }
 
 // A manual run reports a rehearsal and an installed pair; both must bind the same counterpart observation.

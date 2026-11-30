@@ -17,3 +17,5 @@ evidence and explorer links. Recorded fees are native base units (18 decimals on
 On EVM, `kitchenTransactions` identifies the original proxy deployment and `kitchenUpgrades` records later changes. Kitchen 1.4.0 adopted CREATE3 for new Pots. Kitchen 1.5.0 installed a new default Router without changing the proxy, implementation or Pot profile. Existing fixed and Shared Pots kept their Router. The same Router generation can appear at different addresses across releases; resolve the exact release entry and chain record, not just the generation number.
 
 On Solana, `deploymentSignature` identifies original creation and `upgrades` records subsequent upgrades at the same program ID. The version, binary hash and verification in the `kitchen` record identify the Kitchen at the time of the snapshot.
+
+Installed-pair receipts recorded from deploy runs are in [receipts](receipts/README.md).

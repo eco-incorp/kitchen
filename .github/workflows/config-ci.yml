@@ -27,3 +27,29 @@ jobs:
           version: v1.5.1
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test
+
+  # Recorded receipts are checked offline here: canonical, bound by their provenance, and append-only against the base.
+  # Whether an added receipt really came from its deploy run is checked by `receipt-provenance.yml`, which runs from
+  # the base branch. Until that workflow is on the base branch, no receipt can be added.
+  receipts:
+    name: Installed-pair receipts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Check recorded receipts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -z "$BASE_SHA" ]]; then
+            node .github/scripts/kitchen-pair-receipt.mjs check
+          elif git cat-file -e "$BASE_SHA:.github/workflows/receipt-provenance.yml" 2>/dev/null; then
+            node .github/scripts/kitchen-pair-receipt.mjs check --base "$BASE_SHA"
+          else
+            node .github/scripts/kitchen-pair-receipt.mjs check --base "$BASE_SHA" --refuse-additions
+          fi

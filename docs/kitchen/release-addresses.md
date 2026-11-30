@@ -18,7 +18,7 @@ Kitchen, not external CreateX, deploys the Pot's fixed proxy. The Pot constructo
 
 ## Kitchen explorer verification
 
-Run **Kitchen EVM explorer preflight** from `eco-incorp/kitchen` on `main`, which must be the
+Run **Verify EVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the
 default branch. It checks a named Kitchen release and its smoke-tested deployment record.
 Supply the release version, the chain key from `.github/chains.json`, and the representative Pot
 address. The preflight binds the named tag to the release manifest commit and checks the

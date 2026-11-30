@@ -25,11 +25,21 @@ test('accepts a text-only Kitchen tree and rejects an out-of-scope path without 
   add('svm/programs/kitchen/src/example.rs', 'fn main() {}\n');
   assert.equal(scan().status, 0);
 
+  add('svm/programs/kitchen-sbf-features/Cargo.toml', '[package]\n');
+  add('svm/programs/kitchen-sbf-features/src/lib.rs', '#![no_std]\n');
+  assert.equal(scan().status, 0);
+
   add('other/unreviewed-example.txt', 'fixture content only');
   const result = scan();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /path or file mode/);
   assert.doesNotMatch(result.stdout + result.stderr, /unreviewed-example|fixture content/);
+});
+
+test('allows only the two files of the Solana feature-pin crate', t => {
+  const { add, scan } = repository(t);
+  add('svm/programs/kitchen-sbf-features/src/other.rs', 'fn main() {}\n');
+  assert.equal(scan().status, 1);
 });
 
 test('does not print opaque payloads or allow them under text names', t => {

@@ -114,8 +114,8 @@ function assemble(dir, programId) {
       toolchain: {
         solana: SOLANA_VERSION,
         builder: BUILDER,
-        verifiableBuild: { image: VERIFY_IMAGE, solanaVerify: SOLANA_VERIFY_VERSION,
-          libraryName: 'kitchen', mountPath: 'svm', executableHash: EXECUTABLE_HASH },
+        // A workspace build of `mountPath`, without `--library-name`.
+        verifiableBuild: { image: VERIFY_IMAGE, solanaVerify: SOLANA_VERIFY_VERSION, mountPath: 'svm', executableHash: EXECUTABLE_HASH },
       },
     });
   }

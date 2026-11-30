@@ -133,6 +133,7 @@ test('SVM assembly rejects a mismatched IDL or empty SBF and binds both local fi
   assert.equal(validate().manifest.sourceTag, `${pkg}-v${ver}`);
   assert.equal(validate().manifest.addressesSha256, createHash('sha256').update(readFileSync(join(dir, 'addresses.json'))).digest('hex'));
   assert.equal(validate().manifest.toolchain.verifiableBuild.mountPath, 'svm');
+  assert.ok(!Object.hasOwn(validate().manifest.toolchain.verifiableBuild, 'libraryName'), 'a workspace build names no library');
   assert.equal(validate().manifest.toolchain.verifiableBuild.executableHash, 'c'.repeat(64));
   writeFileSync(sbf, 'tampered SBF');
   assert.throws(validate, /digest mismatch: kitchen\.so/);

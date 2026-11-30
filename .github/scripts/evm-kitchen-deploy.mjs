@@ -6,14 +6,15 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { concatHex, decodeAbiParameters, encodeAbiParameters, encodeFunctionData, getCreate2Address, keccak256,
-  parseAbiItem, stringToHex, toHex, zeroAddress } from 'viem';
+import { concatHex, decodeAbiParameters, encodeAbiParameters, encodeFunctionData, getContractAddress, getCreate2Address,
+  keccak256, parseAbiItem, stringToHex, toHex, zeroAddress } from 'viem';
 import { castDeploy, childEnvironment, runFoundry, signerAddress } from './cast-deploy.mjs';
 import { rpcUrl } from './chain-rpc.mjs';
 import { validateInitialExecutionFee } from './evm-kitchen-initial-fee.mjs';
 import { predictPot, predictPotProxy, requireCreate3Activation, validatePotRuntime } from './evm-kitchen-profile.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
 import { checkCompatibility, compatibilityRules, requireSamePair, sha256 } from './kitchen-local-compatibility.mjs';
+import { installedPairReceipt } from './kitchen-pair-receipt.mjs';
 import { initCode, json, version } from './release-artifacts.mjs';
 
 const pkg = 'kitchen-evm';
@@ -27,6 +28,11 @@ const createXProxyHash = keccak256('0x67363d3d37363d34f03d5260086018f3');
 const addressType = [{ type: 'address' }];
 const uintType = [{ type: 'uint256' }];
 const probeSaltType = [{ type: 'string' }, { type: 'bytes32' }, { type: 'address' }];
+const probeBlockSaltType = [...probeSaltType, { type: 'bytes32' }];
+// Compiled from evm/script/KitchenCookCheck.sol; EVM CI requires this to equal a fresh build.
+const kitchenCookCheck = json(new URL('../../evm/script/KitchenCookCheck.json', import.meta.url)).bytecode;
+const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }];
+const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
   'eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas', 'eth_usingBigBlocks']);
 
@@ -107,6 +113,11 @@ export function isUnpairedRepair({ current, actions }, target) {
   return current.router === target.router && actions.length === 1 && actions[0] === 'pot';
 }
 
+// The receipt-only path writes nothing, so it accepts only the exact, fully installed stack and fixed Pot.
+export function requireReceiptInstall({ actions }) {
+  if (actions.length) throw new Error('Receipt-only verification requires the exact fully installed Kitchen and fixed Pot; nothing is written');
+}
+
 export function fixedVerificationPot(kitchen, router, creation) {
   const salt = keccak256(encodeAbiParameters(probeSaltType, ['sauce:fixed-router-verification', keccak256(creation), router]));
   return { salt, verificationPot: predictPot(kitchen, deployer, salt, true) };
@@ -159,8 +170,10 @@ export function readRpc(endpoint, request = fetch) {
   };
 }
 
-function blockView(rpc, number) {
+// `hash` names the block every read is pinned to, for checks that must be fresh at that block.
+function blockView(rpc, number, hash) {
   return {
+    hash,
     code: async (at) => {
       const result = await rpc('eth_getCode', [at, number]);
       if (!hex(result)) throw new Error('Invalid EVM runtime response');
@@ -364,7 +377,9 @@ export function evmCounterpart(view, reserved) {
   };
 }
 
-export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false) {
+// The fixed verification Pot is cooked where it is installed. On the installed pair, a dynamic Private Pot and the
+// Shared Pot are also minted and cooked, but only inside one unsigned call: no Pot is created on chain.
+export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = kitchenCookCheck) {
   const to = target.verificationPot;
   // The fixed Router lives in the released Pot constructor result, not a storage override.
   const overrides = installed ? undefined : rehearsal.potInstalled ? rehearsal.after : {
@@ -375,7 +390,30 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   eq(deployedAddress(await view.call({ to, data: fn('router()') }, overrides)), target.router, 'Cook Pot Router');
   const data = fn('cook(address,bytes)', [counterpart, `0x${payload}`]);
   const raw = await view.call({ from: deployer, to, value: toHex(rehearsal.fee), data }, overrides);
+  if (installed) {
+    for (const answer of await evmInstalledPotKinds(view, target, rehearsal.fee, counterpart, payload, probe)) {
+      eq(answer, raw, 'Installed Pot kind cook answer');
+    }
+  }
   return Buffer.from(raw.slice(2), 'hex');
+}
+
+export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = kitchenCookCheck) {
+  const program = `0x${payload}`;
+  // The Pots are simulated at a salt bound to the pinned block, so state left at an older salt never blocks the check.
+  if (!digest(view.hash)) throw new Error('Installed Pot kinds need the pinned block hash');
+  const salt = keccak256(encodeAbiParameters(probeBlockSaltType,
+    ['sauce:installed-pair-probe', keccak256(program), target.router, view.hash]));
+  const creator = getContractAddress({ from: deployer, nonce: await view.nonce(deployer) }).toLowerCase();
+  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt])]);
+  const [kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter, privateAnswer, sharedAnswer] =
+    decodeAbiParameters(probeResult, await view.call({ from: deployer, value: toHex(fee * 2n), data }));
+  eq(address(kitchenRouter), target.router, 'Installed Kitchen Router');
+  eq(address(privatePot), predictPot(target.kitchen, creator, salt, false), 'Dynamic Private Pot address');
+  eq(address(privateRouter), target.router, 'Dynamic Private Pot Router');
+  eq(address(sharedPot), predictPot(target.kitchen, zeroAddress, salt, true), 'Shared Pot address');
+  eq(address(sharedRouter), target.router, 'Shared Pot Router');
+  return [privateAnswer.toLowerCase(), sharedAnswer.toLowerCase()];
 }
 
 async function verifyStage(view, kind, target, expected, owner, fee) {
@@ -555,7 +593,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
 
 async function main() {
   const [phase, extra] = process.argv.slice(2);
-  if (extra || !['--prepare', '--preflight', '--authorize', '--apply', '--publish-record'].includes(phase)) throw new Error('Expected a Kitchen deployment phase');
+  if (extra || !['--prepare', '--preflight', '--receipt', '--authorize', '--apply', '--publish-record'].includes(phase)) throw new Error('Expected a Kitchen deployment phase');
   const env = process.env;
   const ver = version(env.VERSION);
   const dir = 'kitchen-release';
@@ -564,6 +602,10 @@ async function main() {
     appendFileSync(env.GITHUB_OUTPUT, `binding=${release.binding}\n`);
     return;
   }
+  // `--receipt` verifies the exact installed pair and writes only its receipt: like the preflight it signs,
+  // sends and publishes nothing, needs no approved plan, and reads no deployment record.
+  const receiptOnly = phase === '--receipt';
+  const readOnly = phase === '--preflight' || receiptOnly;
   const chain = env.CHAIN;
   const net = Object.hasOwn(networks, chain) ? networks[chain] : undefined;
   if (!net) throw new Error('Unknown EVM network');
@@ -587,13 +629,13 @@ async function main() {
   const rpc = readRpc(endpoint);
   eq(quantity(await rpc('eth_chainId')), BigInt(net.id), 'EVM provider chain ID');
   const block = await readBlock(rpc);
-  if (phase !== '--preflight') {
+  if (!readOnly) {
     const approved = /^(0x[0-9a-f]+):(0x[0-9a-f]{64})$/.exec(env.APPROVED_EVM_BLOCK ?? '');
     if (!approved || quantity(block.number) < quantity(approved[1]) || (await readBlock(rpc, approved[1])).hash !== approved[2]) {
       throw new Error('Approved EVM preflight block is missing, no longer canonical, or ahead of the provider');
     }
   }
-  const view = blockView(rpc, block.number);
+  const view = blockView(rpc, block.number, block.hash);
   eq(keccak256(await view.code(factory)), identity.create3FactoryCodehash.toLowerCase(), 'CreateX factory runtime hash');
   const scratch = mkdtempSync(join(tmpdir(), 'kitchen-evm-'));
 
@@ -601,23 +643,24 @@ async function main() {
     const target = releaseTarget(release, contracts, dir, scratch);
     const rehearseAt = at => rehearse({ view: at, target, owner, initialFee, contracts, profile, chainId: net.id });
     const rehearsal = await rehearseAt(view);
-    const recordOnly = env.RECORD_ONLY === 'true';
+    const recordOnly = !receiptOnly && env.RECORD_ONLY === 'true';
+    if (receiptOnly) requireReceiptInstall(rehearsal);
     if (recordOnly && rehearsal.actions.length) throw new Error('Record recovery requires the exact fully installed Kitchen and fixed Pot; no writes will be sent');
     if (rehearsal.actions.length && (phase === '--authorize' || env.APPLY_REQUESTED === 'true')) requireIssuanceOwner(owner);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Preflight block hash');
     if (needsPotChangeAcknowledgement(rehearsal) && env.POT_CHANGE_ACK !== 'true') {
-      if (phase !== '--preflight' || env.APPLY_REQUESTED === 'true') {
+      if (!readOnly || env.APPLY_REQUESTED === 'true') {
         requireCreate3Activation({ scheme: 'create3', acknowledged: env.POT_CHANGE_ACK });
       }
       console.log('Apply requires acknowledging the scoped CREATE3 factory change before chain writes');
     }
     const approvedPlan = rehearsalBinding(chain, binding, owner, target, rehearsal);
-    if (phase !== '--preflight' && env.EXPECTED_REHEARSAL_BINDING !== approvedPlan) {
+    if (!readOnly && env.EXPECTED_REHEARSAL_BINDING !== approvedPlan) {
       throw new Error('Kitchen state or write plan changed since preflight; dispatch a fresh rehearsal');
     }
     const record = deploymentRecord(chain, net.id, release.manifest, target);
     const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`);
-    const manual = env.REQUIRE_PAIRED === 'true';
+    const manual = env.REQUIRE_PAIRED === 'true' || receiptOnly;
     let hyperFee;
     if (!manual) {
       assertDeploymentRecordSlot(pkg, ver, dir, binding, recordName, bytes);
@@ -628,7 +671,7 @@ async function main() {
       if (quantity(fundingBlock.number) < quantity(block.number)) throw new Error('EVM provider is behind the approved rehearsal');
       await verifyFunding(rpc, fundingBlock.number, net, rehearsal, hyperFee);
     }
-    if (phase !== '--preflight') {
+    if (!readOnly) {
       const latestView = blockView(rpc, fundingBlock.number);
       if (rehearsal.current) eq((await liveKitchen(latestView, target.kitchen)).owner, owner, 'Kitchen owner before apply');
       await requireOwnerEOA(latestView, owner, ownerWrite(rehearsal.current, target));
@@ -654,7 +697,9 @@ async function main() {
     });
     const candidate = await verifyPair(view);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Compatibility block hash');
-    if (phase === '--preflight') {
+    const kitchenIdentity = { ...release.pins, router: target.router, implementation: target.implementation,
+      kitchen: target.kitchen, verificationPot: target.verificationPot };
+    if (readOnly) {
       let installedOutput = 'installed_status=not-verified\n';
       console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
       if (manual) {
@@ -664,7 +709,13 @@ async function main() {
           const installed = requireSamePair(candidate, await verifyPair(view, rehearsal, true));
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
-          console.log(`Kitchen compatibility: ${installed.status} (unsigned fixed-Router Pot cook passed without overrides)`);
+          console.log(`Kitchen compatibility: ${installed.status} (unsigned cooks passed without overrides: fixed verification Pot, simulated dynamic Private and Shared Pots)`);
+          const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed);
+          console.log(receipt.bytes.toString());
+          if (receiptOnly) {
+            writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+            console.log(`Installed-pair receipt ${receipt.name} sha256:${sha256(receipt.bytes)}`);
+          }
         }
       }
       appendFileSync(env.GITHUB_OUTPUT, `binding=${approvedPlan}\ncompatibility=${candidate.binding}\ncompatibility_status=${candidate.status}\nblock=${fundingBlock.number}:${fundingBlock.hash}\n${installedOutput}`);
@@ -688,12 +739,19 @@ async function main() {
     const floor = lastWrite ?? fundingBlock;
     if (quantity(final.number) < quantity(floor.number)) throw new Error('EVM provider is behind the last verified deployment observation');
     eq((await readBlock(rpc, floor.number)).hash, floor.hash, 'Last deployment observation block hash');
-    const finalView = blockView(rpc, final.number);
+    const finalView = blockView(rpc, final.number, final.hash);
     const installed = await verifyPair(finalView, rehearsal, true);
     eq(installed.pairBinding, candidate.pairBinding, 'Installed Kitchen compatibility');
     eq((await readBlock(rpc, final.number)).hash, final.hash, 'Final confirmed block hash');
-    console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned fixed-Router Pot cook passed)' : ' (counterpart absent; no paired claim)'}`);
+    console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);
     writeFileSync(recordName, bytes, { flag: 'wx' });
+    if (installed.status === 'installed-pair') {
+      const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed);
+      writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+      console.log(`Installed-pair receipt ${receipt.name} sha256:${sha256(receipt.bytes)}`);
+    } else if (selectedVersion) {
+      throw new Error('Compatibility: a paired deploy finished without an installed-pair result');
+    }
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT,
       `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`);
     console.log(`Verified ${recordName}; representative Pot ${target.verificationPot}`);

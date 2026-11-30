@@ -41,6 +41,8 @@ jobs:
           forge build src/Pot.sol
           node script/generate-kitchen-pot-profile.mjs --check
           forge build --sizes
+      - name: Verify the committed Kitchen cook check bytecode
+        run: jq -e --slurpfile committed script/KitchenCookCheck.json '.bytecode.object == $committed[0].bytecode' out/KitchenCookCheck.sol/KitchenCookCheck.json
       - run: forge test
       - run: forge test --isolate --match-contract '^KitchenCreate3LifecycleTest$'
       - name: Reject sequential storage in the Kitchen, Pot and Router

@@ -45,4 +45,4 @@ Use the [cutover inventory](../kitchen-cutover-inventory.md) to reconcile exposu
 
 ## Deploy-time compatibility
 
-Kitchen CI and release do not resolve a counterpart. On an existing target, the manual compatibility workflow and deploy preflight use the same unsigned cook against the exact candidate Kitchen and exact deployed counterpart release. Apply rechecks both before writes and verifies installed state afterward. An eligible empty-target bootstrap or repair records no pair verification. See [deployment](deployment.md) for the check and owner setup.
+Kitchen CI and release do not resolve a counterpart. On an existing target, the manual compatibility workflow and deploy preflight use the same unsigned cook against the exact candidate Kitchen and exact deployed counterpart release. Apply rechecks both before writes and verifies installed state afterward, then writes an installed-pair receipt for recording by pull request. An eligible empty-target bootstrap or repair records no pair verification. See [deployment](deployment.md) for the check and owner setup.

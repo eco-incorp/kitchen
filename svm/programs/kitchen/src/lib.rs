@@ -60,11 +60,14 @@ pub const COOK_FROM_ACCOUNT_DISCRIMINATOR: [u8; 8] =
 /// Bounded by `finalize_code_buffer`, which hashes the whole program in **one instruction**:
 /// measured at 531,110 CU at this size, against the 1,400,000 a transaction can request — ~2.6x
 /// headroom, and `finalize_at_max_code_len_fits_the_compute_budget` asserts it. A cap above what
-/// finalize can hash would be worse than no cap: a program could be written across every chunk and
-/// then be impossible to finalize, the failure landing on the last instruction after all the cost
+/// finalize can hash would be worse than no cap:
+/// a program could be written across every chunk and
+/// then be impossible to finalize, the failure landing
+/// on the last instruction after all the cost
 /// was paid.
 ///
-/// Not the account ceiling. `MAX_PERMITTED_DATA_LENGTH` is 10 MiB, but finalize cannot hash that in
+/// Not the account ceiling. `MAX_PERMITTED_DATA_LENGTH` is 10
+/// MiB, but finalize cannot hash that in
 /// one instruction, and the staging cost — one transaction per ~900-byte chunk, one
 /// `grow_code_buffer` per [`GROWTH_STEP`], and rent on a `len`-sized account for as long as the
 /// program lives — scales the whole way there.
@@ -231,9 +234,13 @@ mod tests {
         );
     }
 
-    /// The discriminators of the three engine instructions this program calls, each the sighash
-    /// of the instruction's name. They are the interface between the two programs: an engine
-    /// answers these names, so a constant that drifted from its name would reach `close_pot` or a
+    /// The discriminators of the three engine
+    /// instructions this program
+    /// calls, each the sighash
+    /// of the instruction's name. They are the
+    /// interface between the two programs: an engine
+    /// answers these names, so a constant that drifted
+    /// from its name would reach `close_pot` or a
     /// cook as a runtime `InvalidInstruction`.
     #[test]
     fn engine_discriminators_are_their_instruction_sighashes() {

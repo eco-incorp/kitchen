@@ -25,7 +25,8 @@ use crate::{CLOSE_ACCOUNT_DISCRIMINATOR, POT_SEED};
 ///
 /// Re-creating afterwards is `create_pot` at the same seed, which lands a fresh, zeroed account.
 /// That is a different account in every sense that matters — nothing in this program treats a Pot
-/// address as a cross-lifecycle trust anchor, for the same reason a code buffer address is not one.
+/// address as a cross-lifecycle trust anchor, for the
+/// same reason a code buffer address is not one.
 #[derive(Accounts)]
 #[instruction(salt: [u8; 32])]
 pub struct ClosePot<'info> {

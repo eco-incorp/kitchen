@@ -1,0 +1,32 @@
+name: Installed-pair receipt provenance
+
+# Runs this workflow and the verifier as they are on the base branch, never the pull request's code: nothing from
+# the head is checked out, imported or run. The receipts directory of the event's exact head commit is compared with
+# its merge base with the event's exact base commit through the Git object API, and the bytes of each added receipt
+# pair are read as blobs by object ID, as data, with a read-only token. Each pair is verified against its GitHub run
+# and artifact. A pull request that changes no receipt pair passes with nothing to verify.
+on:
+  pull_request_target:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    name: Verify added installed-pair receipts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - name: Verify receipt pairs with the base branch's verifier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/kitchen-pair-receipt.mjs check-pr

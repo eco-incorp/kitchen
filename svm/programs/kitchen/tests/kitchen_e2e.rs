@@ -879,6 +879,33 @@ fn cook_runs_the_staged_bytecode_matching_inline() {
     assert_eq!(cooked, inline_execute(&mut svm, &payer));
 }
 
+/// Deploy-time compatibility stages, seals and cooks in one transaction, so its buffer never outlives
+/// the simulation that created it.
+#[test]
+fn one_transaction_stages_seals_and_cooks_matching_inline() {
+    let (mut svm, payer) = setup();
+    let owner = payer.pubkey();
+    let pin = sha256(PROGRAM);
+
+    let cooked = send(
+        &mut svm,
+        &payer,
+        &[
+            heap_frame(),
+            create_ix(&owner, 39, PROGRAM.len() as u32),
+            write_ix(&owner, 39, 0, PROGRAM),
+            finalize_ix(&owner, 39, PROGRAM.len() as u32, pin),
+            cook_from_account_ix(&owner, 39, Some(pin)),
+        ],
+    )
+    .unwrap()
+    .return_data
+    .data;
+
+    assert_eq!(cooked, expected_word(50));
+    assert_eq!(cooked, inline_execute(&mut svm, &payer));
+}
+
 #[test]
 fn cook_runs_a_buffer_grown_past_one_step() {
     let (mut svm, payer) = setup();

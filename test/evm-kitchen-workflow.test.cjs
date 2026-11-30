@@ -15,7 +15,7 @@ test('unsigned deployment is the default and every registered EVM network is rea
 
 test('chain and release writes keep signer and job token scoped to the approved default-main apply', () => {
   const { apply } = workflow.jobs;
-  assert.equal(apply.needs, 'preflight');
+  assert.deepEqual(apply.needs, ['modes', 'preflight']);
   for (const guard of ["github.repository == 'eco-incorp/kitchen'", "github.ref == 'refs/heads/main'", "github.event.repository.default_branch == 'main'", "github.event_name == 'workflow_dispatch'", 'inputs.apply == true', 'inputs.dry_run == false']) {
     assert.ok(apply.if.includes(guard), guard);
   }

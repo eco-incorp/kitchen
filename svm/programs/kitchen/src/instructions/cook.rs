@@ -16,10 +16,12 @@ use crate::{EXECUTE_DISCRIMINATOR, POT_SEED};
 /// instruction data, so it is capped by the transaction packet and by the CPI data budget — the
 /// same ceilings that made `cook_from_account` forward its bytecode by reference. Anything past a
 /// few hundred bytes belongs in a code buffer. This transport is for programs small enough that staging
-/// them across `create_code_buffer` → `write_code_buffer` → `finalize_code_buffer` costs more transactions than
+/// them across `create_code_buffer` → `write_code_buffer`
+/// → `finalize_code_buffer` costs more transactions than
 /// running them.
 ///
-/// **No `pin`.** `pin` gates a cook on the code buffer's recorded `content_sha256` — a promise that the
+/// **No `pin`.** `pin` gates a cook on the
+/// code buffer's recorded `content_sha256` — a promise that the
 /// bytes on chain are the bytes the caller compiled. Here the caller supplies the bytes in the same
 /// transaction that runs them, so there is no stored image to disagree with and nothing a hash
 /// could establish. A `pin` parameter would compare the caller's bytes against the caller's own
@@ -37,9 +39,11 @@ pub struct Cook<'info> {
     /// CHECK: the engine to run, chosen by the caller — as in `cook_from_account`, with no
     /// address constraint, so this account is authoritative for where the CPI goes.
     pub engine_program: UncheckedAccount<'info>,
-    /// CHECK: the acting Pot — a PDA of this program, `[POT_SEED, owner, pot_salt]` at `pot_bump`.
+    /// CHECK: the acting Pot — a PDA
+    /// of this program, `[POT_SEED, owner, pot_salt]` at `pot_bump`.
     /// The kitchen signs it via `invoke_signed`. The `seeds` constraint validates the address on
-    /// this side with the caller's `pot_bump`: one `create_program_address`, where a bare `bump`
+    /// this side with the caller's `pot_bump`:
+    /// one `create_program_address`, where a bare `bump`
     /// would search for the canonical one on every cook. The supplied engine receives the Pot
     /// address and signature. The account need not exist when a program uses no Pot storage.
     #[account(seeds = [POT_SEED, owner.key().as_ref(), &pot_salt], bump = pot_bump)]
@@ -54,8 +58,7 @@ pub(crate) fn handler<'info>(
     bytecode: Vec<u8>,
     max_execution_fee: u64,
 ) -> Result<()> {
-    // Charge in the Kitchen, before invoking any caller-selected engine. A failed engine CPI
-    // rolls this transfer back with the rest of the instruction; a cook pays once however many
+    // Charge in the Kitchen, before invoking any caller-selected engine. A failed engine CPI rolls this transfer back with the rest of the instruction; a cook pays once however many
     // programs it runs.
     ctx.accounts.fee.charge(max_execution_fee)?;
     cpi::cook(

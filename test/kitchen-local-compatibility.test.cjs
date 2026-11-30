@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -59,6 +60,19 @@ test('only eligible bootstrap or repair with complete public absence inventory c
   await assert.rejects(checked({ ...options, exception: 'repair', rules: { ...rules, absence: [] } }), /absence inventory/);
   await assert.rejects(checked({ ...options, exception: 'bootstrap', inspect }), /occupied/);
   await assert.rejects(checked({ ...options, exception: 'repair', rules: { ...rules, absence: [`0x${'2'.repeat(40)}`] } }), /absence inventory/);
+});
+
+test('only a selected counterpart reports its identity; an unpaired check reports none', async () => {
+  const runCook = async () => Buffer.from('90'.padStart(64, '0'), 'hex');
+  const installedPhase = { phase: 'installed', verifyInstalled: async () => {} };
+  const installed = await checked({ ...installedPhase, runCook });
+  assert.deepEqual(installed.counterpart, { version: '2.1.0', address, runtimeSha256, probe: 'arithmetic-v1' });
+  assert.deepEqual((await checked({ runCook, plan: '1'.repeat(64) })).counterpart, installed.counterpart);
+  for (const exception of ['bootstrap', 'repair', 'record-recovery']) {
+    const unpaired = await checked({ ...installedPhase, version: '', exception, inspect: async () => null, runCook });
+    assert.equal(unpaired.status, exception);
+    assert.equal(unpaired.counterpart, undefined);
+  }
 });
 
 const solanaTestnet = { family: 'svm', name: 'solana-testnet', identity: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' };
@@ -194,8 +208,6 @@ test('EVM unsigned candidate cook overlays only Kitchen state and never the coun
   const overlays = results.at(-1);
   assert.equal(overlays[target.verificationPot].code, rehearsal.expected.pot);
   assert.ok(!Object.hasOwn(overlays, address));
-  await evmCompatibilityCook(view, target, rehearsal, address, 'abcd', true);
-  assert.equal(results.at(-1), undefined);
   await assert.rejects(evmCompatibilityCook(view, target, rehearsal, target.kitchen, 'abcd'), /overlapping/);
   await assert.rejects(evmCounterpart({ code: async () => '0x', nonce: async () => 1n }, [address])(address), /overlaps/);
   assert.equal(isIncompleteBootstrap({ current: null, actions: ['implementation', 'kitchen', 'setRouter', 'pot'] }), true);
@@ -235,6 +247,9 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
   data.data[12] = 1;
   owner.toBuffer().copy(data.data, 13);
   image.copy(data.data, 45);
+  // Each cook simulates the inline transport, then the same bytecode staged through a finalized code buffer.
+  const simulated = [];
+  const staged = { answer: undefined, err: null };
   const connection = {
     getMultipleAccountsInfoAndContext: async ([programId, dataId], options) => {
       assert.ok(programId.equals(engine) && dataId.equals(dataKey));
@@ -245,9 +260,21 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
     simulateTransaction: async (transaction, options) => {
       assert.ok(transaction.signatures.every(signature => Buffer.from(signature).equals(Buffer.alloc(64))));
       assert.deepEqual(options, { commitment: 'finalized', minContextSlot: 10, sigVerify: false });
-      const call = transaction.message.compiledInstructions.at(-1);
-      assert.ok(Buffer.from(call.data).includes(Buffer.from(programs.svm, 'hex')));
-      return { context: { slot: 11 }, value: { err: null, returnData } };
+      const { message } = transaction;
+      const calls = message.compiledInstructions.filter(call => message.staticAccountKeys[call.programIdIndex].toBase58() === idl.address);
+      const names = calls.map(call => idl.instructions.find(item => Buffer.from(call.data).subarray(0, 8).equals(Buffer.from(item.discriminator))).name);
+      simulated.push(names);
+      const bytecode = Buffer.from(programs.svm, 'hex');
+      if (names.at(-1) === 'cook') {
+        assert.ok(Buffer.from(calls.at(-1).data).includes(bytecode));
+        return { context: { slot: 11 }, value: { err: null, returnData } };
+      }
+      const pin = createHash('sha256').update(bytecode).digest();
+      assert.ok(Buffer.from(calls[1].data).includes(bytecode));
+      assert.ok(Buffer.from(calls[2].data).includes(pin) && Buffer.from(calls[3].data).includes(pin));
+      const answer = staged.answer ?? Buffer.from(returnData.data[0], 'base64');
+      return { context: { slot: 11 }, value: { err: staged.err,
+        returnData: { ...returnData, data: [answer.toString('base64'), 'base64'] } } };
     },
   };
   const spec = { elfLength: image.length };
@@ -266,6 +293,13 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
   const returnData = { programId: engine.toBase58(), data: [answer.toString('base64'), 'base64'] };
   const cook = () => svmCompatibilityCook(connection, { idl }, owner, { existingFee: '0', slot: 10 }, '1', engine.toBase58(), programs.svm);
   assert.deepEqual(await cook(), { result: answer, slot: 11 });
+  assert.deepEqual(simulated, [['cook'], ['create_code_buffer', 'write_code_buffer', 'finalize_code_buffer', 'cook_from_account']]);
+  staged.answer = Buffer.alloc(32, 1);
+  await assert.rejects(cook, /inline and staged cooks returned different answers/);
+  staged.answer = undefined;
+  staged.err = { InstructionError: [3, 'Custom'] };
+  await assert.rejects(cook, /staged cook failed/);
+  staged.err = null;
   const { checkCompatibility, compatibilityRules } = await library;
   const target = { family: 'svm', name: 'solana-testnet', identity: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' };
   const rules = compatibilityRules(target);
@@ -285,12 +319,15 @@ test('Solana validates canonical finalized ProgramData and accepts only unsigned
   const actual = await checkCompatibility({ ...options, phase: 'installed', verifyInstalled: async () => {} });
   assert.equal(actual.status, 'installed-pair');
   assert.equal(actual.pairBinding, rehearsal.pairBinding);
+  assert.deepEqual(actual.counterpart, { version: release.version, address: release.address, runtimeSha256: release.runtimeSha256,
+    probe: 'arithmetic-v1', elfLength: release.elfLength, authority: owner.toBase58() });
   assert.notEqual(actual.binding, rehearsal.binding);
   // The loader authority comes from the finalized snapshot; a change between preflight and apply changes both digests.
   const drifted = await checkCompatibility({ ...options,
     inspect: async () => ({ ...installed, authority: null, runtimeSha256: release.runtimeSha256 }) });
   assert.notEqual(drifted.pairBinding, rehearsal.pairBinding);
   assert.notEqual(drifted.binding, rehearsal.binding);
+  assert.equal(drifted.counterpart.authority, null);
   await assert.rejects(checkCompatibility({ ...options, inspect: async () => ({ runtimeSha256: release.runtimeSha256 }) }),
     /loader authority/);
   returnData.programId = owner.toBase58();
@@ -442,7 +479,7 @@ test('manual compatibility and deployment share an unsigned workflow that cannot
     assert.equal(job.with.family, family);
     assert.ok(!['apply_requested', 'record_only', 'deployment_signature'].some(name => Object.hasOwn(job.with, name)));
     const writes = local.jobs.apply;
-    assert.equal(writes.needs, 'preflight');
+    assert.deepEqual(writes.needs, ['modes', 'preflight']);
     assert.match(writes.if, /inputs\.apply == true/);
     assert.equal(writes.concurrency.group, 'kitchen-production-writes');
     const signer = writes.steps.find(step => Object.keys(step.env ?? {}).some(key => key.endsWith('PRIVATE_KEY')));

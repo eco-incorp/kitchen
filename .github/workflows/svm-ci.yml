@@ -62,7 +62,7 @@ jobs:
       - run: cargo clippy --locked -p kitchen --all-targets --all-features -- -D warnings
       - name: Build SBF
         run: |
-          cargo build-sbf --manifest-path programs/kitchen/Cargo.toml -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
+          cargo build-sbf -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
           if grep -Ei 'stack offset.*exceeded|max(imum)? stack frame|overwrites.*frame' "$RUNNER_TEMP/sbf-build.log"; then exit 1; fi
           test -s target/deploy/kitchen.so
       - run: cargo test --locked -p kitchen

@@ -101,7 +101,9 @@ jobs:
           trap 'rm -rf "$SBF" "$EXPORT"' EXIT
           mkdir "$STAGE"
           # cargo build-sbf may emit an ephemeral build keypair. Never read or stage it.
-          cargo build-sbf --manifest-path programs/kitchen/Cargo.toml --sbf-out-dir "$SBF" -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
+          # A workspace build with no package selector unifies every member's dependency features;
+          # `programs/kitchen-sbf-features` pins them. Both builds below must use this form.
+          cargo build-sbf --sbf-out-dir "$SBF" -- --locked 2>&1 | tee "$RUNNER_TEMP/sbf-build.log"
           test -s "$SBF/kitchen.so"
           check_stack_frames() {
             if grep -Ei 'stack offset.*exceeded|max(imum)? stack frame|overwrites.*frame' "$1"; then exit 1; fi
@@ -121,7 +123,7 @@ jobs:
               exit 1
             fi
           done
-          solana-verify build "$EXPORT" --base-image "$VERIFY_IMAGE" --library-name kitchen 2>&1 | tee "$RUNNER_TEMP/kitchen-verifiable.log"
+          solana-verify build "$EXPORT" --base-image "$VERIFY_IMAGE" 2>&1 | tee "$RUNNER_TEMP/kitchen-verifiable.log"
           sed $'s/\033\\[[0-9;]*m//g' "$RUNNER_TEMP/kitchen-verifiable.log" > "$RUNNER_TEMP/kitchen-verifiable-clean.log"
           check_stack_frames "$RUNNER_TEMP/kitchen-verifiable-clean.log"
           cmp Cargo.lock "$EXPORT/Cargo.lock"

@@ -24,7 +24,8 @@ use crate::{CODE_BUFFER_SEED, CODE_SEED, EXECUTE_FROM_ACCOUNT_DISCRIMINATOR, POT
 /// Pot-signed CPI at accounts of their choice. `pin` does not close it: pinning fixes the *code*,
 /// and the substitution is in the *accounts*.
 ///
-/// The narrower fix — keep it open and let anyone run a code buffer, but sign the Pot only when the
+/// The narrower fix — keep it open and let anyone
+/// run a code buffer, but sign the Pot only when the
 /// owner also signed — is the same predicate written twice. If the interesting case for a
 /// permissionless keeper returns, the shape to reach for is an explicit delegation account, not a
 /// relaxation here.
@@ -52,8 +53,10 @@ pub struct CookFromAccount<'info> {
     /// goes. An earlier revision pinned it and warned against exactly this change — that guarantee
     /// is now given up on purpose, and `owner`'s signature is what stands in its place.
     pub engine_program: UncheckedAccount<'info>,
-    /// CHECK: the acting Pot — a PDA of this program, `[POT_SEED, owner, pot_salt]` at `pot_bump`.
-    /// The `seeds` constraint validates `pot_bump`, as in `cook`. The supplied engine receives
+    /// CHECK: the acting Pot — a PDA
+    /// of this program, `[POT_SEED, owner, pot_salt]` at `pot_bump`.
+    /// The `seeds` constraint validates `pot_bump`, as
+    /// in `cook`. The supplied engine receives
     /// the Pot address and the signature produced by `invoke_signed`.
     #[account(seeds = [POT_SEED, owner.key().as_ref(), &pot_salt], bump = pot_bump)]
     pub pot: UncheckedAccount<'info>,

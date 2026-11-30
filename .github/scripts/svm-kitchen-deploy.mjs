@@ -11,6 +11,7 @@ import { rpcUrl } from './chain-rpc.mjs';
 import { json, validateRelease } from './release-artifacts.mjs';
 import { assertDeploymentRecordSlot, checkedDeployRelease, prepareDeployRelease, publishDeploymentRecord } from './kitchen-deploy-release.mjs';
 import { checkCompatibility, compatibilityRules, requireCounterpart, requireSamePair } from './kitchen-local-compatibility.mjs';
+import { installedPairReceipt } from './kitchen-pair-receipt.mjs';
 import { ensureFee, feeAccountAbsent, requireUpgradeAuthority } from './svm-execution-fee.mjs';
 import { feeAccounts, ix, LOADER, pda, pdaWithBump, readFee, uint } from './svm-kitchen-instructions.mjs';
 
@@ -175,31 +176,48 @@ async function smoke(connection, artifact, authority, initialFee, init, minConte
       (init && readFee(idl, fee) !== BigInt(initialFee))) throw new Error('unsigned Kitchen simulation readback mismatch');
 }
 
+// Each compatibility cook runs both Kitchen transports in unsigned simulations: inline bytecode, then the same bytecode
+// from a finalized code buffer. The buffer exists only inside its simulated transaction.
 export async function svmCompatibilityCook(connection, { idl }, authority, { existingFee, slot }, initialFee, at, payload, isolatedFee) {
   const accounts = { ...feeAccounts(idl, authority), owner: authority, engine_program: new PublicKey(at) };
-  const args = { pot_salt: Buffer.alloc(32), bytecode: Buffer.from(payload, 'hex'),
-    max_execution_fee: BigInt(existingFee ?? isolatedFee ?? initialFee) };
+  const bytecode = Buffer.from(payload, 'hex');
+  const args = { pot_salt: Buffer.alloc(32), bytecode, max_execution_fee: BigInt(existingFee ?? isolatedFee ?? initialFee) };
   [accounts.pot, args.pot_bump] = pdaWithBump(idl, 'cook', 'pot', accounts, args);
-  const instructions = [
+  const prefix = [
     ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
     ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
     ...(existingFee === null ? [ix(idl, 'initialize_execution_fee', accounts, { initial_fee: BigInt(initialFee) })] : []),
     ...(existingFee === null && isolatedFee === '0' ? [ix(idl, 'set_execution_fee', accounts, { fee: 0n })] : []),
-    ix(idl, 'cook', accounts, args),
   ];
-  const { blockhash } = await connection.getLatestBlockhash(finalized(slot));
-  const message = new TransactionMessage({ payerKey: authority, recentBlockhash: blockhash, instructions }).compileToV0Message();
-  const { context, value } = await connection.simulateTransaction(new VersionedTransaction(message), {
-    ...finalized(slot), sigVerify: false,
-  });
-  const checkedSlot = requireSlot(context, slot);
-  const { returnData } = value;
-  if (value.err !== null || returnData?.programId !== at || returnData.data?.length !== 2 ||
-      returnData.data[1] !== 'base64' || typeof returnData.data[0] !== 'string' || returnData.data[0].length !== 44) {
-    throw new Error('Compatibility: unsigned Solana cook failed or returned from the wrong program');
+  const nonce = randomBytes(8).readBigUInt64LE();
+  const staged = { ...accounts };
+  staged.code_buffer = pda(idl, 'create_code_buffer', 'code_buffer', staged, { nonce });
+  staged.code = pda(idl, 'create_code_buffer', 'code', staged);
+  const pin = createHash('sha256').update(bytecode).digest();
+  const transports = [['inline', [ix(idl, 'cook', accounts, args)]], ['staged', [
+    ix(idl, 'create_code_buffer', staged, { nonce, capacity: bytecode.length }),
+    ix(idl, 'write_code_buffer', staged, { offset: 0, chunk: bytecode }),
+    ix(idl, 'finalize_code_buffer', staged, { len: bytecode.length, expected_sha256: pin }),
+    ix(idl, 'cook_from_account', staged, { ...args, pin }),
+  ]]];
+  let result, checkedSlot = slot;
+  for (const [transport, cook] of transports) {
+    const { blockhash } = await connection.getLatestBlockhash(finalized(slot));
+    const message = new TransactionMessage({ payerKey: authority, recentBlockhash: blockhash, instructions: [...prefix, ...cook] }).compileToV0Message();
+    const { context, value } = await connection.simulateTransaction(new VersionedTransaction(message), {
+      ...finalized(slot), sigVerify: false,
+    });
+    checkedSlot = Math.max(checkedSlot, requireSlot(context, slot));
+    const { returnData } = value;
+    if (value.err !== null || returnData?.programId !== at || returnData.data?.length !== 2 ||
+        returnData.data[1] !== 'base64' || typeof returnData.data[0] !== 'string' || returnData.data[0].length !== 44) {
+      throw new Error(`Compatibility: unsigned Solana ${transport} cook failed or returned from the wrong program`);
+    }
+    const answer = Buffer.from(returnData.data[0], 'base64');
+    if (answer.length !== 32 || answer.toString('base64') !== returnData.data[0]) throw new Error('Compatibility: invalid cook answer bytes');
+    if (result && !answer.equals(result)) throw new Error('Compatibility: inline and staged cooks returned different answers');
+    result = answer;
   }
-  const result = Buffer.from(returnData.data[0], 'base64');
-  if (result.length !== 32 || result.toString('base64') !== returnData.data[0]) throw new Error('Compatibility: invalid cook answer bytes');
   return { result, slot: checkedSlot };
 }
 
@@ -419,6 +437,13 @@ function releaseInputs() {
   return { version, cluster, dir, initialFee, authority, chain, artifact };
 }
 
+// The receipt-only path writes nothing, so it accepts only exact installed bytes with an initialized fee.
+export function requireReceiptInstall(state) {
+  if (state.state !== 'current' || state.existingFee === null) {
+    throw new Error('Kitchen receipt-only verification requires exact installed bytes and an initialized fee; nothing is written');
+  }
+}
+
 async function main() {
   const [mode] = process.argv.slice(2);
   const { VERSION, ARTIFACT_DIR, RUNNER_TEMP, RELEASE_BINDING, APPROVED_RELEASE_BINDING } = process.env;
@@ -428,9 +453,13 @@ async function main() {
     appendFileSync(process.env.GITHUB_OUTPUT, `binding=${binding}\n`);
     return;
   }
-  if (!['preflight', 'authorize', 'apply', 'publish'].includes(mode)) throw new Error('expected deploy mode');
+  if (!['preflight', 'receipt', 'authorize', 'apply', 'publish'].includes(mode)) throw new Error('expected deploy mode');
+  // `receipt` verifies the exact installed pair and writes only its receipt: like the preflight it signs, sends and
+  // publishes nothing, needs no approved plan, and reads no deployment record or loader history.
+  const receiptOnly = mode === 'receipt';
+  const readOnly = mode === 'preflight' || receiptOnly;
   const { version, cluster, dir, initialFee, authority, chain, artifact } = releaseInputs();
-  if (mode !== 'preflight' && RELEASE_BINDING !== APPROVED_RELEASE_BINDING) throw new Error('approved Kitchen release changed');
+  if (!readOnly && RELEASE_BINDING !== APPROVED_RELEASE_BINDING) throw new Error('approved Kitchen release changed');
   const { binding: releaseBinding, pins } = checkedDeployRelease('kitchen-svm', version, dir, RELEASE_BINDING);
   const recordName = `deployment-kitchen-${cluster}.json`;
   if (mode === 'publish') {
@@ -440,17 +469,18 @@ async function main() {
   const endpoint = rpcUrl(chain, process.env.ALCHEMY_API_KEY);
   const connection = new Connection(endpoint, 'finalized');
   if (await connection.getGenesisHash() !== chain.genesis) throw new Error('unexpected Solana cluster genesis');
-  const approved = mode === 'preflight' ? 0 : Number(process.env.APPROVED_SVM_SLOT);
-  if (mode !== 'preflight' && !/^[1-9][0-9]*$/.test(process.env.APPROVED_SVM_SLOT ?? '')) {
+  const approved = readOnly ? 0 : Number(process.env.APPROVED_SVM_SLOT);
+  if (!readOnly && !/^[1-9][0-9]*$/.test(process.env.APPROVED_SVM_SLOT ?? '')) {
     throw new Error('Kitchen deployment needs the approved finalized preflight slot');
   }
   if (!Number.isSafeInteger(approved)) throw new Error('Kitchen approved finalized slot is invalid');
   const before = await inspect(connection, artifact, authority, approved);
-  const recordOnly = process.env.RECORD_ONLY === 'true';
-  if (process.env.REQUIRE_PAIRED !== 'true' && !recordOnly) await requireFunding(connection, before, artifact, authority, initialFee);
+  if (receiptOnly) requireReceiptInstall(before);
+  const recordOnly = !receiptOnly && process.env.RECORD_ONLY === 'true';
+  if (process.env.REQUIRE_PAIRED !== 'true' && !recordOnly && !receiptOnly) await requireFunding(connection, before, artifact, authority, initialFee);
   const { accounts, slot } = before;
   let observationSlot = slot;
-  const recoverySignature = process.env.RECOVERY_SIGNATURE;
+  const recoverySignature = receiptOnly ? undefined : process.env.RECOVERY_SIGNATURE;
   if (recordOnly && (before.state !== 'current' || before.existingFee === null)) {
     throw new Error('Kitchen record recovery requires exact installed bytes and an initialized fee; no writes will be sent');
   }
@@ -462,13 +492,13 @@ async function main() {
     addresses: artifact.addressesSha256, so: artifact.soSha256, idl: artifact.idlSha256, state });
   const digest = planBinding(before);
   if (before.state === 'current') await smoke(connection, artifact, authority, initialFee, before.existingFee === null, slot);
-  if (mode !== 'preflight' && digest !== process.env.APPROVED_PREFLIGHT_DIGEST) {
+  if (!readOnly && digest !== process.env.APPROVED_PREFLIGHT_DIGEST) {
     throw new Error('release or on-chain state changed since unsigned preflight');
   }
   const target = { family: 'svm', name: cluster, identity: chain.genesis };
   const rules = compatibilityRules(target);
   const selectedVersion = process.env.COUNTERPART_VERSION;
-  if (process.env.REQUIRE_PAIRED === 'true' && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
+  if ((process.env.REQUIRE_PAIRED === 'true' || receiptOnly) && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
   const exception = recordOnly ? 'record-recovery' : before.state === 'absent' ? 'bootstrap' :
     before.state === 'current' && before.existingFee === null ? 'repair' : undefined;
   const reserved = [artifact.idl.address, authority.toBase58(), accounts.program_data.toBase58(), accounts.fee_config.toBase58()];
@@ -514,6 +544,18 @@ async function main() {
     },
   });
   const candidate = await verifyPair(before);
+  const kitchenIdentity = { version, manifestSha256: pins.manifestSha256, artifactSha256: pins.artifactSha256,
+    addressesSha256: pins.addressesSha256, program: artifact.idl.address, programData: accounts.program_data.toBase58(),
+    authority: authority.toBase58() };
+  const receiptFor = result => installedPairReceipt(target, kitchenIdentity, result);
+  if (receiptOnly) {
+    const installed = requireSamePair(candidate, await verifyPair(before, true));
+    const receipt = receiptFor(installed);
+    writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+    console.log(`Kitchen compatibility: ${installed.status} (unsigned finalized inline and staged cooks passed)`);
+    console.log(`Installed-pair receipt ${receipt.name} sha256:${hash(receipt.bytes)}`);
+    return;
+  }
   if (mode === 'preflight') {
     if (candidate.status !== 'rehearsal' || before.state === 'current') await rehearse(dir, artifact, authority, initialFee);
     console.log(`Kitchen compatibility: ${candidate.status}${candidate.status === 'rehearsal' ? ' (unsigned cook passed)' : ' (counterpart absent; no paired claim)'}`);
@@ -522,7 +564,8 @@ async function main() {
       if (before.state === 'current' && before.existingFee !== null) {
         const installed = requireSamePair(candidate, await verifyPair(before, true));
         installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
-        console.log(`Kitchen compatibility: ${installed.status} (unsigned finalized cook passed)`);
+        console.log(`Kitchen compatibility: ${installed.status} (unsigned finalized inline and staged cooks passed)`);
+        console.log(receiptFor(installed).bytes.toString());
       } else {
         console.log('Installed pair: not verified; the exact Kitchen bytes and fee are not installed');
       }
@@ -595,8 +638,15 @@ async function main() {
       fee.fee !== (before.existingFee ?? initialFee)) throw new Error('final Kitchen byte, authority, or fee readback mismatch');
   const after = await verifyPair(final, true);
   if (after.pairBinding !== candidate.pairBinding) throw new Error('Compatibility: installed Kitchen check changed after apply');
-  console.log(`Installed Kitchen compatibility: ${after.status}${after.status === 'installed-pair' ? ' (unsigned finalized cook passed)' : ' (counterpart absent; no paired claim)'}`);
+  console.log(`Installed Kitchen compatibility: ${after.status}${after.status === 'installed-pair' ? ' (unsigned finalized inline and staged cooks passed)' : ' (counterpart absent; no paired claim)'}`);
   writeFileSync(recordName, encodeRecord(record(final, fee.fee, signature ?? approval.deploymentSignature)), { flag: 'wx' });
+  if (after.status === 'installed-pair') {
+    const receipt = receiptFor(after);
+    writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
+    console.log(`Installed-pair receipt ${receipt.name} sha256:${hash(receipt.bytes)}`);
+  } else if (selectedVersion) {
+    throw new Error('Compatibility: a paired deploy finished without an installed-pair result');
+  }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
     `installed_status=${after.status}\ninstalled_compatibility=${after.binding}\n`);
 }
@@ -605,7 +655,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   await main().catch(error => {
     // RPC/CLI failures can include credentials or transaction bodies.
     const message = error?.message ?? '';
-    console.error(/^(?:loader deploy failed;|release or on-chain state changed|Kitchen |invalid Kitchen|released executable|insufficient SOL|unexpected Solana|unsigned Kitchen|local Kitchen|missing or malformed SOLANA|invalid SOLANA|SOLANA|Compatibility:)/.test(message)
+    console.error(/^(?:loader deploy failed;|release or on-chain state changed|Kitchen |invalid Kitchen|released executable|insufficient SOL|unexpected Solana|unsigned Kitchen|local Kitchen|missing or malformed SOLANA|invalid SOLANA|SOLANA|Compatibility:|Installed-pair receipt:)/.test(message)
       ? message : 'Kitchen deployment check failed; verify release, cluster, loader, funding, and protected inputs');
     process.exitCode = 1;
   });
