@@ -296,7 +296,7 @@ async function rehearse(dir, artifact, authority, initialFee, counterpart, candi
   }
 }
 
-function protectedKey(name, expected) {
+export function protectedKey(name, expected) {
   let bytes;
   try { bytes = JSON.parse(process.env[name] ?? 'null'); } catch {}
   if (!Array.isArray(bytes) || bytes.length !== 64 || bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) {

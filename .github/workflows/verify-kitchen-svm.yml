@@ -1,0 +1,168 @@
+name: Verify SVM Kitchen
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Kitchen SVM release version without a v prefix
+        type: string
+        required: true
+      cluster:
+        description: Solana cluster key from .github/chains.json
+        type: choice
+        options:
+          - solana-mainnet
+          - solana-devnet
+          - solana-testnet
+        required: true
+      submit:
+        description: After preflight, write the verification PDA and queue OtterSec verification (mainnet, public repository)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-non-default-branch:
+    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this verification from eco-incorp/kitchen on the main default branch" >&2
+          exit 1
+  preflight:
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      binding: ${{ steps.verification.outputs.binding }}
+    env: &verify-env
+      VERSION: ${{ inputs.version }}
+      CLUSTER: ${{ inputs.cluster }}
+      RELEASE_DIR: kitchen-release
+      CLI_RUST_VERSION: '1.100.0'
+      SOLANA_VERIFY_VERSION: '0.5.2'
+    defaults: &verify-defaults
+      run:
+        shell: bash
+    steps:
+      - name: Refuse an unsupported explorer submission
+        if: inputs.submit
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          [[ "$CLUSTER" == solana-mainnet ]] || { echo "Explorer verification is mainnet-only" >&2; exit 1; }
+          [[ "$PRIVATE" == false ]] || { echo "Explorer verification needs the public Kitchen repository" >&2; exit 1; }
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.2
+      - &install
+        name: Install locked verifier dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - &prepare
+        name: Read Kitchen release and deployment record
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/svm-verify-kitchen.mjs prepare
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: eco-incorp/kitchen
+          ref: ${{ steps.release.outputs.tag }}
+          path: release-source
+          persist-credentials: false
+      - name: Validate the tagged Kitchen source
+        working-directory: release-source
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
+          node ../.github/scripts/check-tree.mjs
+      - &solana-verify
+        name: Install the pinned solana-verify
+        run: |
+          rustup toolchain install "$CLI_RUST_VERSION" --profile minimal --no-self-update
+          cargo "+$CLI_RUST_VERSION" install --locked --force "solana-verify@$SOLANA_VERIFY_VERSION"
+          test "$(solana-verify --version)" = "solana-verify $SOLANA_VERIFY_VERSION"
+      - name: Rebuild the tagged source with the release recipe
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          VERIFY_IMAGE: ${{ steps.release.outputs.image }}
+          SUBMIT: ${{ inputs.submit }}
+        run: |
+          tree="$RUNNER_TEMP/kitchen-verifiable"
+          # Docker writes the build output as root. Remove only this generated tree, after success or failure.
+          trap 'sudo rm -rf -- "$tree"' EXIT
+          rebuild() {
+            # rebuild OUT SOURCE OUTPUT_DIR [solana-verify build arguments]: keep only the built kitchen.so.
+            local out=$1 source=$2 deploy=$3
+            shift 3
+            sudo rm -rf -- "$tree"
+            mkdir "$tree"
+            git -C release-source archive "$RELEASE_COMMIT$source" | tar -x -C "$tree"
+            # The build may emit an ephemeral program keypair. Never read or keep it.
+            solana-verify build "$tree" --base-image "$VERIFY_IMAGE" "$@"
+            cp "$tree/$deploy/kitchen.so" "$out"
+          }
+          # The release recipe: a workspace build of the svm export, with no --library-name.
+          rebuild "$RUNNER_TEMP/kitchen-rebuilt.so" :svm target/deploy
+          if [[ "$SUBMIT" == true ]]; then
+            # OtterSec's worker recipe: the repository root mounted, the svm workspace selected, and the library built
+            # with --workspace so dependency features unify as in the release build. It must reproduce the same bytes.
+            rebuild "$RUNNER_TEMP/kitchen-explorer.so" "" svm/target/deploy \
+              --workspace-path "$tree/svm" --library-name kitchen -- --workspace
+            cmp "$RUNNER_TEMP/kitchen-rebuilt.so" "$RUNNER_TEMP/kitchen-explorer.so"
+          fi
+      - name: Compare release, rebuild and deployed Kitchen; report explorer status
+        id: verification
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          SOURCE_DIR: release-source
+          BUILT_SO: ${{ runner.temp }}/kitchen-rebuilt.so
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: node .github/scripts/svm-verify-kitchen.mjs preflight
+
+  submit:
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true && inputs.cluster == 'solana-mainnet' && github.event.repository.private == false
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release-deploy
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: kitchen-production-writes
+      cancel-in-progress: false
+    env: *verify-env
+    defaults: *verify-defaults
+    steps:
+      - *checkout
+      - *setup-node
+      - name: Verify protected write approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+      - *install
+      - *prepare
+      - name: Bind the submission to the preflight release
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          PREFLIGHT_COMMIT: ${{ needs.preflight.outputs.commit }}
+        run: test "$RELEASE_COMMIT" = "$PREFLIGHT_COMMIT"
+      - *solana-verify
+      - name: Write the verification PDA and confirm explorer verification
+        env:
+          EXPECTED_VERIFICATION_BINDING: ${{ needs.preflight.outputs.binding }}
+          # Read-only contents scope: the release recheck immediately before signing.
+          GH_TOKEN: ${{ github.token }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
+        run: node .github/scripts/svm-verify-kitchen.mjs submit

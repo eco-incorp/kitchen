@@ -45,6 +45,74 @@ bytecode twin is not proof. If polling ends before readback confirms the address
 job fails and reports which addresses are still pending. Once the explorer publishes
 verification at those addresses, dispatch a fresh run; it skips verified addresses.
 
+## Solana Kitchen verification
+
+Run **Verify SVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the default branch.
+Supply the release version and the Solana cluster. The preflight is read-only and needs no
+environment; mainnet and devnet read through the repository `ALCHEMY_API_KEY`, testnet through its
+public endpoint. It works while the repository is private.
+
+The preflight binds the `kitchen-svm-v<version>` tag to the release manifest commit and checks every
+downloaded asset against its GitHub digest. The release must carry the cluster's
+`deployment-kitchen-<cluster>.json` record; historical snapshots are not a substitute. The record must
+name exactly this release, cluster, program, ProgramData, fee account and upgrade authority. Its asset ID
+and digest are pinned with the release inputs, so a replaced or removed record stops a later step. The
+job exports `svm` from the tagged commit and rebuilds it with the release's recipe: the pinned
+`solana-verify` and verifiable-build image, as a workspace build with no `--library-name`. The rebuild
+must equal the released `kitchen.so` byte for byte.
+
+In one finalized snapshot, the deployed ProgramData must hold exactly those bytes plus zero padding, under
+the recorded upgrade authority. Its deployment slot and capacity must equal the record's `slot` and
+`maxLen`, and the record's `deploymentSignature` must be the finalized loader transaction for that slot.
+The report gives the executable hash, which is what `solana-verify get-program-hash` computes.
+
+Explorer verification is mainnet-only: OtterSec's API verifies mainnet programs, and Solana Explorer,
+Solscan and SolanaFM show its result. On mainnet the preflight also reports OtterSec's current status. It
+counts as verified only when the upgrade authority's single entry is marked verified, has `is_closed: false`,
+and names this repository, the release commit, and the executable hash as both the on-chain and the built
+hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry has a
+`signer` that is neither a public key nor null (historical rows), lacks a string `on_chain_hash`,
+`executable_hash`, `repo_url` or `commit` (rows without one report `"None"`) or a boolean `is_verified` or `is_closed`, or
+the authority has more than one entry.
+
+Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster or while
+the repository is private, because OtterSec clones the tagged source anonymously. With `submit`, the
+preflight also rebuilds the way OtterSec's worker does: the repository root mounted with
+`--workspace-path svm --library-name kitchen -- --workspace`. That rebuild must match too. A library
+build without `--workspace` selects only the Kitchen package and produces different bytes. After
+`release-deploy` approval, the submit job:
+
+1. Rechecks the release, record and deployed program against the preflight, and stops if OtterSec's
+   status is unknown.
+2. Reuses the finalized PDA if it is the otter-verify `BuildParams` account at its derived bump and
+   records this exact build. Otherwise it exports the transaction with `solana-verify export-pda-tx`. It
+   accepts the transaction only if it is a priority fee plus one otter-verify Initialize, or Update for
+   an existing PDA, for this program. That instruction must name this repository, commit, deployed slot
+   and recipe.
+3. Immediately before signing, rereads the release on GitHub and the finalized ProgramData. It stops if
+   the slot, executable hash, upgrade authority or record binding changed. It then signs with
+   `SOLANA_DEPLOYER_PRIVATE_KEY`, which must be the upgrade authority, and checks the finalized PDA the
+   same way as a reused one.
+4. Repeats the release and ProgramData check, queues the OtterSec job with `solana-verify remote
+   submit-job`, then reads OtterSec's status again.
+
+A queued or completed job is not proof. The run succeeds only when that status read confirms this exact
+build. Otherwise it fails with the job link; a rerun reuses the PDA and queues the job again. A run that
+finds the build already verified submits nothing.
+
+If the upgrade authority is a multisig, the workflow cannot sign. The multisig vault must be the upgrade
+authority both on chain and in the cluster's deployment record. If the authority was transferred after
+the record was written, the record is stale and the preflight refuses; do not hand off. Otherwise run
+the preflight with `submit` off and pin mainnet for both commands. Export the transaction for the vault:
+`solana-verify export-pda-tx https://github.com/eco-incorp/kitchen -u https://api.mainnet-beta.solana.com
+--program-id <Kitchen program ID> --uploader <multisig vault> --commit-hash <release commit>
+--workspace-path svm --library-name kitchen --base-image <release image> -- --workspace`. The program ID
+and release image come from the release's `addresses.json` and manifest. After the multisig transaction
+finalizes, read the PDA back with `solana-verify get-program-pda -u https://api.mainnet-beta.solana.com
+--program-id <Kitchen program ID> --signer <multisig vault>`. Confirm it names exactly that repository,
+commit, arguments and the deployed slot, then run `solana-verify remote submit-job -u
+https://api.mainnet-beta.solana.com --program-id <Kitchen program ID> --uploader <multisig vault>`.
+
 ## Recover a package mirror
 
 If the GitHub Release was published but the npm mirror failed, the release workflow does not replay promotion. Reconcile the exact package version and `release-<version>` tag using the approved release manifest, digests and license. If the npm version is missing, only the package owner may publish the verified mirror with separate approval. Never move or delete the existing Git tag to retry.
