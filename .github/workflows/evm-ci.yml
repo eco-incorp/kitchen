@@ -68,13 +68,13 @@ jobs:
         # the shell it was written against.
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: true
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: v1.5.1
 
@@ -116,7 +116,7 @@ jobs:
       # had. The key tracks the manifest so a moved pin gets its own entry; the prefix restore is
       # what keeps a pin move from paying full archive cost for everything else the job reads.
       - name: Cache forked chain state
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.foundry/cache/rpc
           key: router-fork-rpc-${{ hashFiles('.github/router-fork-coverage.json') }}
