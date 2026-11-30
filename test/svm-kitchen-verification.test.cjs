@@ -271,6 +271,28 @@ test('requires exact deployed bytes, the record slot, capacity and loader signat
   }
 });
 
+test('the IDL upload signs only for a Kitchen holding exactly the released bytes, and needs no record', async () => {
+  const { releasedInstall } = await verifier;
+  const { feeAccounts, LOADER, uint } = await instructions;
+  const programDataKey = feeAccounts(idl, authority).program_data;
+  const programAccount = { owner: LOADER, executable: true, data: Buffer.concat([uint(2, 4), programDataKey.toBuffer()]) };
+  const programData = (bytes, signer = authority) => ({ owner: LOADER, executable: false, data: Buffer.concat([uint(3, 4),
+    uint(55, 8), signer ? Buffer.concat([Buffer.of(1), signer.toBuffer()]) : Buffer.alloc(33), bytes, Buffer.alloc(16)]) });
+  const connection = (values, cluster = genesis) => ({ getGenesisHash: async () => cluster,
+    getMultipleAccountsInfo: async (keys, options) => {
+      assert.deepEqual([keys, options], [[program, programDataKey], { commitment: 'finalized' }]);
+      return values;
+    } });
+  assert.deepEqual(await releasedInstall(connection([programAccount, programData(elf)]), genesis, artifact),
+    { program, programData: programDataKey, authority });
+  await assert.rejects(releasedInstall(connection([programAccount, programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))]),
+    genesis, artifact), /not the released executable \(upgrade\)/);
+  await assert.rejects(releasedInstall(connection([programAccount, programData(elf, null)]), genesis, artifact),
+    /not deployed with an upgrade authority/);
+  await assert.rejects(releasedInstall(connection([null, null]), genesis, artifact), /not deployed with an upgrade authority/);
+  await assert.rejects(releasedInstall(connection([programAccount, programData(elf)], 'other'), genesis, artifact), /genesis/);
+});
+
 test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {
   const { name, on, jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
   assert.equal(name, 'Verify SVM Kitchen');
