@@ -15,5 +15,7 @@ Kitchen CI and release run independently. [Deployment](docs/kitchen/deployment.m
 The owner-approved Solana baseline tag marks the repository import, not the deployed 1.1.0 executable. See the [Kitchen release skill](.agents/skills/kitchen-release/SKILL.md) before planning a release.
 
 Kitchen is source-available, not open source: see [LICENSE.md](LICENSE.md), the Eco, Inc.
-Proprietary License 1.1. Interfaces that third parties publish under their own licenses are listed,
-with their notices, in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Proprietary License 1.1. The exception is `evm/src/KitchenProxy.sol`, a plain ERC-1967 proxy that
+keeps the MIT license it was released under, unchanged so its bytes match every installed Kitchen
+proxy. Interfaces that third parties publish under their own licenses are listed, with their notices,
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
