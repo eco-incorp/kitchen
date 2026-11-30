@@ -35,7 +35,10 @@ enum Do {
     /// Answer `value`.
     WORD,
     /// Call `target` with `data` followed by the ABI-encoded `msg.sender` and `value`.
-    CALL_WITH_CALLER
+    CALL_WITH_CALLER,
+    /// Answer the calldata after the program: the `abi.encode(caller, value, data)` the Router
+    /// appends for a Pot handler.
+    ARGS
 }
 
 /// @dev One step of a {StubEngine} program. Each {Do} says which fields it reads.
@@ -68,8 +71,10 @@ contract StubEngine {
             }
         } else {
             Step[] memory steps = abi.decode(msg.data, (Step[]));
+            // The program is canonical `abi.encode(Step[])`, so re-encoding finds where it ends.
+            uint256 programLength = abi.encode(steps).length;
             for (uint256 i; i < steps.length; ++i) {
-                out = _run(steps[i]);
+                out = steps[i].op == Do.ARGS ? _args(programLength) : _run(steps[i]);
             }
         }
         assembly {
@@ -143,6 +148,13 @@ contract StubEngine {
         if (!ok) {
             _revert(out);
         }
+    }
+
+    /// @dev The calldata from `from` on: whatever followed the program.
+    function _args(
+        uint256 from
+    ) private pure returns (bytes memory) {
+        return msg.data[from:];
     }
 
     function _revert(

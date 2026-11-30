@@ -125,6 +125,9 @@ interface IHyperswapV3SwapCallback {
 ///      (Uniswap, PancakeSwap, Algebra, Synthra, UnitFlow, HyperSwap), Uniswap V4's unlock,
 ///      PancakeSwap Infinity's Vault lock and Maverick V2's swap callback. Each refuses a caller that
 ///      is not the venue its in-flight swap is driving.
+///
+///      The Router's fallback answers the rest: {IHandlers}, and a selector neither the Pot nor
+///      this surface declares, which runs the program the Pot's owner registered for it, if any.
 interface IRouter is
     IUniswapV3SwapCallback,
     IPancakeV3SwapCallback,

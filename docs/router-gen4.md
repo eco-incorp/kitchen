@@ -6,6 +6,11 @@ Programs call pay-first venues directly. Generation 4 removes `swap(SwapParams)`
 
 Generation 3 remains a separate deployed Router. Check `pot.router()` and use the matching ABI.
 
+The Router's `fallback` answers everything else: the `IHandlers` functions and any selector a
+Private Pot's owner registered a program for ([Pot handlers](pot-handlers.md)). A selector with no
+record reverts `UnknownSelector(selector)`, so a generation-3-shaped call to a generation-4 Pot
+still fails loudly rather than being misread.
+
 ## 1. The surface
 
 Every swap method shares one contract:

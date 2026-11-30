@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
+import { IHandlers } from "../../src/interfaces/IHandlers.sol";
 import { InfinityPoolKey } from "../../src/interfaces/IPancakeInfinity.sol";
 import { IRouter } from "../../src/interfaces/IRouter.sol";
 import { Currency, PoolKey } from "../../src/interfaces/IUniswapV4.sol";
@@ -69,8 +70,8 @@ contract RouterGenerationTest is Test {
     /// @notice Pin every supported pool callback by dispatch. Omitting one breaks that venue at the deployed address.
     /// @dev Literals, cross-checked against their signatures, so neither a rename in `IRouter` nor in
     ///      `Router` can move the list with it. With no swap in flight each is refused by its handler's
-    ///      guard; a selector the Router did not dispatch would revert with empty data instead, because
-    ///      the Router has `receive` and no `fallback`.
+    ///      guard; a selector the Router did not dispatch would reach its fallback instead and revert
+    ///      {Router.UnknownSelector}, since the bare Router holds no handler records.
     function test_generation4AnswersEveryPoolCallback() public {
         Router router = new Router();
         bytes4[9] memory selectors = [
@@ -166,13 +167,14 @@ contract RouterGenerationTest is Test {
     //  What generation 4 no longer answers
     // =========================================================================
 
-    /// @notice Every generation-3 entrypoint is gone, and with no `fallback` each reverts with EMPTY
-    ///         data — on the bare Router and through a Pot, as the Pot. A program compiled for
-    ///         generation 3 and cooked on a generation-4 Pot fails at its first swap, loudly, rather
-    ///         than being misread by an entrypoint that happens to share a selector.
+    /// @notice Every generation-3 entrypoint is gone: with no handler registered for it, each reaches
+    ///         the fallback and reverts {Router.UnknownSelector} naming it — on the bare Router and
+    ///         through a Pot, as the Pot. A program compiled for generation 3 and cooked on a
+    ///         generation-4 Pot fails at its first swap, loudly, rather than being misread by an
+    ///         entrypoint that happens to share a selector.
     /// @dev Literals cross-checked against the generation-3 signatures (origin's `IRouter` before
     ///      this generation): `SwapParams` and `QuoteParams` are spelled out as tuples.
-    function test_generation3EntrypointsRevertWithEmptyData() public {
+    function test_generation3EntrypointsAreUnknownSelectors() public {
         Router router = new Router();
         Pot pot = PotFixture.deploy(address(this), address(router));
         string memory swapParams =
@@ -213,15 +215,16 @@ contract RouterGenerationTest is Test {
         for (uint256 i = 0; i < selectors.length; i++) {
             assertEq(selectors[i], bytes4(keccak256(bytes(signatures[i]))), signatures[i]);
             bytes memory call_ = abi.encodePacked(selectors[i], new bytes(512));
+            bytes memory unknown = abi.encodeWithSelector(Router.UnknownSelector.selector, selectors[i]);
 
             (bool ok, bytes memory ret) = address(router).call(call_);
             assertFalse(ok, signatures[i]);
-            assertEq(ret.length, 0, string.concat("bare Router answered ", signatures[i]));
+            assertEq(ret, unknown, string.concat("bare Router answered ", signatures[i]));
 
             vm.prank(address(pot));
             (ok, ret) = address(pot).call(call_);
             assertFalse(ok, signatures[i]);
-            assertEq(ret.length, 0, string.concat("a Pot answered ", signatures[i]));
+            assertEq(ret, unknown, string.concat("a Pot answered ", signatures[i]));
         }
     }
 
@@ -234,7 +237,12 @@ contract RouterGenerationTest is Test {
     ///         the pool to a Pot getter instead. No generation-4 selector collides with any of them.
     function test_noGeneration4SelectorIsShadowedByThePot() public pure {
         bytes4[12] memory shadowed = _shadowedSelectors();
-        bytes4[15] memory routed = [
+        bytes4[20] memory routed = [
+            IHandlers.setHandler.selector,
+            IHandlers.handler.selector,
+            IHandlers.runReadOnly.selector,
+            IHandlers.setInterface.selector,
+            IHandlers.supportsInterface.selector,
             Router.swapV3.selector,
             Router.swapV4.selector,
             Router.swapMaverickV2.selector,
