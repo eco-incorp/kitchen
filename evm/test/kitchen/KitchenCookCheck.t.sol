@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { InstalledPairProbe } from "../../script/InstalledPairProbe.sol";
+import { KitchenCookCheck } from "../../script/KitchenCookCheck.sol";
 import { Kitchen } from "../../src/Kitchen.sol";
 import { Pot } from "../../src/Pot.sol";
 import { KitchenFixture } from "../helpers/KitchenFixture.sol";
@@ -11,9 +11,9 @@ import "forge-std/Test.sol";
 
 /// The deploy-time probe mints a dynamic Private Pot and a Shared Pot through the Kitchen inside its
 /// own creation, and cooks one program in each. Its creation result is the evidence deploy decodes.
-contract InstalledPairProbeTest is Test {
+contract KitchenCookCheckTest is Test {
     uint256 private constant FEE = 7;
-    bytes32 private constant SALT = keccak256("installed-pair-probe");
+    bytes32 private constant SALT = keccak256("kitchen-cook-check");
 
     Kitchen private kitchen;
     MarkerRouter private router;
@@ -31,7 +31,7 @@ contract InstalledPairProbeTest is Test {
         uint256 value
     ) private returns (address probe) {
         bytes memory initCode =
-            abi.encodePacked(type(InstalledPairProbe).creationCode, abi.encode(kitchen, engine, program, SALT));
+            abi.encodePacked(type(KitchenCookCheck).creationCode, abi.encode(kitchen, engine, program, SALT));
         assembly {
             probe := create(value, add(initCode, 0x20), mload(initCode))
         }

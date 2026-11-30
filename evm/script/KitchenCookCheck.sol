@@ -26,7 +26,7 @@ interface IInstalledPot {
 ///      privateAnswer, sharedAnswer)` as its creation result. Each answer is the Pot's raw cook
 ///      output. A failed mint or cook reverts with the callee's revert data. Send twice the
 ///      Kitchen's execution fee.
-contract InstalledPairProbe {
+contract KitchenCookCheck {
     constructor(
         IInstalledKitchen kitchen,
         address engine,

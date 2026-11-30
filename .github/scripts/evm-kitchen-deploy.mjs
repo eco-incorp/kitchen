@@ -29,8 +29,8 @@ const addressType = [{ type: 'address' }];
 const uintType = [{ type: 'uint256' }];
 const probeSaltType = [{ type: 'string' }, { type: 'bytes32' }, { type: 'address' }];
 const probeBlockSaltType = [...probeSaltType, { type: 'bytes32' }];
-// Compiled from evm/script/InstalledPairProbe.sol; EVM CI requires this to equal a fresh build.
-const installedPairProbe = json(new URL('../../evm/script/InstalledPairProbe.json', import.meta.url)).bytecode;
+// Compiled from evm/script/KitchenCookCheck.sol; EVM CI requires this to equal a fresh build.
+const kitchenCookCheck = json(new URL('../../evm/script/KitchenCookCheck.json', import.meta.url)).bytecode;
 const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }];
 const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
@@ -379,7 +379,7 @@ export function evmCounterpart(view, reserved) {
 
 // The fixed verification Pot is cooked where it is installed. On the installed pair, a dynamic Private Pot and the
 // Shared Pot are also minted and cooked, but only inside one unsigned call: no Pot is created on chain.
-export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = installedPairProbe) {
+export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = kitchenCookCheck) {
   const to = target.verificationPot;
   // The fixed Router lives in the released Pot constructor result, not a storage override.
   const overrides = installed ? undefined : rehearsal.potInstalled ? rehearsal.after : {
@@ -398,7 +398,7 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   return Buffer.from(raw.slice(2), 'hex');
 }
 
-export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = installedPairProbe) {
+export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = kitchenCookCheck) {
   const program = `0x${payload}`;
   // The Pots are simulated at a salt bound to the pinned block, so state left at an older salt never blocks the check.
   if (!digest(view.hash)) throw new Error('Installed Pot kinds need the pinned block hash');
