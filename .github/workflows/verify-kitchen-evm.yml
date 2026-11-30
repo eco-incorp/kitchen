@@ -1,4 +1,4 @@
-name: Kitchen EVM explorer preflight
+name: Verify EVM Kitchen
 
 on:
   workflow_dispatch:
