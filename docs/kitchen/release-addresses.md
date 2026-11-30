@@ -68,9 +68,11 @@ The report gives the executable hash, which is what `solana-verify get-program-h
 
 Explorer verification is mainnet-only: OtterSec's API verifies mainnet programs, and Solana Explorer,
 Solscan and SolanaFM show its result. On mainnet the preflight also reports OtterSec's current status. It
-counts as verified only when the upgrade authority's entry is marked verified and names this repository,
-the release commit, and the executable hash as both the on-chain and the built hash. A status that is not
-an HTTP 200 JSON array is reported as unknown.
+counts as verified only when the upgrade authority's single entry is marked verified, is not closed, and
+names this repository, the release commit, and the executable hash as both the on-chain and the built
+hash. The status is unknown, never unverified, if the reply is not an HTTP 200 JSON array, any entry
+lacks a string `signer`, `on_chain_hash`, `executable_hash`, `repo_url` or `commit` (rows without one
+report `"None"`) or a boolean `is_verified`, or the authority has more than one entry.
 
 Set `submit` to true to verify on the explorer. The preflight refuses it on another cluster or while
 the repository is private, because OtterSec clones the tagged source anonymously. With `submit`, the
@@ -81,26 +83,34 @@ build without `--workspace` selects only the Kitchen package and produces differ
 
 1. Rechecks the release, record and deployed program against the preflight, and stops if OtterSec's
    status is unknown.
-2. Reuses the finalized PDA if it already records this exact build. Otherwise it exports the transaction
-   with `solana-verify export-pda-tx`. It accepts the transaction only if it is a priority fee plus one
-   otter-verify Initialize, or Update for an existing PDA, for this program. That instruction must name
-   this repository, commit, deployed slot and recipe.
-3. Rechecks the release on GitHub, signs with `SOLANA_DEPLOYER_PRIVATE_KEY`, which must be the upgrade
-   authority, and reads the finalized PDA back.
-4. Queues the OtterSec job with `solana-verify remote submit-job`, then reads OtterSec's status again.
+2. Reuses the finalized PDA if it is the otter-verify `BuildParams` account at its derived bump and
+   records this exact build. Otherwise it exports the transaction with `solana-verify export-pda-tx`. It
+   accepts the transaction only if it is a priority fee plus one otter-verify Initialize, or Update for
+   an existing PDA, for this program. That instruction must name this repository, commit, deployed slot
+   and recipe.
+3. Immediately before signing, rereads the release on GitHub and the finalized ProgramData. It stops if
+   the slot, executable hash, upgrade authority or record binding changed. It then signs with
+   `SOLANA_DEPLOYER_PRIVATE_KEY`, which must be the upgrade authority, and checks the finalized PDA the
+   same way as a reused one.
+4. Repeats the release and ProgramData check, queues the OtterSec job with `solana-verify remote
+   submit-job`, then reads OtterSec's status again.
 
 A queued or completed job is not proof. The run succeeds only when that status read confirms this exact
 build. Otherwise it fails with the job link; a rerun reuses the PDA and queues the job again. A run that
 finds the build already verified submits nothing.
 
-If the upgrade authority moves to a multisig, the workflow cannot sign. Run the preflight with `submit`
-off, then export the transaction for the multisig against mainnet:
-`solana-verify export-pda-tx https://github.com/eco-incorp/kitchen --program-id <Kitchen program ID>
---uploader <upgrade authority> --commit-hash <release commit> --workspace-path svm --library-name kitchen
---base-image <release image> -u <mainnet RPC> -- --workspace`. The program ID and release image come from
-the release's `addresses.json` and manifest; the uploader is the multisig upgrade authority. Once it
-lands, run `solana-verify remote submit-job --program-id <Kitchen program ID> --uploader <upgrade
-authority>` with the same values.
+If the upgrade authority is a multisig, the workflow cannot sign. The multisig vault must be the upgrade
+authority both on chain and in the cluster's deployment record. If the authority was transferred after
+the record was written, the record is stale and the preflight refuses; do not hand off. Otherwise run
+the preflight with `submit` off and pin mainnet for both commands. Export the transaction for the vault:
+`solana-verify export-pda-tx https://github.com/eco-incorp/kitchen -u https://api.mainnet-beta.solana.com
+--program-id <Kitchen program ID> --uploader <multisig vault> --commit-hash <release commit>
+--workspace-path svm --library-name kitchen --base-image <release image> -- --workspace`. The program ID
+and release image come from the release's `addresses.json` and manifest. After the multisig transaction
+finalizes, read the PDA back with `solana-verify get-program-pda -u https://api.mainnet-beta.solana.com
+--program-id <Kitchen program ID> --signer <multisig vault>`. Confirm it names exactly that repository,
+commit, arguments and the deployed slot, then run `solana-verify remote submit-job -u
+https://api.mainnet-beta.solana.com --program-id <Kitchen program ID> --uploader <multisig vault>`.
 
 ## Recover a package mirror
 

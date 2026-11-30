@@ -161,6 +161,8 @@ jobs:
       - name: Write the verification PDA and confirm explorer verification
         env:
           EXPECTED_VERIFICATION_BINDING: ${{ needs.preflight.outputs.binding }}
+          # Read-only contents scope: the release recheck immediately before signing.
+          GH_TOKEN: ${{ github.token }}
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
           SOLANA_DEPLOYER_PRIVATE_KEY: ${{ secrets.SOLANA_DEPLOYER_PRIVATE_KEY }}
         run: node .github/scripts/svm-verify-kitchen.mjs submit
