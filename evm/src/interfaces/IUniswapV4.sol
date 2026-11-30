@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Declares a subset of the Uniswap V4 types and interfaces published in Uniswap/v4-core and
-// Uniswap/v4-periphery (MIT). Upstream sources, revisions and notices: THIRD_PARTY_NOTICES.md.
+// Uniswap/v4-periphery (MIT), and Permit2's `approve` from Uniswap/permit2 (MIT). Upstream sources,
+// revisions, comparisons and notices: THIRD_PARTY_NOTICES.md.
 pragma solidity ^0.8.19;
 
 /// @title Uniswap V4 Core Types
@@ -43,6 +44,53 @@ interface IStateView {
     ) external view returns (uint128 liquidity);
 }
 
+/// @title IV4Quoter
+/// @notice Interface for quoting Uniswap V4 swaps
+interface IV4Quoter {
+    /// @notice Parameters for quoting an exact input single swap
+    struct QuoteExactSingleParams {
+        PoolKey poolKey;
+        bool zeroForOne;
+        uint128 exactAmount;
+        bytes hookData;
+    }
+
+    /// @notice Quote an exact input single swap
+    /// @param params The quote parameters
+    /// @return amountOut The expected output amount
+    /// @return gasEstimate The estimated gas cost
+    function quoteExactInputSingle(
+        QuoteExactSingleParams memory params
+    ) external returns (uint256 amountOut, uint256 gasEstimate);
+}
+
+/// @title ExactInputSingleParams for SAUCE inline encoding
+/// @notice Modified struct with bytes32 amountIn for SAUCE opcode injection
+/// @dev Used instead of abi.encodePacked for cleaner V4 swap encoding
+struct ExactInputSingleParamsInline {
+    PoolKey poolKey;
+    bool zeroForOne;
+    bytes32 amountInInline; // SAUCE inline opcode placeholder
+    uint128 amountOutMinimum;
+    bytes hookData;
+}
+
+/// @title IPermit2
+/// @notice Minimal interface for Permit2 allowance-based transfers
+interface IPermit2 {
+    /// @notice Approve a spender to transfer tokens via Permit2
+    /// @param token The token to approve
+    /// @param spender The spender address
+    /// @param amount The amount to approve
+    /// @param expiration The expiration timestamp
+    function approve(
+        address token,
+        address spender,
+        uint160 amount,
+        uint48 expiration
+    ) external;
+}
+
 /// @title PoolIdLibrary
 /// @notice Library for computing PoolId from PoolKey
 library PoolIdLibrary {
@@ -80,6 +128,31 @@ library CurrencyLibrary {
 
 /// @dev BalanceDelta is a packed int256 with amount0 in UPPER 128 bits and amount1 in LOWER 128 bits
 type BalanceDelta is int256;
+
+/// @title BalanceDeltaLibrary
+/// @notice Library for extracting amounts from BalanceDelta
+/// @dev BalanceDelta packs two int128 values: amount0 in UPPER 128 bits, amount1 in LOWER 128 bits
+library BalanceDeltaLibrary {
+    /// @notice Get the amount0 from the BalanceDelta (upper 128 bits)
+    function amount0(
+        BalanceDelta delta
+    ) internal pure returns (int128 _amount0) {
+        // Use arithmetic shift right (sar) to extract upper 128 bits and preserve sign
+        assembly ("memory-safe") {
+            _amount0 := sar(128, delta)
+        }
+    }
+
+    /// @notice Get the amount1 from the BalanceDelta (lower 128 bits)
+    function amount1(
+        BalanceDelta delta
+    ) internal pure returns (int128 _amount1) {
+        // Use signextend on byte 15 to extract lower 128 bits with sign preservation
+        assembly ("memory-safe") {
+            _amount1 := signextend(15, delta)
+        }
+    }
+}
 
 /// @notice Parameters for the swap function
 struct SwapParams {

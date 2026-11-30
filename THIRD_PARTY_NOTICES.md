@@ -3,32 +3,160 @@
 Kitchen is licensed under the Eco, Inc. Proprietary License 1.1 in [LICENSE.md](LICENSE.md). It is
 source-available, not open source. The files below are the exceptions: they declare, so the Router
 can call those protocols and answer their callbacks, interfaces that third parties publish under their
-own licenses. Each keeps the license identifier in its own header, and the notices for the upstream
-work are reproduced here.
+own licenses. This file records what each Kitchen file declares, which upstream file declares the
+same thing, and three separate license facts: the identifier in the Kitchen file, the identifier in
+the upstream file, and the license file at the upstream repository's root. The upstream notices are
+reproduced below. This is a record of comparisons, not a legal opinion.
 
 The Kitchen history does not record which upstream revision each declaration was first written
-against. The links name the revision these declarations were checked against on 2026-12-01.
+against. Each link names the revision the declarations were compared with on 2026-11-30 (UTC). A
+declaration "matches" when its name, parameter and return types (and, for structs, field types and
+order) agree with the upstream file at that revision; differences are listed.
 
-## Files
+OpenZeppelin Contracts and forge-std are Git submodules under `evm/lib`, each with its own license
+file.
 
-| Kitchen file | What it declares | Upstream source | Upstream license |
-| --- | --- | --- | --- |
-| `evm/src/interfaces/IUniswapV3Pool.sol` (GPL-2.0-or-later) | `slot0`, `liquidity`, `token0`, `token1`, `fee`, `swap` | [`Uniswap/v3-core/contracts/interfaces/pool/IUniswapV3PoolState.sol`](https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolState.sol), [`Uniswap/v3-core/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol`](https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol), [`Uniswap/v3-core/contracts/interfaces/pool/IUniswapV3PoolActions.sol`](https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolActions.sol); the `slot0` return shape of [`pancakeswap/pancake-v3-contracts/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolState.sol`](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolState.sol) | GPL-2.0-or-later (file headers) |
-| `evm/src/interfaces/IUniswapV4.sol` (GPL-2.0-or-later) | `Currency`, `PoolId`, `PoolKey`, `BalanceDelta`, `SwapParams`, a subset of `IPoolManager`, `IUnlockCallback`, `PoolIdLibrary.toId`, `CurrencyLibrary`, and `IStateView.getSlot0`/`getLiquidity` | [`Uniswap/v4-core/src/types/Currency.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/Currency.sol), [`Uniswap/v4-core/src/types/PoolId.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/PoolId.sol), [`Uniswap/v4-core/src/types/PoolKey.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/PoolKey.sol), [`Uniswap/v4-core/src/types/BalanceDelta.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/BalanceDelta.sol), [`Uniswap/v4-core/src/interfaces/IPoolManager.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/interfaces/IPoolManager.sol), [`Uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/interfaces/callback/IUnlockCallback.sol), [`Uniswap/v4-periphery/src/interfaces/IStateView.sol`](https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/src/interfaces/IStateView.sol) | MIT (file headers; notice A) |
-| `evm/src/interfaces/IPancakeInfinity.sol` (GPL-2.0-or-later) | `InfinityPoolKey`, the CL swap parameters, a subset of `IVault`, `ICLPoolManager` and `IBinPoolManager`, `ILockCallback` | [`pancakeswap/infinity-core/src/types/PoolKey.sol`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/types/PoolKey.sol), [`pancakeswap/infinity-core/src/interfaces/IVault.sol`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/interfaces/IVault.sol), [`pancakeswap/infinity-core/src/pool-cl/interfaces/ICLPoolManager.sol`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/pool-cl/interfaces/ICLPoolManager.sol), [`pancakeswap/infinity-core/src/pool-bin/interfaces/IBinPoolManager.sol`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/pool-bin/interfaces/IBinPoolManager.sol), [`pancakeswap/infinity-core/src/interfaces/ILockCallback.sol`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/interfaces/ILockCallback.sol) | MIT in the file headers, with no copyright line; the repository's [`LICENSE`](https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/LICENSE) is GPL-2.0 (notice B) |
-| `evm/src/interfaces/IMaverickV2Pool.sol` (GPL-2.0-or-later) | `IMaverickV2Pool.SwapParams`, `swap`, `tokenA`, `tokenB`; `IMaverickV2SwapCallback` | [`maverickprotocol/v2-common/contracts/interfaces/IMaverickV2Pool.sol`](https://github.com/maverickprotocol/v2-common/blob/d91e8714a20b65913166d6b6608590ff822c3f06/contracts/interfaces/IMaverickV2Pool.sol), [`maverickprotocol/v2-common/contracts/interfaces/IMaverickV2SwapCallback.sol`](https://github.com/maverickprotocol/v2-common/blob/d91e8714a20b65913166d6b6608590ff822c3f06/contracts/interfaces/IMaverickV2SwapCallback.sol) | GPL-2.0-or-later (file headers; notice B). The upstream headers add: "As the copyright holder of this work, Ubiquity Labs retains the right to distribute, use, and modify this code under any license of their choosing, in addition to the terms of the GPL-v2 or later." |
-| `evm/src/interfaces/IRouter.sol` (MIT), the V3-family callback interfaces | `uniswapV3SwapCallback(int256,int256,bytes)` and the same parameters under the other V3-family names; `pancakeV3SwapCallback` | [`Uniswap/v3-core/contracts/interfaces/callback/IUniswapV3SwapCallback.sol`](https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/callback/IUniswapV3SwapCallback.sol), [`pancakeswap/pancake-v3-contracts/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol`](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol) | GPL-2.0-or-later (file headers; notice B) |
+## `evm/src/interfaces/IUniswapV3Pool.sol`
 
-The OpenZeppelin Contracts and forge-std dependencies are Git submodules under `evm/lib`, each with
-its own license file.
+- **Kitchen SPDX:** `GPL-2.0-or-later`.
+- **Declares:** `IUniswapV3Pool` with `slot0`, `liquidity`, `token0`, `token1`, `fee`, `swap`.
+- **Compares:** `liquidity` in [`IUniswapV3PoolState.sol`][v3-state], `token0`, `token1` and `fee`
+  in [`IUniswapV3PoolImmutables.sol`][v3-imm], and `swap` in [`IUniswapV3PoolActions.sol`][v3-actions]
+  match. Kitchen's `slot0` returns `uint32 feeProtocol` where Uniswap's returns `uint8`; it matches
+  `slot0` in PancakeSwap's [`IPancakeV3PoolState.sol`][pk-state].
+- **Upstream file SPDX:** `GPL-2.0-or-later` in all four (notice B).
+- **Upstream repository license:** `Uniswap/v3-core`'s root [`LICENSE`][v3-license] is the Business
+  Source License 1.1, which its interface files do not use. `pancakeswap/pancake-v3-contracts` has
+  no license file at its root or in `projects/v3-core` at that revision.
+
+## `evm/src/interfaces/IUniswapV4.sol`
+
+- **Kitchen SPDX:** `GPL-2.0-or-later`.
+- **Declares and compares:**
+  - `Currency` in [`Currency.sol`][v4-currency], `PoolId` and `PoolIdLibrary.toId` in
+    [`PoolId.sol`][v4-poolid], `PoolKey` in [`PoolKey.sol`][v4-poolkey], and `BalanceDelta` and
+    `BalanceDeltaLibrary.amount0`/`amount1` in [`BalanceDelta.sol`][v4-bd] match. Kitchen's `toId`
+    hashes `abi.encode(poolKey)`; upstream hashes the same 160 bytes in assembly. Kitchen's `PoolKey`
+    types `hooks` as `address`, upstream as `IHooks`, which encode identically.
+  - Kitchen's `CurrencyLibrary` shares the name of the library in [`Currency.sol`][v4-currency], but
+    its members (`NATIVE`, `wrap`, `unwrap`) are not in that file, whose zero-address constant is
+    `ADDRESS_ZERO`.
+  - `SwapParams` matches the struct in [`PoolOperation.sol`][v4-poolop], which
+    [`IPoolManager.sol`][v4-pm] imports.
+  - `IPoolManager`'s `unlock`, `swap`, `sync`, `take` and `settle` match [`IPoolManager.sol`][v4-pm].
+    Kitchen also declares an external `currencyDelta(address,Currency)` there. Neither that file nor
+    `PoolManager.sol` declares such a function; the name appears in
+    [`TransientStateLibrary.sol`][v4-tsl] as an internal library function that reads `exttload`.
+    The Router does not call it.
+  - `IUnlockCallback` matches [`IUnlockCallback.sol`][v4-ucb].
+  - `IStateView.getSlot0` and `getLiquidity(PoolId)` match v4-periphery's
+    [`IStateView.sol`][v4p-stateview].
+  - `IV4Quoter.QuoteExactSingleParams` and `quoteExactInputSingle` match v4-periphery's
+    [`IV4Quoter.sol`][v4p-quoter].
+  - `ExactInputSingleParamsInline` is Kitchen's own encoding struct. Compared with
+    `IV4Router.ExactInputSingleParams` in v4-periphery's [`IV4Router.sol`][v4p-router], it types the
+    amount as `bytes32 amountInInline` instead of `uint128 amountIn` and has no `minHopPriceX36`.
+  - `IPermit2.approve` matches `approve` in Permit2's [`IAllowanceTransfer.sol`][p2-at].
+- **Upstream file SPDX:** `MIT` in every file above.
+- **Upstream repository license:** `Uniswap/v4-core` has no root license file; its
+  [`licenses/MIT_LICENSE`][v4-mit] is notice A, beside a `BUSL_LICENSE` that the files above do not
+  use. `Uniswap/v4-periphery`'s root [`LICENSE`][v4p-license] is notice A. `Uniswap/permit2`'s root
+  [`LICENSE`][p2-license] is notice C.
+- **Removed:** `IUniversalRouter.execute(bytes,bytes[],uint256)` and `V4Commands`, which nothing in
+  the tree used. `execute` matches [`IUniversalRouter.sol`][ur-iur] and `V4Commands.V4_SWAP` (`0x10`)
+  matches [`Commands.sol`][ur-commands], both `GPL-3.0-or-later` in `Uniswap/universal-router`,
+  whose root [`LICENSE`][ur-license] is the GNU GPL version 3. `V4Commands`' action bytes
+  `SWAP_EXACT_IN_SINGLE` (`0x06`) and `SETTLE_ALL` (`0x0c`) match v4-periphery's
+  [`Actions.sol`][v4p-actions]; its `SETTLE` (`0x09`) and `TAKE_ALL` (`0x0d`) do not, where that file
+  has `0x0b` and `0x0f`.
+
+## `evm/src/interfaces/IPancakeInfinity.sol`
+
+- **Kitchen SPDX:** `GPL-2.0-or-later`.
+- **Declares and compares:**
+  - `InfinityPoolKey` matches `PoolKey` in [`PoolKey.sol`][inf-poolkey]; Kitchen types `hooks` and
+    `poolManager` as `address`, upstream as `IHooks` and `IPoolManager`, which encode identically.
+  - `CLSwapParams` matches the nested `ICLPoolManager.SwapParams` in [`ICLPoolManager.sol`][inf-cl].
+  - `IVault`'s `lock`, `sync`, `settle`, `settleFor`, `take` and `currencyDelta` match
+    [`IVault.sol`][inf-vault].
+  - `ICLPoolManager`'s `swap` and `getSlot0` match [`ICLPoolManager.sol`][inf-cl], and
+    `IBinPoolManager`'s `swap` and `getSlot0` match [`IBinPoolManager.sol`][inf-bin].
+  - Upstream, both managers inherit `poolIdToPoolKey` from [`IPoolManager.sol`][inf-pm], which
+    returns the six key fields as separate values. Kitchen returns them as one struct of the same six
+    static types; the selector and the return encoding are the same.
+  - `ILockCallback` matches [`ILockCallback.sol`][inf-lcb].
+- **Upstream file SPDX:** `MIT` in every file above, with no copyright line.
+- **Upstream repository license:** the root [`LICENSE`][inf-license] is the GNU GPL version 2
+  (notice B).
+
+## `evm/src/interfaces/IMaverickV2Pool.sol`
+
+- **Kitchen SPDX:** `GPL-2.0-or-later`.
+- **Declares and compares:** `IMaverickV2Pool.SwapParams` and `swap` match
+  [`IMaverickV2Pool.sol`][mav-pool]; Kitchen's `tokenA` and `tokenB` return `address` where
+  upstream returns `IERC20`, which encode identically. `IMaverickV2SwapCallback` matches
+  [`IMaverickV2SwapCallback.sol`][mav-cb].
+- **Upstream file SPDX:** `GPL-2.0-or-later` (notice B). Both upstream headers add: "As the copyright
+  holder of this work, Ubiquity Labs retains the right to distribute, use, and modify this code under
+  any license of their choosing, in addition to the terms of the GPL-v2 or later."
+- **Upstream repository license:** the root [`LICENSE`][mav-license] is the GNU GPL version 2
+  (notice B).
+
+## `evm/src/interfaces/IRouter.sol`, the V3-family callbacks
+
+- **Kitchen SPDX:** `MIT`, the file's identifier for the Router's own interface.
+- **Declares and compares:** `IUniswapV3SwapCallback.uniswapV3SwapCallback(int256,int256,bytes)`
+  matches [`IUniswapV3SwapCallback.sol`][v3-cb], and `IPancakeV3SwapCallback.pancakeV3SwapCallback`
+  matches [`IPancakeV3SwapCallback.sol`][pk-cb]. The Algebra, Synthra, UnitFlow and HyperSwap
+  callbacks are Kitchen's declarations of the same parameters under other names.
+- **Upstream file SPDX:** `GPL-2.0-or-later` in both (notice B).
+- **Upstream repository license:** as for `IUniswapV3Pool.sol` above.
+
+[v3-state]: https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolState.sol
+[v3-imm]: https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol
+[v3-actions]: https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/pool/IUniswapV3PoolActions.sol
+[v3-cb]: https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/contracts/interfaces/callback/IUniswapV3SwapCallback.sol
+[v3-license]: https://github.com/Uniswap/v3-core/blob/5ea68a77cb541c6b3812df783be71ba8c081e25f/LICENSE
+[pk-state]: https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolState.sol
+[pk-cb]: https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol
+[v4-currency]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/Currency.sol
+[v4-poolid]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/PoolId.sol
+[v4-poolkey]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/PoolKey.sol
+[v4-bd]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/BalanceDelta.sol
+[v4-poolop]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/types/PoolOperation.sol
+[v4-pm]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/interfaces/IPoolManager.sol
+[v4-tsl]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/libraries/TransientStateLibrary.sol
+[v4-ucb]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/src/interfaces/callback/IUnlockCallback.sol
+[v4-mit]: https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/licenses/MIT_LICENSE
+[v4p-stateview]: https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/src/interfaces/IStateView.sol
+[v4p-quoter]: https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/src/interfaces/IV4Quoter.sol
+[v4p-router]: https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/src/interfaces/IV4Router.sol
+[v4p-license]: https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/LICENSE
+[v4p-actions]: https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/src/libraries/Actions.sol
+[ur-iur]: https://github.com/Uniswap/universal-router/blob/3be05ae044039af7610414da0ac36e4944eea566/contracts/interfaces/IUniversalRouter.sol
+[ur-commands]: https://github.com/Uniswap/universal-router/blob/3be05ae044039af7610414da0ac36e4944eea566/contracts/libraries/Commands.sol
+[ur-license]: https://github.com/Uniswap/universal-router/blob/3be05ae044039af7610414da0ac36e4944eea566/LICENSE
+[p2-at]: https://github.com/Uniswap/permit2/blob/cc56ad0f3439c502c246fc5cfcc3db92bb8b7219/src/interfaces/IAllowanceTransfer.sol
+[p2-license]: https://github.com/Uniswap/permit2/blob/cc56ad0f3439c502c246fc5cfcc3db92bb8b7219/LICENSE
+[inf-poolkey]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/types/PoolKey.sol
+[inf-vault]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/interfaces/IVault.sol
+[inf-pm]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/interfaces/IPoolManager.sol
+[inf-cl]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/pool-cl/interfaces/ICLPoolManager.sol
+[inf-bin]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/pool-bin/interfaces/IBinPoolManager.sol
+[inf-lcb]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/src/interfaces/ILockCallback.sol
+[inf-license]: https://github.com/pancakeswap/infinity-core/blob/3c5ef1be1f71442d8bc60cc6fd11f9c677b714df/LICENSE
+[mav-pool]: https://github.com/maverickprotocol/v2-common/blob/d91e8714a20b65913166d6b6608590ff822c3f06/contracts/interfaces/IMaverickV2Pool.sol
+[mav-cb]: https://github.com/maverickprotocol/v2-common/blob/d91e8714a20b65913166d6b6608590ff822c3f06/contracts/interfaces/IMaverickV2SwapCallback.sol
+[mav-license]: https://github.com/maverickprotocol/v2-common/blob/d91e8714a20b65913166d6b6608590ff822c3f06/LICENSE
 
 ## Notice A: MIT (Uniswap v4-core and v4-periphery)
 
-The MIT license in [`Uniswap/v4-core/licenses/MIT_LICENSE`](https://github.com/Uniswap/v4-core/blob/bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6/licenses/MIT_LICENSE)
-and [`Uniswap/v4-periphery/LICENSE`](https://github.com/Uniswap/v4-periphery/blob/c6e4754dab11bd38c6f08ac51c3c868569e93d64/LICENSE):
+The text of [`Uniswap/v4-core/licenses/MIT_LICENSE`][v4-mit] and
+[`Uniswap/v4-periphery/LICENSE`][v4p-license], which are identical apart from a final newline. The
+copyright line's trailing space is omitted:
 
 ```text
-Copyright 2023 Universal Navigation Inc. 
+Copyright 2023 Universal Navigation Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -39,9 +167,11 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 ## Notice B: GNU General Public License, version 2
 
-The upstream files above licensed GPL-2.0-or-later, and the PancakeSwap Infinity repository, are
-distributed under the GNU General Public License, version 2 or (where stated) any later version. Its
-text, from <https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt>:
+The license the `GPL-2.0-or-later` upstream files above name, and the license of the
+[`pancakeswap/infinity-core`][inf-license] and [`maverickprotocol/v2-common`][mav-license]
+repositories. Their `LICENSE` files carry this version with a postal address where this text has
+<https://fsf.org/>, and in infinity-core's case a different line layout. This text is
+<https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt>:
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -382,4 +512,32 @@ proprietary programs.  If your program is a subroutine library, you may
 consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
+```
+
+## Notice C: MIT (Uniswap Permit2)
+
+The text of [`Uniswap/permit2/LICENSE`][p2-license]:
+
+```text
+MIT License
+
+Copyright (c) 2022 Uniswap Labs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

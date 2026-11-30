@@ -3,21 +3,28 @@
 ## Unreleased: license headers
 
 Kitchen, KitchenProxy, Pot, Router and the generated Pot profile library now name the Eco, Inc.
-Proprietary License 1.1 in their SPDX headers. No ABI, storage layout or behavior changes, and no
-released tag or artifact is rewritten. The header is in each contract's compiler metadata, so the
-Pot, Router and KitchenProxy runtimes differ only in their metadata hash; the Kitchen implementation
-embeds the Pot's creation code and profile, so its executable bytes change too. That moves
-identities:
+Proprietary License 1.1 in their SPDX headers, and the interface files that mirror third-party
+protocols point to `THIRD_PARTY_NOTICES.md`. No ABI, storage layout or behavior changes. No released
+tag or artifact is rewritten: `kitchen-evm-v1.5.0` and its `abis.json`, `pot-profile.json` and
+addresses stay exact. Source text is part of each contract's compiler metadata, so the Pot, Router
+and KitchenProxy runtimes differ only in their metadata hash; the Kitchen implementation embeds the
+Pot's creation code and profile, so its executable bytes change too. A release built from this tree
+therefore has new identities:
 
 - **Router and Kitchen implementation.** New content addresses, as for any Router or implementation
   change.
-- **Pot profile.** The Pot runtime template hash and profile hash change, though no Pot address
-  does. An engine that binds the Pot profile must be paired with the new one before Pots are
-  minted on it, and a repeat `deployPot` refuses a Pot minted under the old profile.
+- **Pot profile.** The release's `pot-profile.json` has a new Pot runtime template hash and profile
+  hash, though no Pot address moves. An engine that binds the Pot profile must be paired with the new
+  one before Pots are minted on it. After the Kitchen is upgraded to this implementation, a repeat
+  `deployPot` or `deploySharedPot` for a Pot minted under the old profile reverts
+  `OccupiedPotMismatch` instead of returning it; the Pot itself is unchanged.
 - **KitchenProxy.** Its runtime differs from the proxies already installed, whose address and
   state upgrades preserve. Deployment refuses a different runtime at an occupied address, so a
   release built from this tree cannot be installed over an existing proxy until that check accepts
   the installed proxy.
+- **Solidity imports.** `IUniswapV4.sol` no longer declares `IUniversalRouter` or `V4Commands`.
+  Source that imports either name from it no longer compiles. Nothing in this tree used them, no
+  published ABI contains them, and its other declarations are unchanged.
 
 ## Unreleased: CREATE3 factory cutover
 
