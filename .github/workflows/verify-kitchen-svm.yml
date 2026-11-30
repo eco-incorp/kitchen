@@ -97,21 +97,27 @@ jobs:
           VERIFY_IMAGE: ${{ steps.release.outputs.image }}
           SUBMIT: ${{ inputs.submit }}
         run: |
+          tree="$RUNNER_TEMP/kitchen-verifiable"
+          # Docker writes the build output as root. Remove only this generated tree, after success or failure.
+          trap 'sudo rm -rf -- "$tree"' EXIT
           rebuild() {
-            local out=$1 tree
-            shift
-            tree=$(mktemp -d "$RUNNER_TEMP/kitchen-verifiable.XXXXXX")
-            git -C release-source archive "$RELEASE_COMMIT:svm" | tar -x -C "$tree"
+            # rebuild OUT SOURCE OUTPUT_DIR [solana-verify build arguments]: keep only the built kitchen.so.
+            local out=$1 source=$2 deploy=$3
+            shift 3
+            sudo rm -rf -- "$tree"
+            mkdir "$tree"
+            git -C release-source archive "$RELEASE_COMMIT$source" | tar -x -C "$tree"
             # The build may emit an ephemeral program keypair. Never read or keep it.
             solana-verify build "$tree" --base-image "$VERIFY_IMAGE" "$@"
-            cp "$tree/target/deploy/kitchen.so" "$out"
-            rm -rf "$tree"
+            cp "$tree/$deploy/kitchen.so" "$out"
           }
-          # The release recipe: a workspace build of svm, with no --library-name.
-          rebuild "$RUNNER_TEMP/kitchen-rebuilt.so"
+          # The release recipe: a workspace build of the svm export, with no --library-name.
+          rebuild "$RUNNER_TEMP/kitchen-rebuilt.so" :svm target/deploy
           if [[ "$SUBMIT" == true ]]; then
-            # The explorer's recorded recipe selects the library and restores workspace features; it must match too.
-            rebuild "$RUNNER_TEMP/kitchen-explorer.so" --library-name kitchen -- --workspace
+            # OtterSec's worker recipe: the repository root mounted, the svm workspace selected, and the library built
+            # with --workspace so dependency features unify as in the release build. It must reproduce the same bytes.
+            rebuild "$RUNNER_TEMP/kitchen-explorer.so" "" svm/target/deploy \
+              --workspace-path "$tree/svm" --library-name kitchen -- --workspace
             cmp "$RUNNER_TEMP/kitchen-rebuilt.so" "$RUNNER_TEMP/kitchen-explorer.so"
           fi
       - name: Compare release, rebuild and deployed Kitchen; report explorer status

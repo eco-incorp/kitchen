@@ -109,8 +109,8 @@ test('read-only RPC refuses write methods and sends requests only to the selecte
   await assert.rejects(rpc('eth_sendRawTransaction', ['0x1234']), /read-only/);
 });
 
-test('artifact bytes and exact source tag are independently pinned across jobs', async (t) => {
-  const { checkedDeployRelease, prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+// A published release served from memory: asset IDs 11-13 hold its manifest, addresses and ABIs.
+function releaseFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'kitchen-release-fixture-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const save = (name, data) => writeFileSync(join(dir, name), JSON.stringify(data));
@@ -141,6 +141,13 @@ test('artifact bytes and exact source tag are independently pinned across jobs',
     assert.ok(Object.hasOwn(replies, endpoint), `Unexpected release read: ${endpoint}`);
     return JSON.stringify(replies[endpoint]);
   };
+  return { dir, save, release, abis, hash, addresses, manifest, bytes, assets, main, releaseEndpoint, branchEndpoint, replies, request };
+}
+
+test('artifact bytes and exact source tag are independently pinned across jobs', async (t) => {
+  const { checkedDeployRelease, prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const { dir, save, release, abis, hash, addresses, manifest, bytes, assets, main, releaseEndpoint, branchEndpoint, replies, request } =
+    releaseFixture(t);
   for (const [endpoint, override, problem] of [
     [releaseEndpoint, { draft: true }, /published Kitchen release/],
     [releaseEndpoint, { prerelease: true }, /published Kitchen release/],
@@ -181,6 +188,33 @@ test('artifact bytes and exact source tag are independently pinned across jobs',
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /exact source tag/);
   writeFileSync(join(dir, 'manifest.json'), Buffer.concat([manifest, Buffer.from('\n')]));
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /GitHub Release asset bytes differ: manifest.json/);
+});
+
+test('a downloaded deployment record is pinned with the release inputs and every later remote check covers it', async (t) => {
+  const { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } =
+    await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const { dir, release, hash, bytes, releaseEndpoint, replies, request } = releaseFixture(t);
+  const name = 'deployment-kitchen-base-mainnet.json';
+  const record = Buffer.from('{"package":"kitchen-evm"}\n');
+  const reply = replies[releaseEndpoint];
+  const withRecord = (digest = `sha256:${hash(record)}`, id = 14) =>
+    ({ ...reply, assets: [...reply.assets, { name, id, state: 'uploaded', digest }] });
+  bytes.set(14, record);
+  replies[releaseEndpoint] = withRecord();
+  const { binding } = prepareDeployRelease(release.package, release.version, dir, request);
+  assert.deepEqual(downloadDeploymentRecord(release.package, release.version, dir, name, request), record);
+  assert.deepEqual(pinnedRecord(dir, name), { bytes: record, pin: { id: 14, digest: `sha256:${hash(record)}` } });
+  assertRemoteRelease(release.package, release.version, dir, request);
+  // The deploy inputs and their binding are unchanged by the pin.
+  assert.equal(checkedDeployRelease(release.package, release.version, dir).binding, binding);
+
+  for (const changed of [withRecord(`sha256:${'0'.repeat(64)}`), withRecord(undefined, 15), reply]) {
+    replies[releaseEndpoint] = changed;
+    assert.throws(() => assertRemoteRelease(release.package, release.version, dir, request),
+      /input asset changed|Missing Kitchen release asset/);
+  }
+  writeFileSync(join(dir, name), Buffer.concat([record, Buffer.from(' ')]));
+  assert.throws(() => pinnedRecord(dir, name), /asset bytes differ/);
 });
 
 test('private repository source tags peel to commits and reject mismatched refs and annotations', async () => {

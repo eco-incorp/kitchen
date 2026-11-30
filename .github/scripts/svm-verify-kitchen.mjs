@@ -7,14 +7,19 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ComputeBudgetProgram, Connection, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
 import { rpcUrl } from './chain-rpc.mjs';
-import { checkedDeployRelease, downloadDeploymentRecord, prepareDeployRelease } from './kitchen-deploy-release.mjs';
+import { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } from './kitchen-deploy-release.mjs';
 import { json, KITCHEN_REPO, sha256, version as releaseVersion } from './release-artifacts.mjs';
-import { classifyDeployment, protectedKey, releasedArtifact } from './svm-kitchen-deploy.mjs';
+import { classifyDeployment, installedLoaderSignature, protectedKey, releasedArtifact } from './svm-kitchen-deploy.mjs';
 import { feeAccounts, uint } from './svm-kitchen-instructions.mjs';
 
 export const SOLANA_VERIFY = '0.5.2';
 export const REPO_URL = `https://github.com/${KITCHEN_REPO}`;
 export const OTTER_VERIFY = new PublicKey('verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC');
+// otter-verify Initialize and Update, as solana-verify 0.5.2 encodes them. Close and anything else are refused.
+export const PDA_WRITE = {
+  initialize: Buffer.from([175, 175, 109, 31, 13, 152, 155, 237]),
+  update: Buffer.from([219, 200, 88, 176, 158, 63, 253, 127]),
+};
 const OTTER_API = 'https://verify.osec.io';
 // The CLI only ever receives this public endpoint, never a provider key. OtterSec verifies mainnet only.
 const MAINNET = 'solana-mainnet';
@@ -25,10 +30,10 @@ const RECORD_FIELDS = ['package', 'program', 'version', 'cluster', 'genesisHash'
   'soSha256', 'maxLen', 'upgradeAuthority', 'smokeTested', 'kitchenProgramDataAddress', 'slot', 'feeConfig',
   'executionFeeLamports', 'deploymentSignature'];
 
-// verify-from-repo and export-pda-tx always build `--library-name`, which selects only the Kitchen package. The release
-// recipe is a workspace build; `--workspace` restores its unified dependency features, so OtterSec rebuilds the same bytes.
+// The recorded rebuild, as OtterSec's worker runs it: the repository root mounted, the `svm` workspace selected, and
+// `--library-name kitchen` built with `--workspace` so the dependency features unify as in the release's workspace build.
 // This is the exact argument list export-pda-tx records; the rebuild uses the CLI's default `--arch v0`.
-export const pdaArgs = image => ['--mount-path', 'svm', '--library-name', 'kitchen', '--base-image', image, '--', '--workspace'];
+export const pdaArgs = image => ['--workspace-path', 'svm', '--library-name', 'kitchen', '--base-image', image, '--', '--workspace'];
 
 export function releaseRecipe(manifest) {
   const build = manifest.toolchain?.verifiableBuild;
@@ -53,45 +58,54 @@ export function checkRecord(bytes, { version, cluster, genesis, artifact }) {
       || record.cluster !== cluster || record.genesisHash !== genesis || record.programId !== artifact.idl.address
       || record.idl !== 'kitchen-idl.json' || record.idlSha256 !== artifact.idlSha256 || record.soSha256 !== artifact.soSha256
       || record.smokeTested !== true || record.kitchenProgramDataAddress !== accounts.program_data.toBase58()
-      || record.feeConfig !== accounts.fee_config.toBase58() || !Number.isSafeInteger(record.slot) || record.slot <= 0) {
+      || record.feeConfig !== accounts.fee_config.toBase58() || !Number.isSafeInteger(record.slot) || record.slot <= 0
+      || !Number.isSafeInteger(record.maxLen) || record.maxLen <= 0) {
     throw new Error('Deployment record does not match the release and cluster');
   }
-  return { authority, accounts };
+  return { authority, accounts, slot: record.slot, maxLen: record.maxLen, deploymentSignature: record.deploymentSignature };
 }
 
 export function checkRebuilt(built, artifact) {
   if (!built.equals(artifact.image)) throw new Error('A clean rebuild of the tagged source differs from the released kitchen.so');
 }
 
-// Exact released bytes, zero padding, and the recorded upgrade authority, all from one finalized snapshot.
-export async function deployedKitchen(connection, genesis, artifact, { authority, accounts }) {
+// Exact released bytes, zero padding, and the recorded upgrade authority, all from one finalized snapshot. The record's
+// slot and capacity must be the ones its writer read from that ProgramData.
+export async function deployedKitchen(connection, genesis, artifact, record) {
+  const { authority, accounts } = record;
   if (await connection.getGenesisHash() !== genesis) throw new Error('unexpected Solana cluster genesis');
   const { context, value } = await connection.getMultipleAccountsInfoAndContext(
     [accounts.kitchen_program, accounts.program_data, accounts.fee_config], { commitment: 'finalized' });
   const state = classifyDeployment({ values: value, image: artifact.image, idl: artifact.idl, accounts, authority });
   if (state.state !== 'current') throw new Error(`Deployed Kitchen is not the released executable (${state.state})`);
+  if (state.programSlot !== record.slot || state.capacity !== record.maxLen) {
+    throw new Error('Deployment record slot or capacity differs from the deployed ProgramData');
+  }
+  await installedLoaderSignature(connection, record.deploymentSignature, { ...state, accounts });
   return { slot: context.slot, programSlot: state.programSlot, executableHash: state.previousExecutableHash };
 }
 
-export const verificationBinding = ({ releaseBinding, recordBytes, cluster, genesis, program, record, deployed }) =>
-  sha256(JSON.stringify([releaseBinding, sha256(recordBytes), cluster, genesis, program,
+export const verificationBinding = ({ releaseBinding, recordPin, recordBytes, cluster, genesis, program, record, deployed }) =>
+  sha256(JSON.stringify([releaseBinding, recordPin.id, recordPin.digest, sha256(recordBytes), cluster, genesis, program,
     record.accounts.program_data.toBase58(), record.authority.toBase58(), deployed.executableHash, deployed.programSlot]));
 
 // OtterSec lists one verification per PDA signer. Only the upgrade authority's entry for this exact build counts.
 export function explorerState(entries, { authority, commit, executableHash }) {
-  const mine = Array.isArray(entries) ? entries.filter(entry => entry?.signer === authority) : [];
-  if (mine.length !== 1) return 'unverified';
+  const mine = entries.filter(entry => entry?.signer === authority);
+  if (mine.length !== 1 || mine[0].is_verified !== true) return 'unverified';
   const [entry] = mine;
-  if (entry.is_verified !== true) return 'unverified';
   return entry.on_chain_hash === executableHash && entry.executable_hash === executableHash && entry.commit === commit
     && [REPO_URL, `${REPO_URL}/tree/${commit}`].includes(entry.repo_url) ? 'verified' : 'other-build';
 }
 
+// Anything but a JSON array from HTTP 200 leaves the explorer state unknown; it never counts as unverified.
 export async function readExplorer(program, request = fetch) {
   const response = await request(`${OTTER_API}/status-all/${program}`, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
-  if (response.status === 404) return [];
-  if (!response.ok) throw new Error(`OtterSec status read failed (HTTP ${response.status})`);
-  return response.json();
+  if (response.status !== 200) throw new Error(`OtterSec status unavailable (HTTP ${response.status})`);
+  let entries;
+  try { entries = await response.json(); } catch { throw new Error('OtterSec status unavailable (not JSON)'); }
+  if (!Array.isArray(entries)) throw new Error('OtterSec status unavailable (unexpected shape)');
+  return entries;
 }
 
 function readString(data, at) {
@@ -100,9 +114,9 @@ function readString(data, at) {
   return [data.toString('utf8', at + 4, end), end];
 }
 
-// otter-verify instruction data: an 8-byte discriminator, then Borsh version, git URL, commit, args and deployed slot.
-export function decodeBuildParams(data) {
-  let at = 8;
+// The Borsh build parameters: version, git URL, commit, args and deployed slot.
+function readParams(data, start) {
+  let at = start;
   const params = {};
   [params.version, at] = readString(data, at);
   [params.gitUrl, at] = readString(data, at);
@@ -116,30 +130,93 @@ export function decodeBuildParams(data) {
     params.args.push(arg);
   }
   params.deployedSlot = data.readBigUInt64LE(at);
-  if (at + 8 !== data.length) throw new Error('unexpected verification PDA data');
+  return [params, at + 8];
+}
+
+export function decodeBuildParams(data) {
+  const [params, end] = readParams(data, 8);
+  if (end !== data.length) throw new Error('unexpected verification PDA data');
   return params;
 }
 
-// The exported transaction may only set the priority fee and write this program's PDA, signed by its authority alone.
-export function checkPdaTransaction(encoded, { program, authority, commit, image, deployedSlot }) {
+// A finalized otter-verify account: discriminator, program, signer, the build parameters, then the PDA bump.
+export function decodeBuildAccount(data) {
+  if (data.length < 72) throw new Error('truncated verification PDA account');
+  const [params, end] = readParams(data, 72);
+  if (end + 1 > data.length || data.subarray(end + 1).some(byte => byte !== 0)) throw new Error('unexpected verification PDA account');
+  return { program: new PublicKey(data.subarray(8, 40)), signer: new PublicKey(data.subarray(40, 72)), ...params };
+}
+
+export const expectedParams = ({ commit, image, deployedSlot }) =>
+  ({ version: SOLANA_VERIFY, gitUrl: REPO_URL, commit, args: pdaArgs(image), deployedSlot: BigInt(deployedSlot) });
+
+const sameParams = (params, expected) => params.version === expected.version && params.gitUrl === expected.gitUrl
+  && params.commit === expected.commit && params.deployedSlot === expected.deployedSlot
+  && JSON.stringify(params.args) === JSON.stringify(expected.args);
+
+export function verificationPda(program, authority) {
+  return PublicKey.findProgramAddressSync([Buffer.from('otter_verify'), authority.toBuffer(), program.toBuffer()], OTTER_VERIFY)[0];
+}
+
+// True when the finalized PDA already records exactly this build; false when absent. Anything else refuses.
+export function matchesBuildAccount(account, { program, authority, ...build }) {
+  if (!account) return false;
+  if (!account.owner.equals(OTTER_VERIFY)) throw new Error('Verification PDA is not owned by otter-verify');
+  const recorded = decodeBuildAccount(account.data);
+  return recorded.program.equals(program) && recorded.signer.equals(authority) && sameParams(recorded, expectedParams(build));
+}
+
+// The exported transaction may only set the priority fee and initialize (or, for an existing PDA, update) this
+// program's PDA with this build, signed by its authority alone.
+export function checkPdaTransaction(encoded, { program, authority, exists, ...build }) {
   const tx = Transaction.from(Buffer.from(encoded, 'base64'));
-  const [pda] = PublicKey.findProgramAddressSync(
-    [Buffer.from('otter_verify'), authority.toBuffer(), program.toBuffer()], OTTER_VERIFY);
+  const pda = verificationPda(program, authority);
   const [budget, write, ...extra] = tx.instructions;
   const price = Buffer.concat([Buffer.of(3), uint(PRIORITY_MICROLAMPORTS, 8)]);
+  const variant = exists ? PDA_WRITE.update : PDA_WRITE.initialize;
   const expected = [[pda, false, true], [authority, true], [program, false, false], [SystemProgram.programId, false, false]];
   if (extra.length || !tx.feePayer?.equals(authority) || !budget?.programId.equals(ComputeBudgetProgram.programId)
       || budget.keys.length || !budget.data.equals(price) || !write?.programId.equals(OTTER_VERIFY)
+      || !write.data.subarray(0, 8).equals(variant)
       || write.keys.length !== expected.length || expected.some(([key, signer, writable], i) => !write.keys[i].pubkey.equals(key)
         || write.keys[i].isSigner !== signer || (writable !== undefined && write.keys[i].isWritable !== writable))) {
     throw new Error('Exported verification transaction is not a single otter-verify PDA write by the upgrade authority');
   }
-  const params = decodeBuildParams(write.data);
-  if (params.version !== SOLANA_VERIFY || params.gitUrl !== REPO_URL || params.commit !== commit
-      || params.deployedSlot !== BigInt(deployedSlot) || JSON.stringify(params.args) !== JSON.stringify(pdaArgs(image))) {
+  if (!sameParams(decodeBuildParams(write.data), expectedParams(build))) {
     throw new Error('Exported verification PDA does not name the exact release source and build');
   }
   return { instructions: [budget, write], pda };
+}
+
+// The explorer submission after every release and chain check passed. A run that finds the build verified writes
+// nothing; a finalized PDA that already records this build is reused, so a retry only queues the job again.
+export async function submitVerification({ build, target, readStatus, readPda, exportTransaction, recheckRelease, sign, queueJob,
+  report: log = report }) {
+  if (explorerState(await readStatus(), target) === 'verified') {
+    log(`OtterSec already reports this build verified from ${target.commit}; nothing submitted`);
+    return 'already-verified';
+  }
+  const pda = verificationPda(build.program, build.authority);
+  const existing = await readPda(pda);
+  if (matchesBuildAccount(existing, build)) {
+    log(`Verification PDA ${pda.toBase58()} already records this build; reusing it`);
+  } else {
+    const { instructions } = checkPdaTransaction(await exportTransaction(), { ...build, exists: Boolean(existing) });
+    // The last check of the release, tag, assets and record before the only chain write.
+    await recheckRelease();
+    const signature = await sign(instructions);
+    if (!matchesBuildAccount(await readPda(pda), build)) throw new Error('Finalized verification PDA does not record this build');
+    log(`Verification PDA ${pda.toBase58()} written by the upgrade authority: ${signature}`);
+  }
+  // The CLI polls the job, but its exit status does not report the result. Only an independent status read for this
+  // signer, commit and hash confirms verification.
+  const job = await queueJob();
+  log(job ? `OtterSec job queued: ${OTTER_API}/job/${job}` : 'OtterSec did not report a queued job');
+  if (explorerState(await readStatus(), target) !== 'verified') {
+    throw new Error('Explorer job submitted but not confirmed for this exact build; check the job, then rerun');
+  }
+  log(`OtterSec confirms this build verified from ${target.commit}`);
+  return 'verified';
 }
 
 function cli(args, timeout = 600_000) {
@@ -186,11 +263,11 @@ async function checked({ version, cluster, chain, dir, recordName }, program) {
   const { binding: releaseBinding, manifest } = checkedDeployRelease('kitchen-svm', version, dir);
   const recipe = releaseRecipe(manifest);
   const artifact = releasedArtifact(dir, version, program);
-  const recordBytes = readFileSync(join(dir, recordName));
+  const { bytes: recordBytes, pin: recordPin } = pinnedRecord(dir, recordName);
   const record = checkRecord(recordBytes, { version, cluster, genesis: chain.genesis, artifact });
   const connection = new Connection(rpcUrl(chain, process.env.ALCHEMY_API_KEY), 'finalized');
   const deployed = await deployedKitchen(connection, chain.genesis, artifact, record);
-  const binding = verificationBinding({ releaseBinding, recordBytes, cluster, genesis: chain.genesis, program, record, deployed });
+  const binding = verificationBinding({ releaseBinding, recordPin, recordBytes, cluster, genesis: chain.genesis, program, record, deployed });
   return { manifest, recipe, artifact, record, connection, deployed, binding };
 }
 
@@ -239,33 +316,24 @@ async function main(mode) {
   const { manifest, recipe, record, connection, deployed, binding } = await checked(options, program);
   if (binding !== process.env.EXPECTED_VERIFICATION_BINDING) throw new Error('Release, record or deployed program changed since the preflight');
   const target = { authority: record.authority.toBase58(), commit: manifest.commit, executableHash: deployed.executableHash };
-  if (explorerState(await readExplorer(program), target) === 'verified') {
-    report(`OtterSec already reports Kitchen ${version} (${program}) verified from ${manifest.commit}; nothing submitted`);
-    return;
-  }
-
-  const signer = protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', record.authority);
-  const exported = cli(['export-pda-tx', REPO_URL, '--program-id', program, '--uploader', target.authority,
-    '--commit-hash', manifest.commit, ...pdaArgs(recipe.image).slice(0, -2), '--encoding', 'base64',
-    '--compute-unit-price', PRIORITY_MICROLAMPORTS.toString(), '-u', MAINNET_PUBLIC_RPC, '--', '--workspace']);
-  if (!exported.done) throw new Error('solana-verify export-pda-tx did not complete');
-  const { instructions, pda } = checkPdaTransaction(exported.stdout.trim().split('\n').at(-1), { program: new PublicKey(program),
-    authority: record.authority, commit: manifest.commit, image: recipe.image, deployedSlot: deployed.programSlot });
-  const signature = await sendAndConfirmTransaction(connection, new Transaction().add(...instructions), [signer],
-    { commitment: 'finalized' });
-  const account = await connection.getAccountInfo(pda, { commitment: 'finalized' });
-  if (!account?.owner.equals(OTTER_VERIFY)) throw new Error('Verification PDA was not written');
-  report(`Verification PDA ${pda.toBase58()} written by the upgrade authority: ${signature}`);
-
-  // The job usually takes 10 to 30 minutes and the CLI polls it, but its exit status does not report the result.
-  // Only an independent status read for this signer, commit and hash confirms verification.
-  const job = cli(['remote', 'submit-job', '--program-id', program, '--uploader', target.authority, '-u', MAINNET_PUBLIC_RPC],
-    45 * 60_000).stdout.match(/request id: ([0-9a-f-]{36})/)?.[1];
-  report(job ? `OtterSec job queued: ${OTTER_API}/job/${job}` : 'OtterSec did not report a queued job');
-  if (explorerState(await readExplorer(program), target) !== 'verified') {
-    throw new Error('Explorer job submitted but not confirmed for this exact build; check the job, then rerun the preflight');
-  }
-  report(`OtterSec confirms Kitchen ${version} (${program}) verified from ${manifest.commit}`);
+  const build = { program: new PublicKey(program), authority: record.authority, commit: manifest.commit, image: recipe.image,
+    deployedSlot: deployed.programSlot };
+  await submitVerification({ build, target,
+    readStatus: () => readExplorer(program),
+    readPda: pda => connection.getAccountInfo(pda, { commitment: 'finalized' }),
+    exportTransaction: () => {
+      const exported = cli(['export-pda-tx', REPO_URL, '--program-id', program, '--uploader', target.authority,
+        '--commit-hash', manifest.commit, ...pdaArgs(recipe.image).slice(0, -2), '--encoding', 'base64',
+        '--compute-unit-price', PRIORITY_MICROLAMPORTS.toString(), '-u', MAINNET_PUBLIC_RPC, '--', '--workspace']);
+      if (!exported.done) throw new Error('solana-verify export-pda-tx did not complete');
+      return exported.stdout.trim().split('\n').at(-1);
+    },
+    recheckRelease: () => assertRemoteRelease('kitchen-svm', version, dir),
+    sign: instructions => sendAndConfirmTransaction(connection, new Transaction().add(...instructions),
+      [protectedKey('SOLANA_DEPLOYER_PRIVATE_KEY', record.authority)], { commitment: 'finalized' }),
+    queueJob: () => cli(['remote', 'submit-job', '--program-id', program, '--uploader', target.authority, '-u', MAINNET_PUBLIC_RPC],
+      45 * 60_000).stdout.match(/request id: ([0-9a-f-]{36})/)?.[1],
+  });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

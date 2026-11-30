@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -20,26 +20,29 @@ const image = `solanafoundation/solana-verifiable-build@sha256:${'f'.repeat(64)}
 const genesis = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const elf = Buffer.from([127, 69, 76, 70, 3, 0, 9]);
 const artifact = { idl, image: elf, idlSha256: 'a'.repeat(64), soSha256: hash(elf) };
+const build = { program, authority, commit, image, deployedSlot: 77 };
 
-const borshString = value => {
-  const bytes = Buffer.from(value);
-  const length = Buffer.alloc(4);
-  length.writeUInt32LE(bytes.length);
-  return Buffer.concat([length, bytes]);
+const u32 = value => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
 };
+const borshString = value => Buffer.concat([u32(Buffer.byteLength(value)), Buffer.from(value)]);
 
-async function pdaTransaction({ args, repo, slot = 77n, payer = authority, extra = [], price = 100_000, sign = authority } = {}) {
-  const { pdaArgs, REPO_URL, OTTER_VERIFY } = await verifier;
-  const [pda] = PublicKey.findProgramAddressSync([Buffer.from('otter_verify'), sign.toBuffer(), program.toBuffer()], OTTER_VERIFY);
-  const count = Buffer.alloc(4);
+async function buildParams({ args, repo, slot = 77n, revision = commit } = {}) {
+  const { pdaArgs, REPO_URL } = await verifier;
   const list = args ?? pdaArgs(image);
-  count.writeUInt32LE(list.length);
   const deployed = Buffer.alloc(8);
   deployed.writeBigUInt64LE(slot);
-  const data = Buffer.concat([Buffer.alloc(8, 1), borshString('0.5.2'), borshString(repo ?? REPO_URL), borshString(commit),
-    count, ...list.map(borshString), deployed]);
-  const write = new TransactionInstruction({ programId: OTTER_VERIFY, data, keys: [
-    { pubkey: pda, isSigner: false, isWritable: true },
+  return Buffer.concat([borshString('0.5.2'), borshString(repo ?? REPO_URL), borshString(revision), u32(list.length),
+    ...list.map(borshString), deployed]);
+}
+
+async function pdaTransaction({ variant = 'initialize', payer = authority, extra = [], price = 100_000, sign = authority, ...params } = {}) {
+  const { OTTER_VERIFY, PDA_WRITE, verificationPda } = await verifier;
+  const discriminator = PDA_WRITE[variant] ?? Buffer.from([98, 165, 201, 177, 108, 65, 206, 96]);
+  const write = new TransactionInstruction({ programId: OTTER_VERIFY, data: Buffer.concat([discriminator, await buildParams(params)]), keys: [
+    { pubkey: verificationPda(program, sign), isSigner: false, isWritable: true },
     { pubkey: sign, isSigner: true, isWritable: false },
     { pubkey: program, isSigner: false, isWritable: false },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
@@ -49,40 +52,125 @@ async function pdaTransaction({ args, repo, slot = 77n, payer = authority, extra
   return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString('base64');
 }
 
-test('accepts only a priority fee and one PDA write naming this release, recipe and deployed slot', async () => {
+test('accepts only a priority fee and one pinned Initialize or Update naming this release, recipe and slot', async () => {
   const { checkPdaTransaction } = await verifier;
-  const expected = { program, authority, commit, image, deployedSlot: 77 };
-  const accepted = checkPdaTransaction(await pdaTransaction(), expected);
-  assert.equal(accepted.instructions.length, 2);
+  assert.equal(checkPdaTransaction(await pdaTransaction(), { ...build, exists: false }).instructions.length, 2);
+  assert.equal(checkPdaTransaction(await pdaTransaction({ variant: 'update' }), { ...build, exists: true }).instructions.length, 2);
 
   const other = Keypair.generate().publicKey;
-  for (const [variant, error] of [
-    [{ args: ['--mount-path', 'svm', '--library-name', 'kitchen', '--base-image', image] }, /exact release source/],
+  for (const [variant, error, exists = false] of [
+    [{ variant: 'update' }, /single otter-verify PDA write/],
+    [{}, /single otter-verify PDA write/, true],
+    [{ variant: 'close' }, /single otter-verify PDA write/],
+    [{ args: ['--mount-path', 'svm', '--library-name', 'kitchen', '--base-image', image, '--', '--workspace'] }, /exact release source/],
+    [{ args: ['--workspace-path', 'svm', '--library-name', 'kitchen', '--base-image', image] }, /exact release source/],
     [{ repo: 'https://github.com/example/kitchen' }, /exact release source/],
     [{ slot: 78n }, /exact release source/],
     [{ price: 1 }, /single otter-verify PDA write/],
     [{ payer: other, sign: other }, /single otter-verify PDA write/],
     [{ extra: [SystemProgram.transfer({ fromPubkey: authority, toPubkey: other, lamports: 1 })] }, /single otter-verify PDA write/],
   ]) {
-    await assert.rejects(pdaTransaction(variant).then(encoded => checkPdaTransaction(encoded, expected)), error);
+    await assert.rejects(pdaTransaction(variant).then(encoded => checkPdaTransaction(encoded, { ...build, exists })), error);
   }
 });
 
-test('reads only the upgrade authority entry for this repository, commit and executable hash as verified', async () => {
-  const { explorerState, REPO_URL } = await verifier;
+test('reuses a finalized PDA only when it records exactly this build', async () => {
+  const { matchesBuildAccount, OTTER_VERIFY } = await verifier;
+  const account = async ({ signer = authority, padding = Buffer.alloc(0), owner = OTTER_VERIFY, ...params } = {}) => ({ owner,
+    data: Buffer.concat([Buffer.alloc(8, 9), program.toBuffer(), signer.toBuffer(), await buildParams(params), Buffer.of(254), padding]) });
+  assert.equal(matchesBuildAccount(null, build), false);
+  assert.equal(matchesBuildAccount(await account(), build), true);
+  assert.equal(matchesBuildAccount(await account({ padding: Buffer.alloc(16) }), build), true);
+  assert.equal(matchesBuildAccount(await account({ revision: 'd'.repeat(40) }), build), false);
+  assert.equal(matchesBuildAccount(await account({ slot: 78n }), build), false);
+  assert.equal(matchesBuildAccount(await account({ signer: Keypair.generate().publicKey }), build), false);
+  assert.throws(() => matchesBuildAccount({ owner: SystemProgram.programId, data: Buffer.alloc(0) }, build), /not owned by otter-verify/);
+  await assert.rejects(account({ padding: Buffer.of(1) }).then(value => matchesBuildAccount(value, build)), /unexpected verification PDA/);
+  assert.throws(() => matchesBuildAccount({ owner: OTTER_VERIFY, data: Buffer.alloc(40) }, build), /truncated/);
+});
+
+test('submits once, reuses an exact PDA on retry, and confirms only from a fresh status read', async () => {
+  const { OTTER_VERIFY, REPO_URL, submitVerification } = await verifier;
+  const target = { authority: authority.toBase58(), commit, executableHash: 'e'.repeat(64) };
+  const verified = [{ signer: target.authority, is_verified: true, on_chain_hash: target.executableHash,
+    executable_hash: target.executableHash, repo_url: REPO_URL, commit }];
+  const pdaAccount = async params => ({ owner: OTTER_VERIFY,
+    data: Buffer.concat([Buffer.alloc(8, 9), program.toBuffer(), authority.toBuffer(), await buildParams(params), Buffer.of(254)]) });
+  const exact = await pdaAccount();
+  const stale = await pdaAccount({ revision: 'd'.repeat(40) });
+  const scenario = ({ statuses, pda = null, written = exact, exported = pdaTransaction(), recheck = () => {} }) => {
+    const calls = [];
+    let account = pda;
+    const step = (name, value) => async (...args) => { calls.push(name); return typeof value === 'function' ? value(...args) : value; };
+    return { calls, run: () => submitVerification({ build, target, report: () => {},
+      readStatus: step('status', () => {
+        const next = statuses.shift();
+        if (next instanceof Error) throw next;
+        return next;
+      }),
+      readPda: step('pda', () => account),
+      exportTransaction: step('export', () => exported),
+      recheckRelease: step('recheck', recheck),
+      sign: step('sign', () => { account = written; return 'signature'; }),
+      queueJob: step('job', '00000000-0000-0000-0000-000000000000'),
+    }) };
+  };
+
+  const fresh = scenario({ statuses: [[], verified] });
+  assert.equal(await fresh.run(), 'verified');
+  assert.deepEqual(fresh.calls, ['status', 'pda', 'export', 'recheck', 'sign', 'pda', 'job', 'status']);
+
+  const retry = scenario({ statuses: [[], verified], pda: exact });
+  assert.equal(await retry.run(), 'verified');
+  assert.deepEqual(retry.calls, ['status', 'pda', 'job', 'status']);
+
+  const done = scenario({ statuses: [verified] });
+  assert.equal(await done.run(), 'already-verified');
+  assert.deepEqual(done.calls, ['status']);
+
+  const update = scenario({ statuses: [[], verified], pda: stale, exported: pdaTransaction({ variant: 'update' }) });
+  assert.equal(await update.run(), 'verified');
+  assert.deepEqual(update.calls, ['status', 'pda', 'export', 'recheck', 'sign', 'pda', 'job', 'status']);
+
+  for (const [failure, error, calls] of [
+    [{ statuses: [new Error('OtterSec status unavailable (HTTP 503)')] }, /unavailable/, ['status']],
+    [{ statuses: [[]], pda: stale }, /single otter-verify PDA write/, ['status', 'pda', 'export']],
+    [{ statuses: [[]], recheck: () => { throw new Error('The exact Kitchen release, source tag, or input asset changed'); } },
+      /input asset changed/, ['status', 'pda', 'export', 'recheck']],
+    [{ statuses: [[]], written: stale }, /does not record this build/, ['status', 'pda', 'export', 'recheck', 'sign', 'pda']],
+    [{ statuses: [[], []] }, /not confirmed/, ['status', 'pda', 'export', 'recheck', 'sign', 'pda', 'job', 'status']],
+  ]) {
+    const failed = scenario(failure);
+    await assert.rejects(failed.run(), error);
+    assert.deepEqual(failed.calls, calls);
+  }
+});
+
+test('reports confirmed only for the authority entry binding repository, commit and both hashes; else unknown', async () => {
+  const { explorerState, readExplorer, REPO_URL } = await verifier;
   const target = { authority: authority.toBase58(), commit, executableHash: 'e'.repeat(64) };
   const entry = { signer: target.authority, is_verified: true, on_chain_hash: target.executableHash,
     executable_hash: target.executableHash, repo_url: `${REPO_URL}/tree/${commit}`, commit };
   assert.equal(explorerState([entry], target), 'verified');
   assert.equal(explorerState([{ ...entry, repo_url: REPO_URL }], target), 'verified');
   for (const change of [{ commit: 'd'.repeat(40) }, { executable_hash: '0'.repeat(64) }, { on_chain_hash: '0'.repeat(64) },
-    { repo_url: 'https://github.com/example/kitchen' }]) {
+    { repo_url: 'https://github.com/example/kitchen' }, { commit: undefined }]) {
     assert.equal(explorerState([{ ...entry, ...change }], target), 'other-build');
   }
-  assert.equal(explorerState([{ ...entry, is_verified: false }], target), 'unverified');
-  assert.equal(explorerState([{ ...entry, signer: Keypair.generate().publicKey.toBase58() }], target), 'unverified');
-  assert.equal(explorerState([entry, entry], target), 'unverified');
-  assert.equal(explorerState({}, target), 'unverified');
+  for (const entries of [[{ ...entry, is_verified: false }], [{ ...entry, is_verified: 'true' }],
+    [{ ...entry, signer: Keypair.generate().publicKey.toBase58() }], [entry, entry], [], [null]]) {
+    assert.equal(explorerState(entries, target), 'unverified');
+  }
+
+  const reply = (status, body) => async url => {
+    assert.equal(url, `https://verify.osec.io/status-all/${program.toBase58()}`);
+    return { status, json: async () => (typeof body === 'string' ? JSON.parse(body) : body) };
+  };
+  assert.deepEqual(await readExplorer(program.toBase58(), reply(200, [])), []);
+  await assert.rejects(readExplorer(program.toBase58(), reply(404, [])), /unavailable \(HTTP 404\)/);
+  await assert.rejects(readExplorer(program.toBase58(), reply(502, [])), /unavailable \(HTTP 502\)/);
+  await assert.rejects(readExplorer(program.toBase58(), reply(200, '<html>')), /not JSON/);
+  await assert.rejects(readExplorer(program.toBase58(), reply(200, { status: 'ok' })), /unexpected shape/);
 });
 
 test('requires a Kitchen-only record naming this release, cluster, program and authority', async () => {
@@ -95,35 +183,47 @@ test('requires a Kitchen-only record naming this release, cluster, program and a
     slot: 1, feeConfig: accounts.fee_config.toBase58(), executionFeeLamports: '85672', deploymentSignature: 'x' };
   const context = { version: '1.1.0', cluster: 'solana-mainnet', genesis, artifact };
   const bytes = value => Buffer.from(JSON.stringify(value));
-  assert.ok(checkRecord(bytes(record), context).authority.equals(authority));
+  const checked = checkRecord(bytes(record), context);
+  assert.ok(checked.authority.equals(authority));
+  assert.deepEqual([checked.slot, checked.maxLen, checked.deploymentSignature], [1, 400000, 'x']);
   assert.throws(() => checkRecord(bytes({ ...record, rpc: 'https://example.invalid' }), context), /Kitchen-only/);
   assert.throws(() => checkRecord(Buffer.from('{'), context), /Kitchen-only/);
   for (const change of [{ version: '1.0.0' }, { cluster: 'solana-devnet' }, { genesisHash: 'x' }, { soSha256: '0'.repeat(64) },
-    { smokeTested: false }, { feeConfig: authority.toBase58() }, { slot: 0 }]) {
+    { smokeTested: false }, { feeConfig: authority.toBase58() }, { slot: 0 }, { maxLen: '400000' }]) {
     assert.throws(() => checkRecord(bytes({ ...record, ...change }), context), /does not match/);
   }
   assert.throws(() => checkRecord(bytes({ ...record, upgradeAuthority: 'not-a-key' }), context), /invalid upgrade authority/);
 });
 
-test('requires exact deployed bytes under the recorded authority and a byte-identical rebuild', async () => {
+test('requires exact deployed bytes, the record slot, capacity and loader signature, and a byte-identical rebuild', async () => {
   const { checkRebuilt, deployedKitchen, releaseRecipe } = await verifier;
   const { feeAccounts, LOADER, uint } = await instructions;
-  const accounts = feeAccounts(idl, authority);
+  const accounts = { ...feeAccounts(idl, authority), authority };
   const account = (owner, executable, data) => ({ owner, executable, data });
   const programAccount = account(LOADER, true, Buffer.concat([uint(2, 4), accounts.program_data.toBuffer()]));
   const programData = (bytes, signer = authority) =>
     account(LOADER, false, Buffer.concat([uint(3, 4), uint(55, 8), Buffer.of(1), signer.toBuffer(), bytes, Buffer.alloc(16)]));
-  const connection = (data, cluster = genesis) => ({
+  const loader = { programIdIndex: 3, accountKeyIndexes: [1, 2, 4, 4, 4, 4, 0], data: uint(3, 4) };
+  const message = { compiledInstructions: [loader], isAccountSigner: index => index === 0,
+    staticAccountKeys: [authority, accounts.program_data, accounts.kitchen_program, LOADER, SystemProgram.programId] };
+  const connection = (data, { cluster = genesis, signatureSlot = 55 } = {}) => ({
     getGenesisHash: async () => cluster,
     getMultipleAccountsInfoAndContext: async () => ({ context: { slot: 90 }, value: [programAccount, data, null] }),
+    getSignatureStatuses: async () => ({ value: [{ slot: signatureSlot, err: null, confirmationStatus: 'finalized' }] }),
+    getTransaction: async () => ({ slot: signatureSlot, meta: { err: null }, transaction: { message } }),
   });
-  const deployed = await deployedKitchen(connection(programData(elf)), genesis, artifact, { authority, accounts });
-  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(Buffer.from([127, 69, 76, 70, 3, 0, 9])) });
-  await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))), genesis, artifact,
-    { authority, accounts }), /not the released executable \(upgrade\)/);
-  await assert.rejects(deployedKitchen(connection(programData(elf, Keypair.generate().publicKey)), genesis, artifact,
-    { authority, accounts }), /upgrade authority/);
-  await assert.rejects(deployedKitchen(connection(programData(elf), 'other'), genesis, artifact, { authority, accounts }), /genesis/);
+  const record = { authority, accounts, slot: 55, maxLen: elf.length + 16, deploymentSignature: '1'.repeat(64) };
+  const deployed = await deployedKitchen(connection(programData(elf)), genesis, artifact, record);
+  assert.deepEqual(deployed, { slot: 90, programSlot: 55, executableHash: hash(elf) });
+  await assert.rejects(deployedKitchen(connection(programData(Buffer.from([127, 69, 76, 70, 3, 0, 8]))), genesis, artifact, record),
+    /not the released executable \(upgrade\)/);
+  await assert.rejects(deployedKitchen(connection(programData(elf, Keypair.generate().publicKey)), genesis, artifact, record),
+    /upgrade authority/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { cluster: 'other' }), genesis, artifact, record), /genesis/);
+  await assert.rejects(deployedKitchen(connection(programData(elf)), genesis, artifact, { ...record, slot: 54 }), /slot or capacity/);
+  await assert.rejects(deployedKitchen(connection(programData(elf)), genesis, artifact, { ...record, maxLen: 1 }), /slot or capacity/);
+  await assert.rejects(deployedKitchen(connection(programData(elf), { signatureSlot: 56 }), genesis, artifact, record),
+    /exact finalized loader signature/);
 
   checkRebuilt(Buffer.from(elf), artifact);
   assert.throws(() => checkRebuilt(Buffer.concat([elf, Buffer.of(0)]), artifact), /differs from the released kitchen\.so/);
@@ -135,7 +235,7 @@ test('requires exact deployed bytes under the recorded authority and a byte-iden
   }
 });
 
-test('Verify SVM Kitchen rebuilds with the release recipe and, for submission, the explorer recipe too', () => {
+test('Verify SVM Kitchen rebuilds both recipes, keeps only kitchen.so and removes the root-owned tree', () => {
   const { name, on, jobs } = load(readFileSync(join(root, '.github/workflows/verify-kitchen-svm.yml'), 'utf8'));
   assert.equal(name, 'Verify SVM Kitchen');
   assert.deepEqual(on.workflow_dispatch.inputs.cluster.options,
@@ -155,35 +255,62 @@ test('Verify SVM Kitchen rebuilds with the release recipe and, for submission, t
     const source = join(dir, 'release-source');
     mkdirSync(join(source, 'svm'), { recursive: true });
     writeFileSync(join(source, 'svm/Cargo.toml'), '[workspace]\n');
+    writeFileSync(join(source, 'README.md'), 'Kitchen\n');
     const git = (...args) => spawnSync('git', ['-C', source, ...args], { encoding: 'utf8' });
     git('init', '-q');
     git('add', '.');
     git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'svm');
     const head = git('rev-parse', 'HEAD').stdout.trim();
     const bin = join(dir, 'bin');
+    const temp = join(dir, 'runner-temp');
     mkdirSync(bin);
-    // A stand-in build: logs its arguments and writes bytes that depend on whether it selected the library.
+    // Stand-ins: the build logs its arguments, writes a keypair beside the program, and writes bytes that differ when
+    // the library is selected without --workspace. sudo logs its arguments and runs them.
     writeFileSync(join(bin, 'solana-verify'), `#!/bin/bash
 echo "$*" >> "${join(dir, 'calls')}"
-test -s "$2/Cargo.toml"
-mkdir -p "$2/target/deploy"
-if [[ "$*" == *--library-name* && "$*" != *--workspace* ]]; then printf lib; else printf ws; fi > "$2/target/deploy/kitchen.so"
+workspace=$2
+while [[ $# -gt 0 ]]; do [[ $1 == --workspace-path ]] && workspace=$2; shift; done
+args="$(cat "${join(dir, 'calls')}" | tail -1)"
+test -s "$workspace/Cargo.toml"
+mkdir -p "$workspace/target/deploy"
+echo '[1]' > "$workspace/target/deploy/kitchen-keypair.json"
+if [[ "$args" == *--library-name* && " $args " != *" --workspace "* ]]; then printf lib; else printf ws; fi > "$workspace/target/deploy/kitchen.so"
+[[ -z "$FAIL_BUILD" ]]
 `);
-    chmodSync(join(bin, 'solana-verify'), 0o755);
-    const run = (submit, extraBuild = '') => spawnSync('bash', ['-e', '-c', extraBuild + rebuild.run], { cwd: dir, encoding: 'utf8',
-      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, RELEASE_COMMIT: head, VERIFY_IMAGE: image, SUBMIT: submit } });
+    writeFileSync(join(bin, 'sudo'), `#!/bin/bash\necho "$*" >> "${join(dir, 'sudo')}"\nexec "$@"\n`);
+    for (const tool of ['solana-verify', 'sudo']) chmodSync(join(bin, tool), 0o755);
+    const run = (submit, env = {}, prefix = '') => {
+      rmSync(temp, { recursive: true, force: true });
+      mkdirSync(temp);
+      for (const log of ['calls', 'sudo']) rmSync(join(dir, log), { force: true });
+      return spawnSync('bash', ['-e', '-c', prefix + rebuild.run], { cwd: dir, encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, RELEASE_COMMIT: head, VERIFY_IMAGE: image, SUBMIT: submit, ...env } });
+    };
+    const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(line => line.split(' ').slice(2).join(' '));
+    const tree = join(temp, 'kitchen-verifiable');
+    const onlyBoundedCleanup = () => readFileSync(join(dir, 'sudo'), 'utf8').trim().split('\n')
+      .forEach(line => assert.equal(line, `rm -rf -- ${tree}`));
 
     assert.equal(run('false').status, 0);
-    assert.equal(readFileSync(join(dir, 'kitchen-rebuilt.so'), 'utf8'), 'ws');
-    assert.deepEqual(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(line => line.split(' ').slice(2).join(' ')),
-      [`--base-image ${image}`]);
-    rmSync(join(dir, 'calls'));
+    assert.deepEqual(calls(), [`--base-image ${image}`]);
+    assert.deepEqual(readdirSync(temp), ['kitchen-rebuilt.so']);
+    assert.equal(readFileSync(join(temp, 'kitchen-rebuilt.so'), 'utf8'), 'ws');
+    onlyBoundedCleanup();
+
     assert.equal(run('true').status, 0);
-    assert.deepEqual(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(line => line.split(' ').slice(2).join(' ')),
-      [`--base-image ${image}`, `--base-image ${image} --library-name kitchen -- --workspace`]);
+    assert.deepEqual(calls(), [`--base-image ${image}`,
+      `--base-image ${image} --workspace-path ${tree}/svm --library-name kitchen -- --workspace`]);
+    assert.deepEqual(readdirSync(temp).sort(), ['kitchen-explorer.so', 'kitchen-rebuilt.so']);
+    onlyBoundedCleanup();
+
     // Had the explorer recipe dropped --workspace, its bytes would differ and the preflight would stop.
-    const dropped = 'solana-verify() { if [[ "$*" == *--workspace* ]]; then set -- "${@:1:$#-2}"; fi; command solana-verify "$@"; }\n';
-    assert.notEqual(run('true', dropped).status, 0);
+    const dropped = 'solana-verify() { if [[ "$*" == *--workspace ]]; then set -- "${@:1:$#-2}"; fi; command solana-verify "$@"; }\n';
+    assert.notEqual(run('true', {}, dropped).status, 0);
+    assert.equal(existsSync(tree), false);
+    // A failed build still removes the generated tree and leaves no output.
+    assert.notEqual(run('false', { FAIL_BUILD: '1' }).status, 0);
+    assert.deepEqual(readdirSync(temp), []);
+    onlyBoundedCleanup();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

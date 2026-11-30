@@ -126,7 +126,7 @@ export function checkedDeployRelease(pkg, ver, dir, expectedBinding) {
   return { manifest: checked, addresses, binding, pins };
 }
 
-function assertRemoteRelease(pkg, ver, dir, request = gh) {
+export function assertRemoteRelease(pkg, ver, dir, request = gh) {
   const local = json(join(dir, metaFile));
   const remote = exactRelease(pkg, ver, request);
   if (local.id !== remote.id || local.commit !== remote.commit
@@ -160,13 +160,24 @@ export function prepareDeployRelease(pkg, ver, dir, request = gh) {
   return checkedDeployRelease(pkg, ver, dir);
 }
 
-// Reads a deployment record attached to the exact release, checked against GitHub's asset digest.
+// Reads a deployment record attached to the exact release, checked against GitHub's asset digest. Its asset pin joins
+// the release inputs, so every later remote check also refuses a replaced or removed record.
 export function downloadDeploymentRecord(pkg, ver, dir, recordName, request = gh) {
-  const { id, digest } = requiredInput(assertRemoteRelease(pkg, ver, dir, request), recordName);
-  const bytes = download(id, request);
-  checkedDigest(recordName, bytes, digest);
+  const meta = json(join(dir, metaFile));
+  const pin = requiredInput(assertRemoteRelease(pkg, ver, dir, request), recordName);
+  const bytes = download(pin.id, request);
+  checkedDigest(recordName, bytes, pin.digest);
   writeFileSync(join(dir, recordName), bytes, { flag: 'wx' });
+  writeFileSync(join(dir, metaFile), JSON.stringify({ ...meta, assets: { ...meta.assets, [recordName]: pin } }));
   return bytes;
+}
+
+export function pinnedRecord(dir, recordName) {
+  const pin = json(join(dir, metaFile)).assets?.[recordName];
+  const bytes = readFileSync(join(dir, recordName));
+  checkedDigest(recordName, bytes, pin?.digest);
+  if (!goodId(pin.id)) throw new Error(`Invalid Kitchen release asset: ${recordName}`);
+  return { bytes, pin };
 }
 
 export function assertDeploymentRecordSlot(pkg, ver, dir, expectedBinding, recordName, expectedRecordBytes) {
