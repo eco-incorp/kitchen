@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Declares a subset of the Uniswap V3 pool interface published in Uniswap/v3-core
+// (GPL-2.0-or-later); `slot0` has PancakeSwap V3's return shape from
+// pancakeswap/pancake-v3-contracts (GPL-2.0-or-later). Upstream sources, revisions and notices:
+// THIRD_PARTY_NOTICES.md.
 pragma solidity >=0.7.5;
 
 interface IUniswapV3Pool {

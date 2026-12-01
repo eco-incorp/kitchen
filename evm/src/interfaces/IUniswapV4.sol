@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Declares a subset of the Uniswap V4 types and interfaces published in Uniswap/v4-core and
+// Uniswap/v4-periphery (MIT), and Permit2's `approve` from Uniswap/permit2 (MIT). Upstream sources,
+// revisions, comparisons and notices: THIRD_PARTY_NOTICES.md.
 pragma solidity ^0.8.19;
 
 /// @title Uniswap V4 Core Types
@@ -72,20 +75,6 @@ struct ExactInputSingleParamsInline {
     bytes hookData;
 }
 
-/// @title IUniversalRouter
-/// @notice Interface for Uniswap's Universal Router execute with deadline
-interface IUniversalRouter {
-    /// @notice Execute a sequence of commands with deadline
-    /// @param commands A byte array of commands to execute
-    /// @param inputs An array of byte arrays containing inputs for each command
-    /// @param deadline The deadline by which the transaction must be executed
-    function execute(
-        bytes calldata commands,
-        bytes[] calldata inputs,
-        uint256 deadline
-    ) external payable;
-}
-
 /// @title IPermit2
 /// @notice Minimal interface for Permit2 allowance-based transfers
 interface IPermit2 {
@@ -100,19 +89,6 @@ interface IPermit2 {
         uint160 amount,
         uint48 expiration
     ) external;
-}
-
-/// @title Universal Router Commands for V4
-/// @notice Command bytes for Universal Router V4 operations
-library V4Commands {
-    // V4 swap commands (0x10 range)
-    uint8 internal constant V4_SWAP = 0x10;
-
-    // V4 Actions (encoded in inputs)
-    uint8 internal constant SWAP_EXACT_IN_SINGLE = 0x06;
-    uint8 internal constant SETTLE = 0x09; // settle(currency, amount, payerIsUser)
-    uint8 internal constant SETTLE_ALL = 0x0c;
-    uint8 internal constant TAKE_ALL = 0x0d;
 }
 
 /// @title PoolIdLibrary

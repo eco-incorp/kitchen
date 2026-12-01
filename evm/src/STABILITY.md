@@ -1,5 +1,40 @@
 # kitchen-evm v1 stability declaration
 
+## Unreleased: license headers
+
+Kitchen, Pot, Router and the generated Pot profile library now name the Eco, Inc. Proprietary
+License 1.1 in their SPDX headers, and the interface files that mirror third-party protocols point to
+`THIRD_PARTY_NOTICES.md`. `KitchenProxy.sol` keeps the MIT license it was released under, as the
+Kitchen repository notice at the end of `LICENSE.md` states. It is a plain ERC-1967 proxy, and its
+file is byte-identical to `kitchen-evm-v1.5.0`, so it compiles to that release's creation and runtime
+bytes and deployment checks are unchanged. A read-only sample of the installed proxy on 12 of the 19
+deployed chains matched that runtime. The other chains were not re-checked. No published ABI or
+storage layout changes, and no contract logic changes. The one known behavior difference is the
+factory retry below. No released tag or artifact is rewritten:
+`kitchen-evm-v1.5.0` and its `abis.json`, `pot-profile.json` and addresses stay exact. Source text
+is part of each contract's compiler metadata, so the Pot and Router runtimes differ only in their
+metadata hash. The Kitchen implementation embeds the Pot's creation code, and its generated
+`PotProfile` library embeds the Pot runtime template hash (not the release's `profileHash`), so its
+executable bytes change too. A release built from this tree therefore has new identities:
+
+- **Router and Kitchen implementation.** New content addresses, as for any Router or implementation
+  change.
+- **Pot profile.** The release's `pot-profile.json` has a new `runtimeTemplateHash` and, derived from
+  it, a new `profileHash`, though no Pot address moves. An engine that binds the Pot profile must be
+  paired with the new one before Pots are minted on it. The Pot init-code hash that `potInitCodeHash()`
+  exposes (the keccak of the Pot creation code) changes too; CREATE3 Pot address predictions for the
+  same inputs do not, since they do not depend on the init code.
+- **Factory retries under the 1.4.0/1.5.0 CREATE3 profile.** Kitchen 1.4.0 introduced that Pot
+  profile and 1.5.0 kept it (`profileHash`
+  `0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167`). After the Kitchen is
+  upgraded to this implementation, a repeat `deployPot` or `deploySharedPot` for a Pot minted under
+  that profile reverts `OccupiedPotMismatch` instead of returning it, because that Pot's runtime no
+  longer hashes to the embedded template. The prediction for the same inputs, the Pot itself, its
+  address and its Router are unchanged.
+- **Solidity imports.** `IUniswapV4.sol` no longer declares `IUniversalRouter` or `V4Commands`.
+  Source that imports either name from it no longer compiles. Nothing in this tree used them, no
+  published ABI contains them, and its other declarations are unchanged.
+
 ## Unreleased: CREATE3 factory cutover
 
 New EVM Pot creation and prediction use CREATE3 through the existing factory selectors.

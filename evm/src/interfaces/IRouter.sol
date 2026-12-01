@@ -8,6 +8,10 @@ import { IUnlockCallback, PoolKey } from "./IUniswapV4.sol";
 // ============================================
 // Callback Interfaces
 // ============================================
+// The V3-family callbacks below take the parameters of IUniswapV3SwapCallback, published in
+// Uniswap/v3-core (GPL-2.0-or-later); IPancakeV3SwapCallback mirrors the one in
+// pancakeswap/pancake-v3-contracts (GPL-2.0-or-later). Upstream sources, revisions and notices:
+// THIRD_PARTY_NOTICES.md.
 
 /// @title IUniswapV3SwapCallback
 /// @notice Callback interface for Uniswap V3 pool swaps
