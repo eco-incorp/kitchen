@@ -183,3 +183,32 @@ Annex A: Core Components in Published Packages
    svm/engine-mainnet.so, svm/kitchen.so, V12RuntimeBytecode.json, and the
    bytecode (but not the ABI) in Router.json, V12Kitchen.json,
    V12KitchenProxy.json, V12Pot.json, and V12QuoteRouter.json.
+-----------------------------------------------------------------------------
+Kitchen Repository Notice: KitchenProxy.sol
+The terms above do not cover the file evm/src/KitchenProxy.sol in this
+repository. That file is licensed under the MIT License, as its
+SPDX-License-Identifier header states. It carries no copyright line. The MIT
+License permission notice and disclaimer that apply to it are:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+KitchenProxy.sol imports ERC1967Proxy from OpenZeppelin Contracts, pinned as
+the Git submodule evm/lib/openzeppelin-contracts. That code is licensed under
+the MIT License with its own copyright notice, "Copyright (c) 2016-2026
+Zeppelin Group Ltd", in evm/lib/openzeppelin-contracts/LICENSE.

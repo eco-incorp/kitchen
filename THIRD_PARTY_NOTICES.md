@@ -94,7 +94,7 @@ linked into `kitchen.so`.
   - `ILockCallback` matches [`ILockCallback.sol`][inf-lcb].
 - **Upstream file SPDX:** `MIT`, with no copyright line, in each linked file: `PoolKey.sol`,
   `IVault.sol`, `IPoolManager.sol`, `ICLPoolManager.sol`, `IBinPoolManager.sol` and
-  `ILockCallback.sol`.
+  `ILockCallback.sol`. The MIT permission notice and disclaimer for these declarations are notice D.
 - **Upstream repository license:** the root [`LICENSE`][inf-license] is the GNU GPL version 2
   (notice B).
 
@@ -550,3 +550,31 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Notice D: MIT permission notice (PancakeSwap infinity-core files)
+
+The six linked `pancakeswap/infinity-core` files declare `SPDX-License-Identifier: MIT` and carry no
+copyright line, and the repository has no MIT license file. This is the MIT License permission
+notice and disclaimer as published by [SPDX][spdx-mit], without a copyright line:
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+[spdx-mit]: https://spdx.org/licenses/MIT.html

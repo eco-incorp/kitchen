@@ -16,8 +16,9 @@ The owner-approved Solana baseline tag marks the repository import, not the depl
 
 Kitchen is source-available, not open source: see [LICENSE.md](LICENSE.md), the Eco, Inc.
 Proprietary License 1.1. Among Kitchen's deployable contracts, the one exception is
-`evm/src/KitchenProxy.sol`, a plain ERC-1967 proxy that keeps the MIT license it was released under,
-unchanged from `kitchen-evm-v1.5.0` so its bytes match the installed proxies. Other files, such as
-interfaces and tests, declare their own licenses in their headers. Interfaces that third parties
-publish under their own licenses are listed, with their notices, in
+`evm/src/KitchenProxy.sol`, a plain ERC-1967 proxy that keeps the MIT license it was released under.
+The Kitchen repository notice at the end of `LICENSE.md` states this exception with the MIT terms. The
+file is unchanged from `kitchen-evm-v1.5.0` and compiles to that release's proxy bytes. Other files,
+such as interfaces and tests, declare their own licenses in their headers. Interfaces that third
+parties publish under their own licenses are listed, with their notices, in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
