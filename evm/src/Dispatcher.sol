@@ -169,7 +169,9 @@ contract Dispatcher {
         if (engine.code.length == 0) {
             revert EngineHasNoCode();
         }
-        _requireNotARouterSelector(selector);
+        if (_routerDeclares(selector)) {
+            revert RouterSelector(selector);
+        }
         code = _deployHandler(engine, program);
         stored.code = code;
         stored.feeCap = feeCap;
@@ -241,6 +243,12 @@ contract Dispatcher {
         Handler storage stored = _handlers()[selector];
         address code = stored.code;
         if (code == address(0)) {
+            revert UnknownSelector(selector);
+        }
+        // Registration checked this against the Router of the Dispatcher it was made behind, but a
+        // handler survives `setRouter`. Behind this Router, a selector it declares can only arrive
+        // here as a callee's revert the Router passed up: that revert is the answer.
+        if (_routerDeclares(selector)) {
             revert UnknownSelector(selector);
         }
         _requireNoSwapInFlight();
@@ -319,18 +327,17 @@ contract Dispatcher {
         }
     }
 
-    /// @dev Refuse a selector the Router declares. The Router answers its own selectors first, so a
+    /// @dev Whether the Router declares `selector`. The Router answers its own selectors first, so a
     ///      handler for one could only run when the Router passes up a callee's revert that happens
     ///      to read `UnknownSelector(selector)`, such as a venue's. The Router, called at its own
     ///      address with the bare selector, answers exactly `UnknownSelector(selector)` only from
-    ///      its `fallback`, that is, only for a selector it does not declare.
-    function _requireNotARouterSelector(
+    ///      its `fallback`: every function it declares takes arguments, so a bare call to one reverts
+    ///      another way. Anything but that exact answer counts as declared, so this fails closed.
+    function _routerDeclares(
         bytes4 selector
-    ) private view {
+    ) private view returns (bool) {
         (bool ok, bytes memory answer) = swapRouter.staticcall(abi.encodePacked(selector));
-        if (ok || keccak256(answer) != keccak256(abi.encodeWithSelector(UnknownSelector.selector, selector))) {
-            revert RouterSelector(selector);
-        }
+        return ok || keccak256(answer) != keccak256(abi.encodeWithSelector(UnknownSelector.selector, selector));
     }
 
     /// @dev Refuse while one of the Pot's swap legs is in flight. A view caller passes: it can open

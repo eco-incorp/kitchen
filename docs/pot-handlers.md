@@ -36,8 +36,11 @@ Every other call reaches the Dispatcher's `fallback`:
 4. **No handler:** `UnknownSelector(msg.sig)`.
 
 A handler can never take over a selector the Pot or the Router declares. `addHandler` refuses a
-selector the Router declares (`RouterSelector`), so a venue whose revert happens to read
-`UnknownSelector(msg.sig)` under a swap finds no handler to reach. A later Router that declares a
+selector the Router declares (`RouterSelector`). Handlers survive `setRouter`, so before running one
+the Dispatcher asks its own Router again, and for a selector that Router declares it answers
+`UnknownSelector(msg.sig)` and runs nothing. A venue whose revert happens to read
+`UnknownSelector(msg.sig)` under a swap therefore never reaches a handler, whichever Router the
+handler was registered behind. The check costs one static call to the Router per handler run. A later Router that declares a
 selector an owner already registered will answer it instead: precedence, not an error.
 
 ## Running a handler

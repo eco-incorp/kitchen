@@ -48,6 +48,20 @@ contract ForgingVenue {
     }
 }
 
+/// @dev A Router that declares `relay`, and passes up an exact `UnknownSelector(relay)` from it, as
+///      a Router does a venue's revert. Every other selector is declined.
+contract ForgingRouter {
+    function relay(
+        uint256
+    ) external pure {
+        revert Router.UnknownSelector(ForgingRouter.relay.selector);
+    }
+
+    fallback() external payable {
+        revert Router.UnknownSelector(msg.sig);
+    }
+}
+
 /// @dev Calls the Pot under a STATICCALL.
 contract StaticCaller {
     function peek(
@@ -133,10 +147,18 @@ contract PotDispatcherTest is Test {
         assertEq(uint256(vm.load(address(pot), MARK)), 0, "the handler did not run");
     }
 
-    /// @notice A venue that reverts exactly `UnknownSelector(msg.sig)` under a swap forges a decline;
-    ///         the Router bubbles it, and with no handler possible for a Router selector it comes
-    ///         back as is, with nothing run.
+    /// @notice A venue that reverts exactly `UnknownSelector(msg.sig)` under a swap forges a decline,
+    ///         and the Router bubbles it. A handler for `swapV3`, registered behind a Router that
+    ///         does not declare it and carried over by `setRouter`, still does not run: the forged
+    ///         decline comes back as is, and no fee is paid.
     function test_aForgedDeclineFromAVenueRunsNoHandler() public {
+        _behindTheSpoof();
+        _add(IRouter.swapV3.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
+        vm.prank(potOwner);
+        pot.setRouter(address(dispatcher));
+        (, address code,) = Dispatcher(payable(address(pot))).handler(IRouter.swapV3.selector);
+        assertTrue(code != address(0), "premise: a handler for a Router selector is stored");
+
         ForgingVenue venue = new ForgingVenue();
         bytes memory swap = abi.encodeCall(IRouter.swapV3, (address(venue), address(2), true, 1, 0, address(pot)));
         bytes memory forged = abi.encodeWithSelector(Router.UnknownSelector.selector, IRouter.swapV3.selector);
@@ -163,6 +185,29 @@ contract PotDispatcherTest is Test {
             answer, abi.encodePacked(Router.UnknownSelector.selector, SpoofRouter.dirty.selector, bytes28(uint224(1)))
         );
         assertEq(uint256(vm.load(address(pot), MARK)), 0);
+    }
+
+    /// @notice A handler registered behind one Router survives a move to a Dispatcher whose Router
+    ///         declares its selector. When that Router passes up an exact decline for it, the
+    ///         handler does not run.
+    function test_aHandlerGoneStaleAcrossARouterSwitchDoesNotRun() public {
+        _add(ForgingRouter.relay.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
+        Dispatcher onForging = new Dispatcher(address(new ForgingRouter()));
+        vm.prank(potOwner);
+        pot.setRouter(address(onForging));
+        uint256 kitchenBefore = address(kitchen).balance;
+
+        (bool ok, bytes memory answer) = address(pot).call(abi.encodeCall(ForgingRouter.relay, (1)));
+
+        assertFalse(ok);
+        assertEq(answer, abi.encodeWithSelector(Router.UnknownSelector.selector, ForgingRouter.relay.selector));
+        assertEq(uint256(vm.load(address(pot), MARK)), 0, "the stale handler did not run");
+        assertEq(address(kitchen).balance, kitchenBefore, "and no fee was paid");
+
+        vm.prank(potOwner);
+        vm.expectRevert(abi.encodeWithSelector(Dispatcher.RouterSelector.selector, ForgingRouter.relay.selector));
+        Dispatcher(payable(address(pot)))
+            .addHandler(ForgingRouter.relay.selector, engine, Program.build(Program.sstore(MARK, 8)), 1 ether, true);
     }
 
     function test_aDispatcherNeedsARouterWithCode() public {
