@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Declares a subset of the PancakeSwap Infinity interfaces published in pancakeswap/infinity-core.
+// Upstream sources, revisions and notices: THIRD_PARTY_NOTICES.md.
 pragma solidity ^0.8.19;
 
 import { BalanceDelta, Currency } from "./IUniswapV4.sol";

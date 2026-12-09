@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Declares a subset of the Maverick V2 pool and swap-callback interfaces published in
+// maverickprotocol/v2-common (GPL-2.0-or-later). Upstream sources, revisions and notices:
+// THIRD_PARTY_NOTICES.md.
 pragma solidity ^0.8.19;
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
