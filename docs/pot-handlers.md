@@ -10,7 +10,8 @@ Dispatcher and hold no handlers.
 
 ## Installing
 
-Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`), then have the Pot's
+Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`; a Router with no code is
+refused, `RouterHasNoCode`), then have the Pot's
 owner call `pot.setRouter(dispatcher)`. The Kitchen's default Router does not change, so this is
 opt-in, Pot by Pot. To leave, the owner calls `setRouter` with the Router again. The handlers stay in
 the Pot's storage, unrun, until it returns.
@@ -34,8 +35,10 @@ Every other call reaches the Dispatcher's `fallback`:
 3. **Then the handler for `msg.sig`,** run as below.
 4. **No handler:** `UnknownSelector(msg.sig)`.
 
-A handler can never take over a selector the Pot or the Router declares. A later Router that
-declares a selector an owner registered will answer it instead: precedence, not an error.
+A handler can never take over a selector the Pot or the Router declares. `addHandler` refuses a
+selector the Router declares (`RouterSelector`), so a venue whose revert happens to read
+`UnknownSelector(msg.sig)` under a swap finds no handler to reach. A later Router that declares a
+selector an owner already registered will answer it instead: precedence, not an error.
 
 ## Running a handler
 
@@ -77,6 +80,8 @@ callers only STATICCALL.
 - `upsert = false` refuses a selector that already has a handler (`HandlerExists`). `upsert = true`
   inserts or replaces.
 - An empty `program` clears the handler, and requires `upsert = true` (`EmptyProgram`).
+- A selector the Router declares is refused (`RouterSelector`). The Dispatcher asks the Router at
+  its own address, with the bare selector, and accepts only its exact `UnknownSelector` answer.
 - The program is kept in a code contract the Pot CREATEs, whose code is `0x00 ++ engine ++ program`.
   Its leading STOP means calling it runs nothing. The engine must have code (`EngineHasNoCode`), and
   the program must fit beside it (`ProgramTooLarge`, at most 24,555 bytes).

@@ -27,8 +27,24 @@ contract SpoofRouter {
         revert Router.UnknownSelector(0xdeadbeef);
     }
 
+    /// @dev The right selector in the argument's top bytes, and a one below it.
+    function dirty() external pure {
+        bytes memory e = abi.encodePacked(Router.UnknownSelector.selector, msg.sig, bytes28(uint224(1)));
+        assembly {
+            revert(add(e, 0x20), mload(e))
+        }
+    }
+
     fallback() external payable {
         revert Router.UnknownSelector(msg.sig);
+    }
+}
+
+/// @dev A venue whose swap reverts exactly `UnknownSelector(swapV3.selector)`: the decline a Pot's
+///      `swapV3` call would read if the Router passed it up.
+contract ForgingVenue {
+    fallback() external {
+        revert Router.UnknownSelector(IRouter.swapV3.selector);
     }
 }
 
@@ -100,10 +116,13 @@ contract PotDispatcherTest is Test {
         assertEq(potBefore + 5 - address(pot).balance, FEE, "the cap's rest stayed in the Pot");
     }
 
-    /// @notice The Router answers before any handler: a handler registered for one of its
-    ///         selectors never runs, and its answer, here `onlySelf`'s refusal, comes back as is.
+    /// @notice A selector the Router declares cannot be registered, and the Router's own answer,
+    ///         here `onlySelf`'s refusal, comes back as is.
     function test_theRouterAnswersFirst() public {
-        _add(IRouter.swapV3.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
+        vm.prank(potOwner);
+        vm.expectRevert(abi.encodeWithSelector(Dispatcher.RouterSelector.selector, IRouter.swapV3.selector));
+        Dispatcher(payable(address(pot)))
+            .addHandler(IRouter.swapV3.selector, engine, Program.build(Program.sstore(MARK, 7)), 1 ether, false);
 
         vm.prank(stranger);
         (bool ok, bytes memory answer) =
@@ -112,6 +131,43 @@ contract PotDispatcherTest is Test {
         assertFalse(ok);
         assertEq(answer, abi.encodeWithSelector(Router.UnauthorizedCaller.selector), "the Router's refusal");
         assertEq(uint256(vm.load(address(pot), MARK)), 0, "the handler did not run");
+    }
+
+    /// @notice A venue that reverts exactly `UnknownSelector(msg.sig)` under a swap forges a decline;
+    ///         the Router bubbles it, and with no handler possible for a Router selector it comes
+    ///         back as is, with nothing run.
+    function test_aForgedDeclineFromAVenueRunsNoHandler() public {
+        ForgingVenue venue = new ForgingVenue();
+        bytes memory swap = abi.encodeCall(IRouter.swapV3, (address(venue), address(2), true, 1, 0, address(pot)));
+        bytes memory forged = abi.encodeWithSelector(Router.UnknownSelector.selector, IRouter.swapV3.selector);
+        uint256 kitchenBefore = address(kitchen).balance;
+
+        vm.prank(address(pot));
+        (bool ok, bytes memory answer) = address(pot).call(swap);
+
+        assertFalse(ok);
+        assertEq(answer, forged, "the venue's forged decline is bubbled");
+        assertEq(uint256(vm.load(address(pot), MARK)), 0, "no handler ran");
+        assertEq(address(kitchen).balance, kitchenBefore, "and no fee was paid");
+    }
+
+    /// @notice The decline's argument is compared as a whole word: one naming this selector but
+    ///         with nonzero bytes below it is the Router's answer, and is bubbled.
+    function test_aDeclineWithDirtyLowBytesIsBubbled() public {
+        _add(SpoofRouter.dirty.selector, Program.build(Program.sstore(MARK, 1)), 1 ether);
+        _behindTheSpoof();
+
+        (bool ok, bytes memory answer) = address(pot).call(abi.encodeWithSelector(SpoofRouter.dirty.selector));
+        assertFalse(ok);
+        assertEq(
+            answer, abi.encodePacked(Router.UnknownSelector.selector, SpoofRouter.dirty.selector, bytes28(uint224(1)))
+        );
+        assertEq(uint256(vm.load(address(pot), MARK)), 0);
+    }
+
+    function test_aDispatcherNeedsARouterWithCode() public {
+        vm.expectRevert(Dispatcher.RouterHasNoCode.selector);
+        new Dispatcher(makeAddr("nothing"));
     }
 
     /// @notice No handler: `UnknownSelector(msg.sig)`, for short calldata too.
@@ -128,13 +184,12 @@ contract PotDispatcherTest is Test {
     /// @notice Only the exact 36 bytes `UnknownSelector(msg.sig)` are a decline. One word longer, or
     ///         naming another selector, is the Router's answer and is bubbled, handler or not.
     function test_onlyAnExactDeclineReachesAHandler() public {
-        SpoofRouter spoof = new SpoofRouter();
-        Dispatcher onSpoof = new Dispatcher(payable(address(spoof)));
-        vm.prank(potOwner);
-        pot.setRouter(address(onSpoof));
+        // Registered behind the real Router, which declares none of them, then moved behind the
+        // spoof: handlers stay in the Pot's storage across a Router switch.
         _add(SpoofRouter.longer.selector, Program.build(Program.sstore(MARK, 1)), 1 ether);
         _add(SpoofRouter.other.selector, Program.build(Program.sstore(MARK, 2)), 1 ether);
         _add(HANDLE, Program.build(Program.sstore(MARK, 3)), 1 ether);
+        _behindTheSpoof();
 
         (bool ok, bytes memory answer) = address(pot).call(abi.encodeWithSelector(SpoofRouter.longer.selector));
         assertFalse(ok);
@@ -378,6 +433,13 @@ contract PotDispatcherTest is Test {
     ) internal {
         vm.prank(potOwner);
         Dispatcher(payable(address(pot))).addHandler(selector, engine, program, feeCap, true);
+    }
+
+    /// @dev Move the Pot behind a Dispatcher whose Router is a {SpoofRouter}.
+    function _behindTheSpoof() internal {
+        Dispatcher onSpoof = new Dispatcher(address(new SpoofRouter()));
+        vm.prank(potOwner);
+        pot.setRouter(address(onSpoof));
     }
 
     function _pool() internal returns (MockV3Pool pool, address tokenA, address tokenB) {

@@ -64,6 +64,11 @@ contract Dispatcher {
     error ProgramTooLarge(uint256 length, uint256 max);
     /// @notice The CREATE of a handler's code contract failed.
     error HandlerNotDeployed();
+    /// @notice {addHandler} for a selector the Router declares. The Router answers it first, so a
+    ///         handler for it could only run on a revert the Router passes up from a callee.
+    error RouterSelector(bytes4 selector);
+    /// @notice The constructor was given a Router with no code.
+    error RouterHasNoCode();
 
     // =============================================================================
     // Events
@@ -110,9 +115,14 @@ contract Dispatcher {
     /// @notice The Router every call is offered to first.
     address public immutable swapRouter;
 
+    /// @dev Refuses a Router with no code: a delegatecall to one succeeds having run nothing, so every
+    ///      call would answer as an empty success.
     constructor(
         address swapRouter_
     ) {
+        if (swapRouter_.code.length == 0) {
+            revert RouterHasNoCode();
+        }
         swapRouter = swapRouter_;
     }
 
@@ -122,7 +132,8 @@ contract Dispatcher {
 
     /// @notice Register, replace or clear the handler for `selector`. The Pot's owner, or the Pot
     ///         itself, on a dynamic Private Pot only.
-    /// @param selector The selector the handler answers once the Router declines it.
+    /// @param selector The selector the handler answers once the Router declines it. A selector the
+    ///        Router declares is refused ({RouterSelector}).
     /// @param engine The engine the Pot cooks the program on. Name immutable engine code only: the
     ///        handler runs whatever code sits at this address when it is called.
     /// @param program The sauce program. Empty clears the handler, and then requires `upsert`.
@@ -158,6 +169,7 @@ contract Dispatcher {
         if (engine.code.length == 0) {
             revert EngineHasNoCode();
         }
+        _requireNotARouterSelector(selector);
         code = _deployHandler(engine, program);
         stored.code = code;
         stored.feeCap = feeCap;
@@ -209,9 +221,10 @@ contract Dispatcher {
             let declined := 0
             if eq(returndatasize(), 36) {
                 returndatacopy(0, 0, 36)
-                let sig := shr(224, calldataload(0))
-                // `UnknownSelector(bytes4)` is 0xc2a825f5.
-                declined := and(eq(shr(224, mload(0)), 0xc2a825f5), eq(shr(224, mload(4)), sig))
+                // `UnknownSelector(bytes4)` is 0xc2a825f5. Its argument word must be this call's
+                // selector, left-aligned and zero below, all 32 bytes of it.
+                let sig := and(calldataload(0), shl(224, 0xffffffff))
+                declined := and(eq(shr(224, mload(0)), 0xc2a825f5), eq(mload(4), sig))
             }
             if iszero(declined) {
                 returndatacopy(ptr, 0, returndatasize())
@@ -303,6 +316,20 @@ contract Dispatcher {
             mstore(0, 0)
             extcodecopy(code, 12, 1, 20)
             engine := mload(0)
+        }
+    }
+
+    /// @dev Refuse a selector the Router declares. The Router answers its own selectors first, so a
+    ///      handler for one could only run when the Router passes up a callee's revert that happens
+    ///      to read `UnknownSelector(selector)`, such as a venue's. The Router, called at its own
+    ///      address with the bare selector, answers exactly `UnknownSelector(selector)` only from
+    ///      its `fallback`, that is, only for a selector it does not declare.
+    function _requireNotARouterSelector(
+        bytes4 selector
+    ) private view {
+        (bool ok, bytes memory answer) = swapRouter.staticcall(abi.encodePacked(selector));
+        if (ok || keccak256(answer) != keccak256(abi.encodeWithSelector(UnknownSelector.selector, selector))) {
+            revert RouterSelector(selector);
         }
     }
 
