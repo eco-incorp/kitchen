@@ -333,9 +333,9 @@ contract KitchenSwapTest is Test {
     }
 
     /// @notice A program written for generation 3 fails loudly on generation 4: its seven-argument
-    ///         `swapV3` self-call reaches a Router with no such selector and no fallback, which
-    ///         reverts with empty data, and the cook fails with it — nothing moved and nothing
-    ///         misread by an entrypoint that happened to share a selector.
+    ///         `swapV3` self-call reaches a Router with no such selector, whose fallback reverts
+    ///         {Router.UnknownSelector}, and the cook fails with it — nothing moved
+    ///         and nothing misread by an entrypoint that happened to share a selector.
     function test_cook_generation3ShapedSwap_failsLoudly() public {
         ERC20Mock(tokenA).mint(address(pot), 1e18);
         bytes memory gen3Swap = abi.encodeWithSignature(
@@ -350,7 +350,11 @@ contract KitchenSwapTest is Test {
         );
         (bool ok, bytes memory ret) = _cook(Program.build(Program.call(address(pot), gen3Swap)));
         assertFalse(ok, "a generation-3 swap must not run on generation 4");
-        assertEq(ret.length, 0, "refused with empty data: no such entrypoint");
+        assertEq(
+            ret,
+            abi.encodeWithSelector(Router.UnknownSelector.selector, bytes4(gen3Swap)),
+            "refused as an unknown selector: no such entrypoint"
+        );
         assertEq(IERC20(tokenA).balanceOf(address(pot)), 1e18, "nothing moved");
     }
 

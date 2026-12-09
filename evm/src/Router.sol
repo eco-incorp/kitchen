@@ -35,6 +35,14 @@ interface IPot {
 ///      it may be paid: `tokenIn`, at most `amountIn`. The callback refuses any other caller and
 ///      consumes the record before anything else runs, so one swap pays at most once.
 ///
+///      THE SWAP MARK. That record, and what the callback paid, stay in transient storage until the
+///      venue returns. Each leg marks itself in flight for that long ({_openLeg}), so the Dispatcher
+///      a Pot may run in front of this Router refuses to run a handler, which may swap, while one of
+///      the Pot's swaps or flashes is in flight. This Router never reads the mark.
+///
+///      UNKNOWN SELECTORS. The fallback answers any selector this Router does not declare with
+///      {UnknownSelector}, which is how a Dispatcher in front of it learns that a call is not a swap.
+///
 ///      NAMESPACE. Every transient slot below lives in the EXECUTING account's namespace, which under
 ///      a {Pot} is shared with everything that delegatecalls into it, the Sauce engine included. A
 ///      program running in the Pot must derive its own transient keys by hashing and must not write
@@ -76,6 +84,8 @@ contract Router is IRouter {
     error CallbackMismatch();
     /// @notice The venue of a {flash} swap never called back, so its callback program never ran.
     error CallbackNotRun();
+    /// @notice The Pot was called with a selector that neither it nor this Router declares.
+    error UnknownSelector(bytes4 selector);
 
     // =============================================================================
     // Constants
@@ -103,6 +113,9 @@ contract Router is IRouter {
     ///      travels through the venue — see {flash} — so only this word is held here, binding the
     ///      program to the venue whose callback may run it.
     bytes32 private constant CALLBACK_SLOT = keccak256("SauceRouter.flashFragment");
+    /// @dev Nonzero while one of this Pot's swaps or flashes is in flight ({_openLeg}). This Router
+    ///      only writes it; a Dispatcher reads it, under this exact preimage, before it runs a handler.
+    bytes32 private constant SWAP_IN_FLIGHT_SLOT = keccak256("SauceRouter.swapInFlight");
 
     // =============================================================================
     // Modifiers
@@ -117,7 +130,47 @@ contract Router is IRouter {
         _;
     }
 
+    /// @dev Marks one of this Pot's swap legs in flight until {_closeLeg}: the call to its venue,
+    ///      every callback the venue makes, the payment made inside them and a {flash} program's
+    ///      run.
+    ///
+    ///      OPENED AFTER THE CHECKS, NOT ON ENTRY. {_swapV3}, {_swapMaverickV2}, {_unlock} and
+    ///      {_lock} are the only code that calls a venue, for the five swap methods and {flash}
+    ///      alike. Each opens the leg after the checks that answer without a write, right before it
+    ///      writes the venue's context, and closes it as soon as the venue returns. So whatever
+    ///      answered a static caller before the mark still does: a swap of nothing returns (0, 0)
+    ///      having written nothing, and {AmountInTooLarge} reverts with its own data.
+    ///
+    ///      SAVED AND RESTORED, not set and cleared. A {flash} program runs legs of its own as the
+    ///      Pot; each marks itself and, returning, puts back the mark it found, so the outer leg is
+    ///      still marked when its program goes on. A leg that reverts takes its mark with it.
+    ///
+    ///      Answers the mark it found: nonzero inside another leg, zero otherwise.
+    function _openLeg() private returns (uint256 outer) {
+        bytes32 inFlightSlot = SWAP_IN_FLIGHT_SLOT;
+        assembly ("memory-safe") {
+            outer := tload(inFlightSlot)
+            tstore(inFlightSlot, 1)
+        }
+    }
+
+    /// @dev {_openLeg}'s other half, as soon as the leg's venue returns: put back the mark it found.
+    function _closeLeg(
+        uint256 outer
+    ) private {
+        bytes32 inFlightSlot = SWAP_IN_FLIGHT_SLOT;
+        assembly ("memory-safe") {
+            tstore(inFlightSlot, outer)
+        }
+    }
+
     receive() external payable { }
+
+    /// @notice Any selector this Router does not declare: {UnknownSelector}, always. Calldata of one
+    ///         to three bytes answers with those bytes zero-padded to a selector.
+    fallback() external payable {
+        revert UnknownSelector(msg.sig);
+    }
 
     // =============================================================================
     // Swaps
@@ -286,6 +339,7 @@ contract Router is IRouter {
             revert AmountInTooLarge(amountIn);
         }
         bytes32 slot = V3_CONTEXT_SLOT;
+        uint256 outer = _openLeg();
         assembly ("memory-safe") {
             // The receipt this leg found, put back below: the slot is per account, not per frame, so
             // a leg run inside an outer leg's pool call would otherwise leave its own payment there.
@@ -305,6 +359,7 @@ contract Router is IRouter {
         assembly ("memory-safe") {
             tstore(slot, 0)
         }
+        _closeLeg(outer);
 
         (int256 inputDelta, int256 outputDelta) = zeroForOne ? (amount0, amount1) : (amount1, amount0);
         if (inputDelta < 0 || outputDelta > 0) {
@@ -456,6 +511,7 @@ contract Router is IRouter {
         }
         bytes32 slot = MAVERICK_CONTEXT_SLOT;
         uint256 outerReceipt;
+        uint256 outer = _openLeg();
         assembly ("memory-safe") {
             // Restored below, as in {_swapV3}.
             outerReceipt := tload(add(slot, 3))
@@ -483,6 +539,7 @@ contract Router is IRouter {
             amountInUsed := tload(add(slot, 3))
             tstore(add(slot, 3), outerReceipt)
         }
+        _closeLeg(outer);
     }
 
     /// @notice Maverick V2 swap callback.
@@ -545,6 +602,7 @@ contract Router is IRouter {
             revert AmountInTooLarge(amountIn);
         }
         bytes32 slot = V4_CONTEXT_SLOT;
+        uint256 outer = _openLeg();
         assembly ("memory-safe") {
             tstore(slot, poolManager)
         }
@@ -552,6 +610,7 @@ contract Router is IRouter {
         assembly ("memory-safe") {
             tstore(slot, 0)
         }
+        _closeLeg(outer);
         return abi.decode(result, (uint256, uint256));
     }
 
@@ -569,6 +628,7 @@ contract Router is IRouter {
             revert AmountInTooLarge(amountIn);
         }
         bytes32 slot = INFINITY_CONTEXT_SLOT;
+        uint256 outer = _openLeg();
         assembly ("memory-safe") {
             tstore(slot, vault)
         }
@@ -576,6 +636,7 @@ contract Router is IRouter {
         assembly ("memory-safe") {
             tstore(slot, 0)
         }
+        _closeLeg(outer);
         return abi.decode(result, (uint256, uint256));
     }
 

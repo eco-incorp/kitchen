@@ -39,6 +39,7 @@ import { resolve } from "node:path";
 // one is there depends on which the compilation happened to reach. Asserting the pair against solc's
 // `compilationTarget` is what makes the bundle name a source rather than a filename.
 const CONTRACTS = {
+  Dispatcher: { path: "Dispatcher.sol/Dispatcher.json", source: "src/Dispatcher.sol" },
   IRouter: { path: "IRouter.sol/IRouter.json", source: "src/interfaces/IRouter.sol" },
   Kitchen: { path: "Kitchen.sol/Kitchen.json", source: "src/Kitchen.sol" },
   KitchenProxy: { path: "KitchenProxy.sol/KitchenProxy.json", source: "src/KitchenProxy.sol" },

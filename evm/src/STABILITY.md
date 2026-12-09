@@ -1,5 +1,43 @@
 # kitchen-evm v1 stability declaration
 
+## Unreleased: Pot handlers through a Dispatcher
+
+A new `Dispatcher` contract can be a dynamic Private Pot's Router. It offers every call to the Router
+first, then runs the sauce program the Pot's owner registered for the selector, through the Pot's own
+`cook` with the Kitchen's fee ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is
+claimed: the ABI changes are additive, and the failure-data change below is classed as compatible.
+
+- **Additive:** the `Dispatcher` contract and ABI (`addHandler`, `handler`, `swapRouter`, a payable
+  `fallback`, its events and errors), shipped in `abis.json`. On `Router`, a payable `fallback` and
+  the `UnknownSelector(bytes4)` error. No `Router` or `IRouter` function changes.
+- **Failure data:** through this Router, a selector that neither the Pot nor the Router declares,
+  and calldata of one to three bytes, reverted with empty data. It now reverts
+  `UnknownSelector(bytes4)`, on every Pot that runs this Router, fixed and Shared ones included.
+  Callers checked for reliance on the old empty revert or on `supportsInterface` reverting:
+  `sauce-sdk` (`0d7c571b`), the solver (`ad0fa9c43`) and eco-routes (`fb82fa7`). Eco-routes never
+  calls a Pot. The solver's empty-data checks are on `getCode`, not on revert data. The SDK's
+  branch on empty revert data only to report "no reason" in diagnostics (`sdk/src/cli/rehearse.ts`,
+  `dev-tools/src/testing/program.ts`). None decides what a Pot supports from it, and none calls
+  `supportsInterface` on a Pot. Those diagnostics now
+  show `UnknownSelector`'s data instead. A supported caller found to depend on the old failure
+  would make this breaking, and it would then need an explicit exception before release.
+- **Swaps:** each swap method and `flash` marks its leg in flight in the Pot's transient storage
+  (`keccak256("SauceRouter.swapInFlight")`), and the Dispatcher refuses a handler while the mark is
+  set (`SwapInFlight()`). Swap and flash results and their failure data are unchanged: the mark opens
+  after each swap's own checks. Each leg pays for the mark in gas.
+- **Persisted schema:** handlers live in the Pot's storage under the ERC-7201 namespace
+  `sauce.storage.Dispatcher`, as `selector => { address code; uint256 feeCap; }`, each program in a
+  code contract `0x00 ++ engine ++ program`. Handlers outlive a Router switch, so a later Dispatcher
+  that reads this namespace must read it this way.
+- **Argument layout:** a handler's program receives `program ++ abi.encode(caller, value, data) ++
+  uint256(programLength)`. Programs written for it depend on this layout.
+- **Identity:** `Pot.sol`, `Kitchen.sol` and `IKitchenDeployer.sol` are unchanged by this entry. The
+  Router's content address moves. An engine that binds a fixed Router must be paired with this Router
+  before fixed Private or Shared Pots are minted on it. Dynamic Private Pots opt in with
+  `Pot.setRouter`; the Kitchen's default Router is not changed by this entry.
+- **Release blockers:** the release pipeline does not deploy or verify a `Dispatcher` yet, and the
+  handler round trip on the released engine is not in the deploy gate.
+
 ## Unreleased: license headers
 
 Kitchen, Pot, Router and the generated Pot profile library now name the Eco, Inc. Proprietary
