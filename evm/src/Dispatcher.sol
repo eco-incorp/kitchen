@@ -26,9 +26,8 @@ interface IDispatchingPot {
 ///           `UnknownSelector(msg.sig)`: the Router declining the call. Any other revert ends the
 ///           call, so a swap's own failures, the Router's `onlySelf` refusal and a venue callback's
 ///           guards all come back unchanged.
-///        3. On a decline, the handler registered for `msg.sig` runs: the Pot cooks its program
-///           through its own `Pot.cook` (so the Kitchen's execution fee is charged) with value
-///           `min(selfbalance(), feeCap)`.
+///        3. On a decline, recheck the selector against the bound Router before running any stored
+///           handler. The Pot cooks the program with value `min(selfbalance(), feeCap)`.
 ///        4. With no handler, the call reverts `UnknownSelector(msg.sig)`.
 ///
 ///      NOBODY IS AUTHENTICATED AT DISPATCH. Anyone may call a registered selector, with any
@@ -69,6 +68,8 @@ contract Dispatcher {
     error RouterSelector(bytes4 selector);
     /// @notice The constructor was given a Router with no code.
     error RouterHasNoCode();
+    error RouterMissingDecline();
+    error DispatcherSelector(bytes4 selector);
 
     // =============================================================================
     // Events
@@ -123,6 +124,9 @@ contract Dispatcher {
         if (swapRouter_.code.length == 0) {
             revert RouterHasNoCode();
         }
+        if (_routerDeclares(swapRouter_, 0xffffffff)) {
+            revert RouterMissingDecline();
+        }
         swapRouter = swapRouter_;
     }
 
@@ -161,15 +165,23 @@ contract Dispatcher {
             if (!upsert) {
                 revert EmptyProgram();
             }
-            delete _handlers()[selector];
-            emit HandlerCleared(selector);
+            if (previous != address(0)) {
+                delete _handlers()[selector];
+                emit HandlerCleared(selector);
+            }
             return address(0);
         }
 
+        if (
+            selector == Dispatcher.addHandler.selector || selector == Dispatcher.handler.selector
+                || selector == bytes4(keccak256("swapRouter()"))
+        ) {
+            revert DispatcherSelector(selector);
+        }
         if (engine.code.length == 0) {
             revert EngineHasNoCode();
         }
-        if (_routerDeclares(selector)) {
+        if (_routerDeclares(swapRouter, selector)) {
             revert RouterSelector(selector);
         }
         code = _deployHandler(engine, program);
@@ -248,7 +260,7 @@ contract Dispatcher {
         // Registration checked this against the Router of the Dispatcher it was made behind, but a
         // handler survives `setRouter`. Behind this Router, a selector it declares can only arrive
         // here as a callee's revert the Router passed up: that revert is the answer.
-        if (_routerDeclares(selector)) {
+        if (_routerDeclares(swapRouter, selector)) {
             revert UnknownSelector(selector);
         }
         _requireNoSwapInFlight();
@@ -334,9 +346,10 @@ contract Dispatcher {
     ///      its `fallback`: every function it declares takes arguments, so a bare call to one reverts
     ///      another way. Anything but that exact answer counts as declared, so this fails closed.
     function _routerDeclares(
+        address router,
         bytes4 selector
     ) private view returns (bool) {
-        (bool ok, bytes memory answer) = swapRouter.staticcall(abi.encodePacked(selector));
+        (bool ok, bytes memory answer) = router.staticcall(abi.encodePacked(selector));
         return ok || keccak256(answer) != keccak256(abi.encodeWithSelector(UnknownSelector.selector, selector));
     }
 

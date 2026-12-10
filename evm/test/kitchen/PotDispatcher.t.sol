@@ -168,7 +168,7 @@ contract PotDispatcherTest is Test {
         (bool ok, bytes memory answer) = address(pot).call(swap);
 
         assertFalse(ok);
-        assertEq(answer, forged, "the venue's forged decline is bubbled");
+        assertEq(answer, forged, "the selector recheck reverts with identical bytes");
         assertEq(uint256(vm.load(address(pot), MARK)), 0, "no handler ran");
         assertEq(address(kitchen).balance, kitchenBefore, "and no fee was paid");
     }
@@ -208,6 +208,23 @@ contract PotDispatcherTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Dispatcher.RouterSelector.selector, ForgingRouter.relay.selector));
         Dispatcher(payable(address(pot)))
             .addHandler(ForgingRouter.relay.selector, engine, Program.build(Program.sstore(MARK, 8)), 1 ether, true);
+    }
+
+    function test_missingRouterDeclineIsRefused() public {
+        StaticCaller incompatible = new StaticCaller();
+        vm.expectRevert(Dispatcher.RouterMissingDecline.selector);
+        new Dispatcher(address(incompatible));
+    }
+
+    function test_dispatcherSelectorsCannotBeRegistered() public {
+        bytes4[3] memory selectors =
+            [Dispatcher.addHandler.selector, Dispatcher.handler.selector, bytes4(keccak256("swapRouter()"))];
+        bytes memory program = Program.build(Program.word(1));
+        for (uint256 i; i < selectors.length; ++i) {
+            vm.prank(potOwner);
+            vm.expectRevert(abi.encodeWithSelector(Dispatcher.DispatcherSelector.selector, selectors[i]));
+            Dispatcher(payable(address(pot))).addHandler(selectors[i], engine, program, 0, true);
+        }
     }
 
     function test_aDispatcherNeedsARouterWithCode() public {
@@ -377,6 +394,13 @@ contract PotDispatcherTest is Test {
         assertEq(clearedCap, 0);
         (, bytes memory answer) = address(pot).call(abi.encodeWithSelector(HANDLE));
         assertEq(answer, abi.encodeWithSelector(Dispatcher.UnknownSelector.selector, HANDLE), "cleared");
+    }
+
+    function test_clearingAbsentHandlerEmitsNothing() public {
+        vm.recordLogs();
+        vm.prank(potOwner);
+        Dispatcher(payable(address(pot))).addHandler(HANDLE, address(0), "", 0, true);
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function test_clearingNeedsUpsert() public {

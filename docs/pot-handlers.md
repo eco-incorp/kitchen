@@ -20,6 +20,9 @@ The Dispatcher's ABI ships in `abis.json`. Its functions are called on the Pot.
 
 ## Dispatch
 
+One to three calldata bytes are zero-padded on the right to form the selector. For example,
+`0x00` can reach a handler registered for `0x00000000`.
+
 Empty calldata never reaches the Dispatcher: the Pot's `receive` takes it as a plain transfer. The
 Pot's own functions answer first, then the Dispatcher's own (`addHandler`, `handler`, `swapRouter`).
 Every other call reaches the Dispatcher's `fallback`:
@@ -69,9 +72,13 @@ with value `min(selfbalance(), feeCap)`.
   engine afterward.
 - `cook`'s raw output is the answer. A revert is bubbled unchanged.
 
-**A static call cannot run a handler.** The fee is a value transfer, so a handler reached under a
-STATICCALL halts and consumes the gas the static caller forwarded. Do not register selectors that
-callers only STATICCALL.
+**A static call cannot run a handler.** `cook` writes transient storage even with zero fee and
+zero cap. Under STATICCALL the handler halts and can consume the forwarded gas. ERC-165
+`supportsInterface` and ERC-1271 `isValidSignature` cannot be implemented by these handlers.
+
+The constructor checks that the Router declines `0xffffffff` with the exact `UnknownSelector`
+error. Registration refuses the Dispatcher's own selectors; the Pot's own selectors always
+shadow handlers, even if an owner registers one.
 
 ## Registration
 
