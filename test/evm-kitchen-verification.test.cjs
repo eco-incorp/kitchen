@@ -486,6 +486,22 @@ globalThis.fetch = async (url, options) => {
   assert.match(changedCreation.stderr, /does not match the preflight/);
   assert.doesNotMatch(readFileSync(trace, "utf8"), /POST/);
 
+  const forgePath = join(dir, "forge");
+  const forge = readFileSync(forgePath, "utf8");
+  const potLicense = '"src/Pot.sol":{"license":"LicenseRef-Eco-Proprietary-1.1"}';
+  assert.ok(forge.includes(potLicense));
+  for (const [metadata, message] of [
+    ['"src/Pot.sol":{"license":"GPL-3.0"}', /license: GPL-3\.0/],
+    ['"src/Pot.sol":{}', /license: missing/],
+  ]) {
+    writeFileSync(forgePath, forge.replace(potLicense, metadata));
+    const invalidLicense = run(["--submit"], authorized);
+    assert.equal(invalidLicense.status, 1, invalidLicense.stderr);
+    assert.match(invalidLicense.stderr, message);
+    assert.doesNotMatch(readFileSync(trace, "utf8"), /POST/);
+  }
+  writeFileSync(forgePath, forge);
+
   const denied = run(["--submit"], { ...authorized, EXPLORER_REJECT: "1" });
   assert.equal(denied.status, 1);
   assert.match(denied.stderr, /submission failed: Rejected \[REDACTED\]/);
