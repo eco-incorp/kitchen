@@ -264,7 +264,7 @@ for (let i = 1; i < requested.length; i += 2) copyFileSync("kitchen-release/" + 
 case "$3" in
 bytecode) printf '0x6001\\n';;
 standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{}},"settings":{}}';;
-metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"}}';;
+metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"},"sources":{"src/Router.sol":{"license":"MIT"},"src/Kitchen.sol":{"license":"MIT"},"src/KitchenProxy.sol":{"license":"MIT"},"src/Pot.sol":{"license":"MIT"}}}';;
 *) exit 1;;
 esac
 `, { mode: 0o700 });
