@@ -9,6 +9,24 @@ const deploy = import('../.github/scripts/evm-kitchen-deploy.mjs');
 const addr = (i) => `0x${String(i).padStart(40, '0')}`;
 const target = { router: addr(1), implementation: addr(2), kitchen: addr(3), verificationPot: addr(4) };
 
+test('Dispatcher handler proof requires a reviewed profile and skips only explicit mismatches', async () => {
+  const { handlerProbeApplicability } = await deploy;
+  const profile = `0x${'ab'.repeat(32)}`;
+  const different = `0x${'cd'.repeat(32)}`;
+  const gate = potProfileHash => handlerProbeApplicability(addr(1), '1.5.0',
+    [{ version: '1.5.0', potProfileHash }], profile);
+  assert.deepEqual(gate(`0x${'AB'.repeat(32)}`),
+    { status: 'required', kitchenProfileHash: profile, engineProfileHash: profile });
+  assert.deepEqual(gate(different),
+    { status: 'skipped', kitchenProfileHash: profile, engineProfileHash: different });
+  assert.throws(() => gate(undefined), /valid reviewed potProfileHash/);
+  assert.throws(() => gate('0x1234'), /valid reviewed potProfileHash/);
+  assert.throws(() => handlerProbeApplicability(addr(1), '1.5.0',
+    [{ version: '1.5.0', potProfileHash: profile }], 'invalid'), /Kitchen release needs a valid potProfileHash/);
+  assert.equal(handlerProbeApplicability(addr(1), undefined, [], profile), undefined);
+  assert.equal(handlerProbeApplicability(undefined, '1.5.0', [], profile), undefined);
+});
+
 test('preflight stops when the Dispatcher constructor rejects the Router', async () => {
   const { checkConstructor } = await deploy;
   const destination = addr(19);

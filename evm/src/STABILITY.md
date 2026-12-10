@@ -37,7 +37,8 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
   `Pot.setRouter`; the Kitchen's default Router is not changed by this entry.
 - **Release dependency:** the Dispatcher ships with the next compatible engine release. The deploy
   pipeline publishes and verifies the Dispatcher; the handler round trip runs on an installed pair
-  with a matching reviewed engine profile and reports not applicable otherwise.
+  with a matching reviewed engine profile. A mismatch is recorded as skipped with both hashes;
+  a missing or malformed selected-engine pin fails preflight.
 
 ## Unreleased: license headers
 

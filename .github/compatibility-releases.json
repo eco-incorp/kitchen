@@ -21,6 +21,7 @@
       "address": "0x8c3df550295f0f9975c5f0f3b017ff9982456c4a",
       "router": "0xbbbab15200b9031fb7fd31811cb62b6f83df24e6",
       "runtimeSha256": "7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1",
+      "potProfileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167",
       "artifactSource": "https://www.npmjs.com/package/@eco-incorp/sauce/v/1.2.0",
       "compiler": "2.6.4",
       "probe": "arithmetic-v1"

@@ -28,6 +28,21 @@ const svm = {
 };
 const installed = pair => ({ status: 'installed-pair', counterpart: pair.counterpart, pairBinding: 'e'.repeat(64) });
 
+test('EVM receipts preserve handler results and the two profile pins', async () => {
+  const { installedPairReceipt, parseReceipt } = await library;
+  const kitchenProfileHash = `0x${'a'.repeat(64)}`;
+  const engineProfileHash = `0x${'b'.repeat(64)}`;
+  const skip = { status: 'skipped', kitchenProfileHash, engineProfileHash };
+  const receipt = installedPairReceipt(evm.target, evm.kitchen, installed(evm), skip);
+  assert.deepEqual(parseReceipt(receipt.bytes, receipt.name).handlerRoundTrip, skip);
+  const pass = installedPairReceipt(evm.target, evm.kitchen, installed(evm),
+    { ...skip, status: 'required', engineProfileHash: kitchenProfileHash });
+  assert.equal(parseReceipt(pass.bytes, pass.name).handlerRoundTrip.status, 'passed');
+  assert.throws(() => installedPairReceipt(evm.target, evm.kitchen, installed(evm),
+    { ...skip, status: 'required' }), /profile mismatch/);
+  assert.throws(() => installedPairReceipt(svm.target, svm.kitchen, installed(svm), skip), /EVM-only/);
+});
+
 test('only a confirmed installed pair yields a receipt, and the same pair always yields the same bytes', async () => {
   const { COOKS, installedPairReceipt, parseReceipt } = await library;
   for (const pair of [evm, svm]) {

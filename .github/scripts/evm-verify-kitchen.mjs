@@ -123,6 +123,11 @@ export async function loadCreation(targets, chainId, key, { request = fetch, pau
   throw new Error(`Etherscan creation lookup on chain ${chainId} exhausted attempts: ${reason}`);
 }
 
+export function explorerLicenseType(source) {
+  // Use the tagged primary source, not a dependency or this checkout's license.
+  return /^\s*\/\/\s*SPDX-License-Identifier:\s*MIT\s*$/m.test(source ?? "") ? "3" : "1";
+}
+
 function prepareContract(name, address, artifact, creation, root) {
   const args = constructorArgs(name, artifact, creation);
   const contract = `${kitchenContracts.get(name)}:${name}`;
@@ -153,7 +158,7 @@ function prepareContract(name, address, artifact, creation, root) {
     compilerversion: `v${compiler}`, codeformat: "solidity-standard-json-input",
     constructorArguments: args.slice(2), optimizationUsed: input.settings?.optimizer?.enabled ? "1" : "0",
     runs: String(input.settings?.optimizer?.runs ?? 200), evmVersion: input.settings?.evmVersion ?? "default",
-    licenseType: "3",
+    licenseType: explorerLicenseType(input.sources[kitchenContracts.get(name)]?.content),
   };
 }
 

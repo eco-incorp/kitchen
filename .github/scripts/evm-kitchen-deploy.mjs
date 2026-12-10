@@ -414,6 +414,16 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   return Buffer.from(raw.slice(2), 'hex');
 }
 
+export function handlerProbeApplicability(dispatcher, selectedVersion, releases, potProfileHash) {
+  if (!dispatcher || !selectedVersion) return undefined;
+  const pinned = releases.find(release => release.version === selectedVersion)?.potProfileHash;
+  if (!digest(pinned)) throw new Error('Selected engine needs a valid reviewed potProfileHash');
+  if (!digest(potProfileHash)) throw new Error('Kitchen release needs a valid potProfileHash');
+  const kitchenProfileHash = potProfileHash.toLowerCase();
+  const engineProfileHash = pinned.toLowerCase();
+  return { status: kitchenProfileHash === engineProfileHash ? 'required' : 'skipped', kitchenProfileHash, engineProfileHash };
+}
+
 export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = kitchenCookCheck, checkHandler = false) {
   const program = `0x${payload}`;
   // The Pots are simulated at a salt bound to the pinned block, so state left at an older salt never blocks the check.
@@ -706,9 +716,10 @@ async function main() {
     if (manual && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
     const compatibilityTarget = { family: 'evm', name: chain, identity: String(net.id) };
     const rules = compatibilityRules(compatibilityTarget);
-    const handlerApplicable = Boolean(target.dispatcher && digest(release.addresses.pot?.potProfileHash) &&
-      rules.releases.some(releasePin => releasePin.version === selectedVersion &&
-        releasePin.potProfileHash === release.addresses.pot.potProfileHash));
+    const handlerRoundTrip = handlerProbeApplicability(
+      target.dispatcher, selectedVersion, rules.releases, release.addresses.pot?.potProfileHash,
+    );
+    const handlerApplicable = handlerRoundTrip?.status === 'required';
     const exception = recordOnly ? 'record-recovery' : kitchenEmpty ? 'bootstrap' : kitchenRepair ? 'repair' : undefined;
     const reserved = [target.router, target.dispatcher, target.implementation, target.kitchen, target.verificationPot, factory, deployer].filter(Boolean);
     const verifyPair = (at, approved = rehearsal, installed = false) => checkCompatibility({
@@ -720,7 +731,8 @@ async function main() {
         payload, installed, kitchenCookCheck, handlerApplicable),
     });
     const candidate = await verifyPair(view);
-    console.log(`Dispatcher handler round trip: ${handlerApplicable ? 'pending installed-pair check' : 'not applicable (no matching reviewed engine profile)'}`);
+    console.log(`Dispatcher handler round trip: ${handlerApplicable ? 'pending installed-pair check' :
+      handlerRoundTrip ? 'skipped (engine Pot profile differs)' : 'not applicable (no Dispatcher or selected engine)'}`);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Compatibility block hash');
     const kitchenIdentity = { ...release.pins, router: target.router, implementation: target.implementation,
       kitchen: target.kitchen, verificationPot: target.verificationPot };
@@ -736,7 +748,7 @@ async function main() {
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
           console.log(`Kitchen compatibility: ${installed.status} (unsigned cooks passed without overrides: fixed verification Pot, simulated dynamic Private and Shared Pots)`);
-          const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed);
+          const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed, handlerRoundTrip);
           console.log(receipt.bytes.toString());
           if (receiptOnly) {
             writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
@@ -773,7 +785,7 @@ async function main() {
     console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);
     writeFileSync(recordName, bytes, { flag: 'wx' });
     if (installed.status === 'installed-pair') {
-      const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed);
+      const receipt = installedPairReceipt(compatibilityTarget, kitchenIdentity, installed, handlerRoundTrip);
       writeFileSync(receipt.name, receipt.bytes, { flag: 'wx' });
       console.log(`Installed-pair receipt ${receipt.name} sha256:${sha256(receipt.bytes)}`);
     } else if (selectedVersion) {

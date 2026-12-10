@@ -7,6 +7,14 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 
 const verifier = import("../.github/scripts/evm-verify-kitchen.mjs");
+test("explorer uses the tagged primary source license", async () => {
+  const { explorerLicenseType } = await verifier;
+  for (const name of ["Dispatcher", "Router", "Kitchen", "Pot", "KitchenProxy"]) {
+    const source = readFileSync(join(__dirname, `../evm/src/${name}.sol`), "utf8");
+    assert.equal(explorerLicenseType(source), name === "KitchenProxy" ? "3" : "1", name);
+  }
+});
+
 const address = (digit) => `0x${digit.repeat(40)}`;
 const word = (digit) => digit.repeat(64);
 const record = {

@@ -162,7 +162,8 @@ it.
 so a handler on a Pot from this tree needs an engine qualified for that profile.
 `PotDispatcherEngine.t.sol` runs a local engine fixture for this tree's profile.
 This feature ships with the next compatible engine release. The deploy gate runs the handler round
-trip on an installed pair with a matching reviewed engine profile; otherwise it reports not applicable.
+trip on an installed pair with a matching reviewed engine profile. An explicit mismatch is recorded
+as skipped, with both profile hashes. A missing or malformed selected-engine pin fails preflight.
 
 **Failure data.** Through this Router, an unknown selector reverts `UnknownSelector(selector)`
 instead of empty data, on every Pot that runs it, fixed and Shared ones included. See
