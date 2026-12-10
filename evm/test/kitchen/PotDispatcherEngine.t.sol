@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { KitchenCookCheck } from "../../script/KitchenCookCheck.sol";
+
 import { Dispatcher } from "../../src/Dispatcher.sol";
 import { Kitchen } from "../../src/Kitchen.sol";
 import { Pot } from "../../src/Pot.sol";
@@ -29,7 +31,8 @@ contract PotDispatcherEngineTest is Test {
     address internal engine;
 
     function setUp() public {
-        Router router = new Router();
+        vm.etch(EngineFixture.FIXED_ROUTER, address(new Router()).code);
+        Router router = Router(payable(EngineFixture.FIXED_ROUTER));
         address implementation = address(new Kitchen());
         deployCodeTo(
             "KitchenProxy.sol:KitchenProxy", abi.encode(implementation, address(this), FEE), EngineFixture.KITCHEN
@@ -115,6 +118,21 @@ contract PotDispatcherEngineTest is Test {
         bool ok;
         (ok, answer) = address(pot).staticcall{ gas: 500_000 }(data);
         require(ok, "static");
+    }
+
+    function test_installedPairProbeRunsAHandlerAndChargesItsFee() public {
+        bytes memory init = abi.encodePacked(
+            type(KitchenCookCheck).creationCode,
+            abi.encode(kitchen, engine, EngineFixture.WRITE, keccak256("installed-dispatcher"), pot.router())
+        );
+        uint256 beforeFee = address(kitchen).balance;
+        uint256 value = 3 * FEE;
+        address probe;
+        assembly ("memory-safe") {
+            probe := create(value, add(init, 32), mload(init))
+        }
+        assertTrue(probe != address(0), "installed handler check passed");
+        assertEq(address(kitchen).balance - beforeFee, value);
     }
 
     function _add(

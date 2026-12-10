@@ -150,15 +150,17 @@ const common = {
   deployer,
 };
 
-const creationHash = (creation) => {
+const creationCode = (creation) => {
   const code = readFileSync(creation, "utf8").trim();
   if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(code)) throw new Error("empty or invalid creation bytecode");
 
-  return keccak(code);
+  return code;
 };
 
-const content = (creation) => {
-  const initCodeHash = creationHash(creation);
+const creationHash = (creation) => keccak(creationCode(creation));
+
+const content = (creation, args = "") => {
+  const initCodeHash = keccak(creationCode(creation) + args);
 
   return create3({
     deployer,
@@ -178,6 +180,9 @@ const kitchen = () => {
         name: "Router",
         trailer: ["--fixed", "--generation", String(routerGeneration)],
       });
+  const dispatcherCreation = arg("dispatcher-creation", { required: false });
+  if (dispatcherCreation && !routerCreation) throw new Error("Dispatcher requires a content-addressed Router");
+  const dispatcher = dispatcherCreation ? content(dispatcherCreation, router.address.slice(2).padStart(64, "0")) : undefined;
   const proxy = kitchenProxy();
   // Content-addressed when the release hands over the implementation's initcode — its creation code,
   // since it takes no constructor arguments — and by version for the releases up to 1.0.0, whose
@@ -219,6 +224,7 @@ const kitchen = () => {
     ...common,
     contracts: {
       router,
+      ...(dispatcher ? { dispatcher } : {}),
       // The address to call, and the one every Pot derives from. Fixed for the same reason.
       kitchen: {
         ...proxy,

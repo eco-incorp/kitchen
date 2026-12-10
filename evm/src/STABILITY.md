@@ -35,8 +35,9 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
   Router's content address moves. An engine that binds a fixed Router must be paired with this Router
   before fixed Private or Shared Pots are minted on it. Dynamic Private Pots opt in with
   `Pot.setRouter`; the Kitchen's default Router is not changed by this entry.
-- **Release blockers:** the release pipeline does not deploy or verify a `Dispatcher` yet, and the
-  handler round trip on the released engine is not in the deploy gate.
+- **Release dependency:** the Dispatcher ships with the next compatible engine release. The deploy
+  pipeline publishes and verifies the Dispatcher; the handler round trip runs on an installed pair
+  with a matching reviewed engine profile and reports not applicable otherwise.
 
 ## Unreleased: license headers
 

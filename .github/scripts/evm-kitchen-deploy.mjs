@@ -31,7 +31,7 @@ const probeSaltType = [{ type: 'string' }, { type: 'bytes32' }, { type: 'address
 const probeBlockSaltType = [...probeSaltType, { type: 'bytes32' }];
 // Compiled from evm/script/KitchenCookCheck.sol; EVM CI requires this to equal a fresh build.
 const kitchenCookCheck = json(new URL('../../evm/script/KitchenCookCheck.json', import.meta.url)).bytecode;
-const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }];
+const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }];
 const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
   'eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas', 'eth_usingBigBlocks']);
@@ -90,7 +90,7 @@ export async function requireOwnerEOA(view, owner, action) {
 }
 
 export function stackPlan({ current, installed, target }) {
-  const plan = ['router', 'implementation', 'kitchen'].filter(name => !installed[name]);
+  const plan = ['router', ...(target.dispatcher ? ['dispatcher'] : []), 'implementation', 'kitchen'].filter(name => !installed[name]);
   const action = ownerWrite(current, target);
   if (action) plan.push(action);
   if (!installed.pot) plan.push('pot');
@@ -99,7 +99,7 @@ export function stackPlan({ current, installed, target }) {
 
 export function needsPotChangeAcknowledgement({ actions }) {
   // An empty generation-two proxy does not rule out funded, precomputed CREATE2 Pots.
-  return actions.length !== 0;
+  return actions.some(action => action !== 'dispatcher');
 }
 
 export function isIncompleteBootstrap(rehearsal) {
@@ -130,6 +130,7 @@ export function rehearsalBinding(chain, releaseBinding, owner, target, rehearsal
     current && [current.owner, current.implementation, current.router, current.fee.toString()],
     fee.toString(), probeBefore, probe, actions,
     [expected.router, expected.implementation, expected.kitchen, expected.pot].map(code => keccak256(code))];
+  if (target.dispatcher) value.push(target.dispatcher, keccak256(expected.dispatcher));
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
@@ -144,11 +145,13 @@ export function confirmedReceipt(receipt, from, to) {
 
 export function deploymentRecord(chain, chainId, manifest, target) {
   const { router, implementation, kitchen, verificationPot } = target;
-  if (new Set([router, implementation, kitchen, verificationPot].map(value => address(value))).size !== 4) {
+  const components = [router, implementation, kitchen, verificationPot, ...(target.dispatcher ? [target.dispatcher] : [])];
+  if (new Set(components.map(value => address(value))).size !== components.length) {
     throw new Error('Deployment record requires distinct nonzero addresses');
   }
   return { package: pkg, version: manifest.version, chain, chainId, smokeTested: true,
-    abisSha256: manifest.abis.sha256, router, implementation, kitchen, verificationPot };
+    abisSha256: manifest.abis.sha256, router, implementation, kitchen, verificationPot,
+    ...(target.dispatcher ? { dispatcher: target.dispatcher } : {}) };
 }
 
 export function readRpc(endpoint, request = fetch) {
@@ -220,17 +223,21 @@ function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
   eq((contracts.Kitchen.abi.find(item => item.type === 'constructor')?.inputs ?? []).length, 0, 'Kitchen constructor arguments');
   const routerCode = initCode(contracts.Router);
   const implementationCode = initCode(contracts.Kitchen);
+  const dispatcherFile = join(scratch, 'dispatcher.hex');
+  if (contracts.Dispatcher) writeFileSync(dispatcherFile, contracts.Dispatcher.bytecode);
   const routerFile = join(scratch, 'router.hex');
   const implementationFile = join(scratch, 'implementation.hex');
   writeFileSync(routerFile, routerCode);
   writeFileSync(implementationFile, implementationCode);
   const calculated = JSON.parse(command(process.execPath, [fileURLToPath(new URL('./evm-addresses.mjs', import.meta.url)),
     '--package', pkg, '--version', manifest.version, '--commit', manifest.commit, '--router-creation', routerFile,
+    ...(contracts.Dispatcher ? ['--dispatcher-creation', dispatcherFile] : []),
     '--kitchen-creation', implementationFile, '--pot-profile', join(dir, 'pot-profile.json')], 'Kitchen release address derivation failed'));
   eq(address(addresses.factory), factory, 'Release factory');
   eq(address(addresses.deployer), deployer, 'Release deployer');
   eq(addresses.chainIndependent, true, 'Release address scope');
-  for (const key of ['router', 'kitchenImplementation', 'kitchen']) {
+  eq(Boolean(addresses.contracts?.dispatcher), Boolean(contracts.Dispatcher), 'Released Dispatcher artifact and address');
+  for (const key of ['router', ...(contracts.Dispatcher ? ['dispatcher'] : []), 'kitchenImplementation', 'kitchen']) {
     const actual = addresses.contracts?.[key];
     const expected = calculated.contracts[key];
     for (const field of ['address', 'rawSalt', 'guardedSalt', 'initCodeHash', 'addressing', 'generation', 'proxyKind']) {
@@ -243,7 +250,9 @@ function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
   const implementation = address(calculated.contracts.kitchenImplementation.address);
   const kitchen = address(calculated.contracts.kitchen.address);
   const { salt, verificationPot } = fixedVerificationPot(kitchen, router, contracts.Pot.bytecode);
-  return { router, implementation, kitchen, salt, verificationPot, calculated: calculated.contracts, routerCode, implementationCode };
+  const dispatcher = calculated.contracts.dispatcher?.address?.toLowerCase();
+  const dispatcherCode = dispatcher ? initCode(contracts.Dispatcher, router) : undefined;
+  return { router, dispatcher, dispatcherCode, implementation, kitchen, salt, verificationPot, calculated: calculated.contracts, routerCode, implementationCode };
 }
 
 const codeOverride = (code) => ({ code });
@@ -264,7 +273,7 @@ async function assertAvailable(view, target, child, label) {
   if (targetNonce !== 0n || code !== '0x' || nonce !== 0n) throw new Error(`${label} CREATE3 address or child is occupied`);
 }
 
-async function checkConstructor(view, spec, bytecode, overrides = {}) {
+export async function checkConstructor(view, spec, bytecode, overrides = {}) {
   const { address: released, guardedSalt, rawSalt } = spec;
   const target = address(released);
   const child = targetChild(spec);
@@ -311,6 +320,10 @@ async function rehearse({ view, target, owner, initialFee, contracts, profile, c
   const [routerDeploy, implDeploy] = await Promise.all([
     checkConstructor(view, calculated.router, routerCode), checkConstructor(view, calculated.kitchenImplementation, implementationCode),
   ]);
+  const dispatcherDeploy = target.dispatcher ? await checkConstructor(
+    view, calculated.dispatcher, target.dispatcherCode,
+    routerDeploy.installed ? {} : { [router]: codeOverride(routerDeploy.expected) },
+  ) : undefined;
   const implementationOverride = { [implementation]: codeOverride(implDeploy.expected) };
   const kitchenDeploy = await checkConstructor(view, calculated.kitchen, proxy, implementationOverride);
   const proxiable = async (at, overrides) => {
@@ -362,10 +375,13 @@ async function rehearse({ view, target, owner, initialFee, contracts, profile, c
   eq(deployedAddress(await view.call(pot, after)), verificationPot, 'Kitchen verification Pot mint simulation');
   const actions = stackPlan({ current, target, installed: {
     router: routerDeploy.installed, implementation: implDeploy.installed, kitchen: kitchenDeploy.installed, pot: installedPot !== '0x',
+    dispatcher: dispatcherDeploy?.installed,
   } });
   return { actions, fee, probe, probeBefore, current, after, potInstalled: installedPot !== '0x',
-    txs: { router: routerDeploy.tx, implementation: implDeploy.tx, kitchen: kitchenDeploy.tx, setRouter, upgrade, pot },
-    expected: { router: routerDeploy.expected, implementation: implDeploy.expected, kitchen: kitchenDeploy.expected, pot: potRuntime } };
+    txs: { router: routerDeploy.tx, ...(dispatcherDeploy ? { dispatcher: dispatcherDeploy.tx } : {}),
+      implementation: implDeploy.tx, kitchen: kitchenDeploy.tx, setRouter, upgrade, pot },
+    expected: { router: routerDeploy.expected, ...(dispatcherDeploy ? { dispatcher: dispatcherDeploy.expected } : {}),
+      implementation: implDeploy.expected, kitchen: kitchenDeploy.expected, pot: potRuntime } };
 }
 
 export function evmCounterpart(view, reserved) {
@@ -379,7 +395,7 @@ export function evmCounterpart(view, reserved) {
 
 // The fixed verification Pot is cooked where it is installed. On the installed pair, a dynamic Private Pot and the
 // Shared Pot are also minted and cooked, but only inside one unsigned call: no Pot is created on chain.
-export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = kitchenCookCheck) {
+export async function evmCompatibilityCook(view, target, rehearsal, counterpart, payload, installed = false, probe = kitchenCookCheck, checkHandler = false) {
   const to = target.verificationPot;
   // The fixed Router lives in the released Pot constructor result, not a storage override.
   const overrides = installed ? undefined : rehearsal.potInstalled ? rehearsal.after : {
@@ -391,23 +407,24 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   const data = fn('cook(address,bytes)', [counterpart, `0x${payload}`]);
   const raw = await view.call({ from: deployer, to, value: toHex(rehearsal.fee), data }, overrides);
   if (installed) {
-    for (const answer of await evmInstalledPotKinds(view, target, rehearsal.fee, counterpart, payload, probe)) {
+    for (const answer of await evmInstalledPotKinds(view, target, rehearsal.fee, counterpart, payload, probe, checkHandler)) {
       eq(answer, raw, 'Installed Pot kind cook answer');
     }
   }
   return Buffer.from(raw.slice(2), 'hex');
 }
 
-export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = kitchenCookCheck) {
+export async function evmInstalledPotKinds(view, target, fee, counterpart, payload, probe = kitchenCookCheck, checkHandler = false) {
   const program = `0x${payload}`;
   // The Pots are simulated at a salt bound to the pinned block, so state left at an older salt never blocks the check.
   if (!digest(view.hash)) throw new Error('Installed Pot kinds need the pinned block hash');
   const salt = keccak256(encodeAbiParameters(probeBlockSaltType,
     ['sauce:installed-pair-probe', keccak256(program), target.router, view.hash]));
   const creator = getContractAddress({ from: deployer, nonce: await view.nonce(deployer) }).toLowerCase();
-  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt])]);
+  const dispatcher = checkHandler ? address(target.dispatcher) : zeroAddress;
+  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt, dispatcher])]);
   const [kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter, privateAnswer, sharedAnswer] =
-    decodeAbiParameters(probeResult, await view.call({ from: deployer, value: toHex(fee * 2n), data }));
+    decodeAbiParameters(probeResult, await view.call({ from: deployer, value: toHex(fee * (checkHandler ? 3n : 2n)), data }));
   eq(address(kitchenRouter), target.router, 'Installed Kitchen Router');
   eq(address(privatePot), predictPot(target.kitchen, creator, salt, false), 'Dynamic Private Pot address');
   eq(address(privateRouter), target.router, 'Dynamic Private Pot Router');
@@ -417,7 +434,7 @@ export async function evmInstalledPotKinds(view, target, fee, counterpart, paylo
 }
 
 async function verifyStage(view, kind, target, expected, owner, fee) {
-  if (kind === 'router' || kind === 'implementation' || kind === 'kitchen') {
+  if (kind === 'router' || kind === 'dispatcher' || kind === 'implementation' || kind === 'kitchen') {
     eq(await view.code(target[kind]), expected[kind], `Confirmed ${kind} runtime`);
   }
   if (['kitchen', 'setRouter', 'upgrade'].includes(kind)) {
@@ -436,7 +453,7 @@ async function verifyStage(view, kind, target, expected, owner, fee) {
 }
 
 async function verifyDeployment(view, target, rehearsal, owner) {
-  for (const kind of ['router', 'implementation', 'kitchen']) {
+  for (const kind of ['router', ...(target.dispatcher ? ['dispatcher'] : []), 'implementation', 'kitchen']) {
     eq(await view.code(target[kind]), rehearsal.expected[kind], `Final ${kind} runtime`);
   }
   await verifyStage(view, 'upgrade', target, rehearsal.expected, owner, rehearsal.fee);
@@ -460,6 +477,7 @@ export async function verifyFunding(rpc, block, network, { actions, txs, expecte
   const maxFee = hyperFee ? BigInt(hyperFee) : 2n * quantity(await rpc('eth_gasPrice'));
   if (maxFee <= 0n) throw new Error('Missing positive EVM gas quote');
   const prerequisites = {
+    dispatcher: ['router'],
     kitchen: ['implementation'], upgrade: ['implementation', 'router'],
     setRouter: ['kitchen', 'router'], pot: ['kitchen', 'setRouter', 'upgrade'],
   };
@@ -531,7 +549,7 @@ function requireIssuanceOwner(owner) {
 
 export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock }) {
   if (!rehearsal.actions.length) return;
-  requireIssuanceOwner(owner);
+  if (needsPotChangeAcknowledgement(rehearsal)) requireIssuanceOwner(owner);
   const key = env.EVM_DEPLOYER_PRIVATE_KEY;
   eq(address(signerAddress(key)), deployer, 'Protected signer address');
   let observed, latest = minimumBlock;
@@ -567,6 +585,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
       throw new Error('Kitchen proxy appeared after rehearsal; rerun deployment preflight');
     }
     const dependencies = {
+      dispatcher: ['router'],
       kitchen: ['implementation'], upgrade: ['implementation', 'router'],
       setRouter: ['implementation', 'router'], pot: ['implementation', 'router'],
     };
@@ -575,7 +594,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
     }
     await recheckCompatibility(view);
     const preview = await view.call({ from, to, data });
-    if (['router', 'implementation', 'kitchen', 'pot'].includes(kind)) {
+    if (['router', 'dispatcher', 'implementation', 'kitchen', 'pot'].includes(kind)) {
       eq(deployedAddress(preview), kind === 'pot' ? target.verificationPot : target[kind], `Live ${kind} transaction simulation`);
     }
     eq((await readBlock(rpc, live.number)).hash, live.hash, 'Write simulation block hash');
@@ -646,7 +665,7 @@ async function main() {
     const recordOnly = !receiptOnly && env.RECORD_ONLY === 'true';
     if (receiptOnly) requireReceiptInstall(rehearsal);
     if (recordOnly && rehearsal.actions.length) throw new Error('Record recovery requires the exact fully installed Kitchen and fixed Pot; no writes will be sent');
-    if (rehearsal.actions.length && (phase === '--authorize' || env.APPLY_REQUESTED === 'true')) requireIssuanceOwner(owner);
+    if (needsPotChangeAcknowledgement(rehearsal) && (phase === '--authorize' || env.APPLY_REQUESTED === 'true')) requireIssuanceOwner(owner);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Preflight block hash');
     if (needsPotChangeAcknowledgement(rehearsal) && env.POT_CHANGE_ACK !== 'true') {
       if (!readOnly || env.APPLY_REQUESTED === 'true') {
@@ -678,6 +697,7 @@ async function main() {
     }
     eq((await readBlock(rpc, fundingBlock.number)).hash, fundingBlock.hash, 'Funding check block hash');
     console.log(JSON.stringify({ chain, version: ver, owner, router: target.router, implementation: target.implementation,
+      ...(target.dispatcher ? { dispatcher: target.dispatcher } : {}),
       kitchen: target.kitchen, verificationPot: target.verificationPot, feeWei: rehearsal.fee.toString(),
       oldProbe: rehearsal.probeBefore, newProbe: rehearsal.probe, actions: rehearsal.actions }));
     const kitchenEmpty = isIncompleteBootstrap(rehearsal);
@@ -686,16 +706,21 @@ async function main() {
     if (manual && !selectedVersion) throw new Error('Compatibility: manual check requires an exact counterpart version');
     const compatibilityTarget = { family: 'evm', name: chain, identity: String(net.id) };
     const rules = compatibilityRules(compatibilityTarget);
+    const handlerApplicable = Boolean(target.dispatcher && digest(release.addresses.pot?.potProfileHash) &&
+      rules.releases.some(releasePin => releasePin.version === selectedVersion &&
+        releasePin.potProfileHash === release.addresses.pot.potProfileHash));
     const exception = recordOnly ? 'record-recovery' : kitchenEmpty ? 'bootstrap' : kitchenRepair ? 'repair' : undefined;
-    const reserved = [target.router, target.implementation, target.kitchen, target.verificationPot, factory, deployer];
+    const reserved = [target.router, target.dispatcher, target.implementation, target.kitchen, target.verificationPot, factory, deployer].filter(Boolean);
     const verifyPair = (at, approved = rehearsal, installed = false) => checkCompatibility({
       target: compatibilityTarget, rules, kitchen: { ...release.pins, router: target.router },
       version: selectedVersion, plan: approvedPlan, exception, inspect: evmCounterpart(at, reserved),
       phase: installed ? 'installed' : 'rehearsal',
       verifyInstalled: () => verifyDeployment(at, target, rehearsal, owner),
-      runCook: (counterpart, _, payload) => evmCompatibilityCook(at, target, approved, counterpart.address, payload, installed),
+      runCook: (counterpart, _, payload) => evmCompatibilityCook(at, target, approved, counterpart.address,
+        payload, installed, kitchenCookCheck, handlerApplicable),
     });
     const candidate = await verifyPair(view);
+    console.log(`Dispatcher handler round trip: ${handlerApplicable ? 'pending installed-pair check' : 'not applicable (no matching reviewed engine profile)'}`);
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Compatibility block hash');
     const kitchenIdentity = { ...release.pins, router: target.router, implementation: target.implementation,
       kitchen: target.kitchen, verificationPot: target.verificationPot };
@@ -707,6 +732,7 @@ async function main() {
           console.log('Installed pair: not verified; the exact released stack or fixed verification Pot is not installed');
         } else {
           const installed = requireSamePair(candidate, await verifyPair(view, rehearsal, true));
+          if (handlerApplicable) console.log('Dispatcher handler round trip: passed');
           eq((await readBlock(rpc, block.number)).hash, block.hash, 'Installed compatibility block hash');
           installedOutput = `installed_status=${installed.status}\ninstalled_compatibility=${installed.binding}\n`;
           console.log(`Kitchen compatibility: ${installed.status} (unsigned cooks passed without overrides: fixed verification Pot, simulated dynamic Private and Shared Pots)`);
@@ -741,6 +767,7 @@ async function main() {
     eq((await readBlock(rpc, floor.number)).hash, floor.hash, 'Last deployment observation block hash');
     const finalView = blockView(rpc, final.number, final.hash);
     const installed = await verifyPair(finalView, rehearsal, true);
+    if (handlerApplicable) console.log('Dispatcher handler round trip: passed');
     eq(installed.pairBinding, candidate.pairBinding, 'Installed Kitchen compatibility');
     eq((await readBlock(rpc, final.number)).hash, final.hash, 'Final confirmed block hash');
     console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);

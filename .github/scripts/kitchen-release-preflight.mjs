@@ -88,12 +88,18 @@ function assemble(dir, programId) {
     for (const name of ['Router', 'Kitchen']) {
       writeFileSync(path(`${name}.creation.hex`), initCode(contracts[name]));
     }
+    const dispatcher = contracts.Dispatcher;
+    if (dispatcher?.abi.find(entry => entry.type === 'constructor')?.inputs.map(({ type }) => type).join(',') !== 'address') {
+      throw new Error('Expected Dispatcher constructor with one Router address');
+    }
+    writeFileSync(path('Dispatcher.creation.hex'), dispatcher.bytecode);
 
     execFileSync(process.execPath, [fileURLToPath(new URL('./evm-addresses.mjs', import.meta.url)),
       '--package', pkg, '--version', VERSION, '--commit', COMMIT,
       '--router-creation', path('Router.creation.hex'), '--kitchen-creation', path('Kitchen.creation.hex'),
+      '--dispatcher-creation', path('Dispatcher.creation.hex'),
       '--pot-profile', path('pot-profile.json'), '--out', path('addresses.json')], { stdio: 'inherit' });
-    for (const name of ['Router', 'Kitchen']) unlinkSync(path(`${name}.creation.hex`));
+    for (const name of ['Router', 'Kitchen', 'Dispatcher']) unlinkSync(path(`${name}.creation.hex`));
     const { contracts: addresses } = json(path('addresses.json'));
     save('manifest.json', { ...manifestIdentity(), routerAddressing: addresses.router.addressing,
       abis: { artifact: 'abis.json', sha256: digest('abis.json'), contracts: Object.keys(contracts) },

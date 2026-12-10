@@ -148,6 +148,7 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
     package: pkg, version: ver, commit,
     contracts: {
       Router: { bytecode: '0x6001', abi: [] },
+      Dispatcher: { bytecode: '0x6003', abi: [{ type: 'constructor', inputs: [{ type: 'address' }] }] },
       Kitchen: { bytecode: '0x6002', abi: [] },
       Pot: { abi: [{ type: 'constructor', inputs: [] }] },
     },
@@ -172,6 +173,9 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
   assert.equal(manifest.addressesSha256, createHash('sha256').update(readFileSync(join(dir, 'addresses.json'))).digest('hex'));
   assert.equal(manifest.routerAddressing, 'content');
   assert.equal(addresses.pot.fixedRouter, addresses.contracts.router.address);
+  const { keccak256 } = await import('viem');
+  const routerArg = addresses.contracts.router.address.slice(2).padStart(64, '0');
+  assert.equal(addresses.contracts.dispatcher.initCodeHash, keccak256(`0x6003${routerArg}`));
   assert.equal(addresses.pot.potProfileHash, manifest.potProfile.profileHash);
   bundle.contracts.Router.bytecode = '0x6003';
   writeBundle();

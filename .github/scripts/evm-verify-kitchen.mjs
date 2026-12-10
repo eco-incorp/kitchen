@@ -23,6 +23,7 @@ const matchesCreation = (bytecode, creation) =>
 
 const kitchenContracts = new Map([
   ["Router", "src/Router.sol"],
+  ["Dispatcher", "src/Dispatcher.sol"],
   ["Kitchen", "src/Kitchen.sol"],
   ["KitchenProxy", "src/KitchenProxy.sol"],
   ["Pot", "src/Pot.sol"],
@@ -53,6 +54,7 @@ export function stackTargets(record, releaseVersion, chain, chainId) {
   }
 
   const targets = [["Router", record.router], ["Kitchen", record.implementation], ["KitchenProxy", record.kitchen]];
+  if (record.dispatcher !== undefined) targets.push(["Dispatcher", record.dispatcher]);
   for (const [name, address] of targets) {
     if (!isAddress(address)) throw new Error(`Invalid ${name} address in deployment record`);
   }
@@ -324,7 +326,7 @@ export async function verifySources(explorer, contracts, { request = fetch, paus
 
 const recordFields = new Set([
   "package", "version", "chain", "chainId", "smokeTested", "abisSha256",
-  "router", "implementation", "kitchen", "verificationPot",
+  "router", "dispatcher", "implementation", "kitchen", "verificationPot",
 ]);
 
 function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion, chain, chainId, pot, sanitized) {
@@ -335,7 +337,10 @@ function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion,
 
   const targets = stackTargets(record, releaseVersion, chain, chainId);
   if (sanitized) {
-    const releaseContracts = { Router: "router", Kitchen: "kitchenImplementation", KitchenProxy: "kitchen" };
+    const releaseContracts = { Router: "router", Dispatcher: "dispatcher", Kitchen: "kitchenImplementation", KitchenProxy: "kitchen" };
+    if (Boolean(record.dispatcher) !== Boolean(addresses.contracts?.dispatcher)) {
+      throw new Error("Dispatcher presence in deployment record does not match the release");
+    }
     for (const [name, address] of targets) {
       const released = addresses.contracts?.[releaseContracts[name]]?.address;
       if (!isAddress(released) || released.toLowerCase() !== address.toLowerCase()) {
@@ -448,6 +453,14 @@ async function main() {
   const creation = explorer.host
     ? await blockscoutCreation(explorer, targets)
     : await loadCreation(targets, network.id, explorer.params.apikey);
+  if (release.addresses.contracts?.dispatcher) {
+    const dispatcher = release.addresses.contracts.dispatcher.address.toLowerCase();
+    const router = release.addresses.contracts.router.address;
+    const expected = `${contracts.Dispatcher.bytecode}${router.slice(2).padStart(64, "0")}`.toLowerCase();
+    if (creation.get(dispatcher)?.toLowerCase() !== expected) {
+      throw new Error("Dispatcher creation does not bind the released Router");
+    }
+  }
   const prepared = targets.map(([name, address]) =>
     prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
 

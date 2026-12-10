@@ -11,7 +11,7 @@ Dispatcher and hold no handlers.
 ## Installing
 
 Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`; a Router with no code is
-refused, `RouterHasNoCode`), then have the Pot's
+refused, `RouterHasNoCode`; incompatible fallback is refused with `RouterMissingDecline` or may run out of gas), then have the Pot's
 owner call `pot.setRouter(dispatcher)`. The Kitchen's default Router does not change, so this is
 opt-in, Pot by Pot. To leave, the owner calls `setRouter` with the Router again. The handlers stay in
 the Pot's storage, unrun, until it returns.
@@ -77,7 +77,7 @@ zero cap. Under STATICCALL the handler halts and can consume the forwarded gas. 
 `supportsInterface` and ERC-1271 `isValidSignature` cannot be implemented by these handlers.
 
 The constructor checks that the Router declines `0xffffffff` with the exact `UnknownSelector`
-error. Registration refuses the Dispatcher's own selectors; the Pot's own selectors always
+error. Registration refuses the Dispatcher's own selectors (`DispatcherSelector`); the Pot's own selectors always
 shadow handlers, even if an owner registers one.
 
 ## Registration
@@ -161,7 +161,8 @@ it.
 1.5.0 Pot profile. This tree's Pot has a new profile (see [EVM stability](../evm/src/STABILITY.md)),
 so a handler on a Pot from this tree needs an engine qualified for that profile.
 `PotDispatcherEngine.t.sol` runs a local engine fixture for this tree's profile.
-The released-engine round trip in the deploy gate is a release blocker.
+This feature ships with the next compatible engine release. The deploy gate runs the handler round
+trip on an installed pair with a matching reviewed engine profile; otherwise it reports not applicable.
 
 **Failure data.** Through this Router, an unknown selector reverts `UnknownSelector(selector)`
 instead of empty data, on every Pot that runs it, fixed and Shared ones included. See

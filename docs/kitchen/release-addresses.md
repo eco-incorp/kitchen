@@ -16,6 +16,12 @@ Kitchen, not external CreateX, deploys the Pot's fixed proxy. The Pot constructo
 
 `routerAddressing: content` identifies the content scheme. Historical releases without this marker use the published generation salt. The first content-addressed release uses a new address even when it has unchanged bytes. Historical assets and deployed contracts are not rewritten.
 
+Dispatcher-enabled releases publish `contracts.dispatcher` in `addresses.json`. Its content salt
+hashes the complete creation input, including the ABI-encoded canonical Router address. Deploy or
+verify that Router before the Dispatcher. Deploy preflight and apply reuse an exact runtime match
+and refuse a mismatch. The deployment record carries the Dispatcher for explorer verification.
+It is never the Kitchen default and does not change the fixed-Router compatibility anchor.
+
 ## Kitchen explorer verification
 
 Run **Verify EVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the

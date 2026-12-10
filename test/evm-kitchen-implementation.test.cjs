@@ -9,6 +9,27 @@ const deploy = import('../.github/scripts/evm-kitchen-deploy.mjs');
 const addr = (i) => `0x${String(i).padStart(40, '0')}`;
 const target = { router: addr(1), implementation: addr(2), kitchen: addr(3), verificationPot: addr(4) };
 
+test('preflight stops when the Dispatcher constructor rejects the Router', async () => {
+  const { checkConstructor } = await deploy;
+  const destination = addr(19);
+  const salt = `0x${'01'.repeat(32)}`;
+  const spec = { address: destination, rawSalt: salt, guardedSalt: salt };
+  for (const [routerCode, reason] of [['0x', 'RouterHasNoCode'], ['0x00', 'RouterMissingDecline']]) {
+    const router = addr(18);
+    const overrides = { [router]: { code: routerCode } };
+    const view = {
+      code: async () => '0x',
+      call: async (tx, state) => {
+        if (!state) return `0x${destination.slice(2).padStart(64, '0')}`;
+        assert.equal(tx.to, undefined, 'constructor simulation precedes CREATE3 deployment');
+        assert.deepEqual(state[router], overrides[router]);
+        throw new Error(reason);
+      },
+    };
+    await assert.rejects(checkConstructor(view, spec, '0x6000', overrides), new RegExp(reason));
+  }
+});
+
 test('fresh, interrupted, upgraded, Router-only and already configured Kitchens have distinct write sets', async () => {
   const { stackPlan } = await deploy;
   const current = { implementation: target.implementation, router: target.router };
@@ -18,6 +39,11 @@ test('fresh, interrupted, upgraded, Router-only and already configured Kitchens 
   assert.deepEqual(stackPlan({ current: { ...current, implementation: addr(8) }, installed: stack, target }), ['upgrade']);
   assert.deepEqual(stackPlan({ current: { ...current, router: addr(9) }, installed: { ...stack, router: false }, target }), ['router', 'setRouter']);
   assert.deepEqual(stackPlan({ current, installed: stack, target }), []);
+  const withDispatcher = { ...target, dispatcher: addr(10) };
+  assert.deepEqual(stackPlan({ current: null, installed: {}, target: withDispatcher }),
+    ['router', 'dispatcher', 'implementation', 'kitchen', 'setRouter', 'pot']);
+  assert.deepEqual(stackPlan({ current, installed: stack, target: withDispatcher }), ['dispatcher']);
+  assert.deepEqual(stackPlan({ current, installed: { ...stack, dispatcher: true }, target: withDispatcher }), []);
 });
 
 test('contract Kitchen owners are refused for owner writes, not for verified no-ops', async () => {

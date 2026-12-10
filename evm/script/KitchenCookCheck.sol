@@ -16,6 +16,9 @@ interface IInstalledKitchen {
 
 interface IInstalledPot {
     function router() external view returns (address);
+    function setRouter(
+        address router_
+    ) external;
 }
 
 /// @notice Deploy-time check of an installed Kitchen and execution engine. It runs only as the
@@ -31,7 +34,8 @@ contract KitchenCookCheck {
         IInstalledKitchen kitchen,
         address engine,
         bytes memory program,
-        bytes32 salt
+        bytes32 salt,
+        address dispatcher
     ) payable {
         uint256 fee = kitchen.executionFee();
         address privatePot = kitchen.deployPot(address(this), salt, false);
@@ -45,9 +49,35 @@ contract KitchenCookCheck {
             _cook(privatePot, engine, program, fee),
             _cook(sharedPot, engine, program, fee)
         );
+        if (dispatcher != address(0)) {
+            _checkHandler(kitchen, privatePot, dispatcher, engine, fee);
+        }
         assembly ("memory-safe") {
             return(add(result, 32), mload(result))
         }
+    }
+
+    function _checkHandler(
+        IInstalledKitchen kitchen,
+        address pot,
+        address dispatcher,
+        address engine,
+        uint256 fee
+    ) private {
+        IInstalledPot(pot).setRouter(dispatcher);
+        bytes4 selector = bytes4(keccak256("kitchenDispatcherProbe()"));
+        // A known-answer program: write a word and return 1.
+        bytes memory program = hex"012a0107c50101d001208ae1d18905200000000031";
+        (bool registered,) = pot.call(
+            abi.encodeWithSignature(
+                "addHandler(bytes4,address,bytes,uint256,bool)", selector, engine, program, fee, false
+            )
+        );
+        require(registered, "handler registration failed");
+        uint256 beforeFee = address(kitchen).balance;
+        (bool ok, bytes memory answer) = pot.call{ value: fee }(abi.encodePacked(selector));
+        require(ok && keccak256(answer) == keccak256(abi.encode(uint256(1))), "handler answer mismatch");
+        require(address(kitchen).balance - beforeFee == fee, "handler fee mismatch");
     }
 
     function _cook(

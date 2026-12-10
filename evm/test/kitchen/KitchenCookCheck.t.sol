@@ -30,8 +30,9 @@ contract KitchenCookCheckTest is Test {
         bytes memory program,
         uint256 value
     ) private returns (address probe) {
-        bytes memory initCode =
-            abi.encodePacked(type(KitchenCookCheck).creationCode, abi.encode(kitchen, engine, program, SALT));
+        bytes memory initCode = abi.encodePacked(
+            type(KitchenCookCheck).creationCode, abi.encode(kitchen, engine, program, SALT, address(0))
+        );
         assembly {
             probe := create(value, add(initCode, 0x20), mload(initCode))
         }
