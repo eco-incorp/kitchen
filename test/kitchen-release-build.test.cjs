@@ -318,6 +318,9 @@ const releaseFixture = async (t, setup = {}) => {
           [...(tagCreated || setup.collision ? [ref(tagRef, commit)] : []),
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
+      if (args[1] === `repos/eco-incorp/kitchen/releases/tags/${pkg}-v${base}`) {
+        return JSON.stringify({ tag_name: `${pkg}-v${base}`, draft: false, prerelease: false, ...setup.baselineRelease });
+      }
       if (args[1]?.startsWith('repos/eco-incorp/kitchen/rules/branches/')) {
         if (setup.rulesFail) {
           throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: https://objects.example/x?X-Amz-Signature=fixture-secret\n' });
@@ -453,6 +456,15 @@ test('a maintenance patch is held to its protected branch tip and never takes Gi
   assert.throws(outage.publish, error => /^gh failed before any write \(exit 1, HTTP 502\); nothing was published$/.test(error.message)
     && !/Signature/.test(error.message));
   assert.deepEqual(outage.writes(), []);
+  // The baseline must be a published release, read by its exact tag before any write.
+  for (const baselineRelease of [{ draft: true }, { prerelease: true }, { tag_name: 'kitchen-evm-v1.4.0' }]) {
+    const stranded = await line({ baselineRelease });
+    assert.throws(stranded.publish, /kitchen-evm-v1\.5\.0 is not a published GitHub Release/);
+    assert.deepEqual(stranded.writes(), []);
+  }
+  // Some release must hold Latest after promotion.
+  const empty = await line({ latestTag: '' });
+  assert.throws(empty.publish, error => /Latest/.test(error.cause?.message));
   // A release from main takes Latest, and the readback must agree.
   const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
   assert.throws(main.publish, error => /Latest/.test(error.cause?.message));

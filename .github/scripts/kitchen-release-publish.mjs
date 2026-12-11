@@ -82,6 +82,11 @@ function publish(dir, notes, env, run) {
   // A patch from a maintenance line never takes GitHub Latest; a release from main is the newest line (the planner
   // refuses a main version that is not above every tag of its line), so it does. No release history is read.
   const latest = !source.line;
+  // The baseline must be a published release, not a tag stranded before promotion. One exact-tag read; no history.
+  const published = parseJson(gh('api', `${repo}/releases/tags/${pkg}-v${baseline}`), 'baseline GitHub Release');
+  if (published?.tag_name !== `${pkg}-v${baseline}` || published.draft !== false || published.prerelease !== false) {
+    throw new Error(`${pkg}-v${baseline} is not a published GitHub Release`);
+  }
   if (source.line) {
     const rules = parseJson(gh('api', `${repo}/rules/branches/${encodeURIComponent(source.branch)}`, '--paginate', '--slurp'),
       'branch rules');
@@ -239,7 +244,9 @@ function publish(dir, notes, env, run) {
 
     try {
       requireCandidateTag();
-      if ((gh('api', `${repo}/releases/latest`, '--jq', '.tag_name') === tag) !== latest) {
+      // Latest is repository-wide: any package's release may hold it, but some release must.
+      const latestTag = gh('api', `${repo}/releases/latest`, '--jq', '.tag_name');
+      if (!/^kitchen-(?:evm|svm)-v\S+$/.test(latestTag) || (latestTag === tag) !== latest) {
         throw new Error(`GitHub Latest release does not match the policy (${tag} latest: ${latest})`);
       }
       const release = parseJson(gh('api', `${repo}/releases/tags/${tag}`), 'published GitHub Release');
