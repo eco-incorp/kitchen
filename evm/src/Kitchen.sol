@@ -18,15 +18,15 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 ///      the address. Explicit constructor arguments bind Kitchen identity, owner, salt and Router.
 ///      The engine independently authenticates runtime, immutables and CREATE3 derivation.
 ///
-///      THREE KINDS, ONE BYTECODE. {deployPot} mints a Private Pot whose Router its owner moves, as
-///      every Pot was before Shared Pots. {deployPot} with `routerFixed` mints a Private Pot whose
+///      THREE KINDS, ONE BYTECODE. {deployPot} mints a Private Pot whose owner may move its Router to
+///      the Kitchen's current {router}, and to nothing else. {deployPot} with `routerFixed` mints a Private Pot whose
 ///      Router is the Kitchen's at mint, for good. {deploySharedPot} mints a Pot with no owner, which
 ///      anyone may cook, and always with a fixed Router: a Router any cooked program could rewrite
 ///      has no place on a Pot that runs everyone's programs (see {Pot}). The fixed flag is in the
 ///      CREATE3 proxy salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. Dynamic Private Pots keep owner-controlled Router storage.
+///      Pot addresses or Routers. A dynamic Private Pot adopts it only through {Pot.upgradeRouter}.
 ///      Fixed Pots keep their original Router in code and use an engine qualified for that Router.
 ///      A different current fixed-Router profile requires an explicitly selected fresh salt.
 ///
@@ -213,9 +213,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
 
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
-    ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it. A Pot
-    ///      already deployed keeps its own {Pot.router}: only a Private Pot's own owner moves it, and
-    ///      nothing moves a fixed one.
+    ///      mints Pots on anything, and this reaches Pots minted after it, and the dynamic Private Pots
+    ///      whose owners then call {Pot.upgradeRouter}. Nothing moves a fixed Pot.
     ///
     ///      Also the upgrade's call: `upgradeToAndCall(newImplementation, setRouter(router))` installs
     ///      an implementation and its Router in one transaction, which is how a proxy initialized

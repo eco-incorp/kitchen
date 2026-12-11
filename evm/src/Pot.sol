@@ -60,8 +60,9 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///      Pot code moves no prediction, but an occupied address cannot be reused for another runtime.
 ///
 ///      The Router is not an address input. Existing fixed Pots retain theirs; a new engine profile
-///      authenticates its release's fixed Router independently. Dynamic Private Routers remain
-///      owner-controlled storage. Kitchen Router changes affect future construction, not deployed Pots.
+///      authenticates its release's fixed Router independently. A dynamic Private Pot's Router lives
+///      in storage and moves only to the Kitchen's current Router ({upgradeRouter}). A Kitchen Router
+///      change reaches future construction, and a deployed dynamic Pot only when its owner adopts it.
 contract Pot {
     error NotOwner();
     error EmptyProgram();
@@ -114,10 +115,12 @@ contract Pot {
     event NoncesInvalidated(uint256 indexed word, uint256 mask);
 
     /// @notice {fallback} now delegatecalls `router`. Emitted at construction with the Router the Pot
-    ///         starts on, and on every {upgradeRouter} — so a Pot's latest one names what it runs, and its
-    ///         first names the Router it started on. A fixed Pot emits it once, at construction. The
-    ///         Kitchen emits the same event when ITS Router changes; the emitting address tells the
-    ///         two apart. A program that writes {PotStorage} directly bypasses it; see there.
+    ///         starts on, by {upgradeRouter} when it moves the Router, and by a cook that ends with the
+    ///         Router changed (see {_cook}). A fixed Pot emits it once, at construction. The Kitchen
+    ///         emits the same event when ITS Router changes; the emitting address tells the two apart.
+    ///         ADVISORY: a cook that upgrades and then moves the slot again emits for each step, and a
+    ///         program may move the slot within a cook without an event. Read {router} for the Router a
+    ///         Pot runs; the events are a history, not the state.
     event RouterSet(address indexed router);
 
     /// @notice The only external address allowed to {cook} or {upgradeRouter} (besides the Pot itself,
@@ -717,7 +720,9 @@ contract Pot {
                     returndatacopy(0x40, 0, size)
                     mstore(0, routerSelector)
                     let answered := staticcall(gas(), k, 0x1c, 4, 0, 0x20)
-                    if iszero(and(and(answered, gt(returndatasize(), 0x1f)), eq(mload(0), current))) {
+                    // Only a clean address word with code, equal to the Kitchen's answer, is accepted.
+                    let ok_ := and(and(answered, gt(returndatasize(), 0x1f)), eq(mload(0), current))
+                    if iszero(and(and(ok_, iszero(shr(160, current))), gt(extcodesize(current), 0))) {
                         mstore(0, unapproved)
                         mstore(0x20, current)
                         revert(0x1c, 0x24)

@@ -1,8 +1,8 @@
 {
   "scheme": "create3",
   "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
-  "runtimeSize": 3596,
-  "runtimeTemplateHash": "0x3446feb40afaf998faf3f5b4ab6d144c0daed7907c743913ecd519c65b0565d0",
+  "runtimeSize": 3608,
+  "runtimeTemplateHash": "0x5612c2f7bfa38553a58011e260e022470122cdd50f70b832292b604ac1b0c9b9",
   "immutableReferences": {
     "owner": [
       {
@@ -56,7 +56,7 @@
         "length": 32
       },
       {
-        "start": 3404,
+        "start": 3416,
         "length": 32
       }
     ],
@@ -74,7 +74,7 @@
         "length": 32
       },
       {
-        "start": 3299,
+        "start": 3311,
         "length": 32
       }
     ],
@@ -91,5 +91,5 @@
       }
     ]
   },
-  "profileHash": "0x79770777785185f9f199bff72c873566cbfbb00ba2fcc99877bd106059c1d969"
+  "profileHash": "0xd37c805dfba3dc08945213c3e99dd47f52cfdcf03180eb724e112d0e48b51090"
 }
