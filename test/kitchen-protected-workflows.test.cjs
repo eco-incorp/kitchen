@@ -87,3 +87,28 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     }
   });
 }
+
+// A sparse checkout must ship every local module its listed scripts import, or the job dies before its first check.
+test('sparse checkouts ship the static import closure of every listed script', () => {
+  const { readdirSync } = require('node:fs');
+  const { dirname, normalize } = require('node:path');
+  const imports = file => [...readFileSync(join(root, file), 'utf8')
+    .matchAll(/^\s*(?:import|export)\b[^'"]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s*['"](\.{1,2}\/[^'"]+)['"]/gm)]
+    .map(match => normalize(join(dirname(file), match[1] ?? match[2])));
+  let checked = 0;
+  for (const name of readdirSync(join(root, '.github/workflows'))) {
+    const { jobs } = load(readFileSync(join(root, '.github/workflows', name), 'utf8'));
+    for (const step of Object.values(jobs).flatMap(job => job.steps ?? [])) {
+      const listed = step.with?.['sparse-checkout']?.split('\n').map(line => line.trim()).filter(Boolean);
+      if (!listed) continue;
+      const pending = listed.filter(file => file.endsWith('.mjs'));
+      for (const file of pending) {
+        for (const dependency of imports(file)) {
+          assert.ok(listed.includes(dependency), `${name}: ${file} imports ${dependency}, missing from its sparse checkout`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 0);
+});

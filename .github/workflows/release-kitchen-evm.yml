@@ -104,7 +104,7 @@ jobs:
       contents: write
       packages: write
     concurrency:
-      group: kitchen-evm-release
+      group: kitchen-release
       cancel-in-progress: false
     env: *build-env
     defaults: *build-defaults

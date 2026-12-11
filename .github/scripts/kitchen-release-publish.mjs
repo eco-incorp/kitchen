@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-import { assertReleaseManifest, KITCHEN_REPO, releaseSource, sha256, validateRelease } from './release-artifacts.mjs';
+import { assertReleaseManifest, KITCHEN_REPO, protectedLine, releaseSource, sha256, validateRelease } from './release-artifacts.mjs';
 
 const packageFiles = new Map([
   ['kitchen-evm', ['abis.json', 'pot-profile.json']],
@@ -60,10 +60,20 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
 
   const localTags = new Map(git('for-each-ref', '--format=%(objectname) %(refname)', `${prefix}*`)
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
-  // GitHub "Latest" is numeric: a patch published after a higher version never takes it.
+  // GitHub "Latest" is numeric: it goes to this release only if no published stable release of the package is higher.
   const { gt } = createRequire(import.meta.url)('semver');
-  const latest = ![...localTags.keys()].map(ref => ref.slice(prefix.length))
-    .some(value => stableVersion.test(value) && gt(value, version));
+  const releasePages = parseJson(gh('api', `${repo}/releases`, '--paginate', '--slurp'), 'GitHub Releases');
+  if (!Array.isArray(releasePages) || !releasePages.every(Array.isArray)) throw new Error('Invalid GitHub Releases response');
+  const latest = !releasePages.flat().some(({ tag_name: name, draft, prerelease } = {}) => {
+    const value = typeof name === 'string' && name.startsWith(`${pkg}-v`) ? name.slice(pkg.length + 2) : '';
+    return draft === false && prerelease === false && stableVersion.test(value) && gt(value, version);
+  });
+  if (source.line) {
+    const rules = parseJson(gh('api', `${repo}/rules/branches/${source.branch}`, '--paginate', '--slurp'), 'branch rules');
+    if (!Array.isArray(rules) || !protectedLine(rules.flat())) {
+      throw new Error(`${source.branch} is not protected as a maintenance line; nothing was published`);
+    }
+  }
   if (localTags.has(tagRef)) throw new Error(`${tag} already exists locally`);
   if (localTags.get(baselineTag) !== baselineRef) throw new Error('Approved baseline ref moved');
 

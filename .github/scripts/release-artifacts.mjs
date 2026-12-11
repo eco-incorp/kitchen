@@ -30,12 +30,20 @@ export function version(value) {
   }
   return value;
 }
-// A release is cut from main, or a patch is cut from its package's maintenance line `releases/<package>/<major>.<minor>.x`.
+// A release is cut from main, or a Kitchen EVM patch from its maintenance line `releases/kitchen-evm/<major>.<minor>.x`.
 export function releaseSource(ref, pkg) {
   if (ref === "refs/heads/main") return { branch: "main" };
-  const line = /^refs\/heads\/releases\/([a-z-]+)\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/.exec(ref ?? "");
-  if (line && FILES.has(pkg) && line[1] === pkg) return { branch: ref.slice("refs/heads/".length), line: line[2] };
-  throw new Error(`Release ${pkg} only from main or releases/${pkg}/<major>.<minor>.x`);
+  const line = /^refs\/heads\/releases\/kitchen-evm\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/.exec(ref ?? "");
+  if (line && pkg === "kitchen-evm") return { branch: ref.slice("refs/heads/".length), line: line[1] };
+  throw new Error(`Release ${pkg} only from main${pkg === "kitchen-evm" ? " or releases/kitchen-evm/<major>.<minor>.x" : ""}`);
+}
+// A maintenance branch is trusted only while its rules forbid creating, deleting and force-pushing it and require a
+// pull request with at least one approval: otherwise a writer could point it at unreviewed code.
+export function protectedLine(rules) {
+  if (!Array.isArray(rules)) throw new Error("Invalid branch rules");
+  const types = new Set(rules.map((rule) => rule?.type));
+  return ["creation", "deletion", "non_fast_forward"].every((type) => types.has(type))
+    && rules.some((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
 }
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);
