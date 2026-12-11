@@ -6,7 +6,7 @@ const repo = 'eco-incorp/kitchen';
 const fail = reason => { throw new Error(`Kitchen write approval: ${reason}`); };
 const positiveId = id => Number.isSafeInteger(id) && id > 0;
 
-// Every write runs from main. Kitchen EVM release, deploy and verification writers (`--evm-line`) may also run from a
+// Every write runs from main. Kitchen EVM release, deploy, verification and fee writers (`--evm-line`) may also run from a
 // maintenance branch `releases/kitchen-evm/<M>.<m>.x`; their scripts bind the release to that line.
 export async function requireWriteApproval(environment, env = process.env, request = fetch, { evmLine = false } = {}) {
   const { GH_TOKEN: token, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: sha } = env;
@@ -52,7 +52,7 @@ export async function requireWriteApproval(environment, env = process.env, reque
   }
 }
 
-// `[--evm-line] <environment>`: the flag opts a Kitchen EVM release, deploy or verification writer into maintenance lines.
+// `[--evm-line] <environment>`: the flag opts a Kitchen EVM release, deploy, verification or fee writer into maintenance lines.
 export function approvalArguments(argv) {
   const evmLine = argv[0] === '--evm-line';
   return { environment: argv[evmLine ? 1 : 0], evmLine };

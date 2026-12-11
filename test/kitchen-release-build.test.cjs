@@ -221,10 +221,9 @@ const releaseFixture = async (t, setup = {}) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const commit = 'a'.repeat(40), baselineRef = 'b'.repeat(40), moved = 'd'.repeat(40);
   const evm = setup.evm === true;
-  const pkg = evm ? 'kitchen-evm' : 'kitchen-svm', [base, version, top] = evm ? ['1.5.0', '1.5.1', '1.6.0'] : ['1.1.0', '1.1.1', '1.2.0'];
+  const pkg = evm ? 'kitchen-evm' : 'kitchen-svm', [base, version] = evm ? ['1.5.0', '1.5.1'] : ['1.1.0', '1.1.1'];
   const tag = `${pkg}-v${version}`, name = `@eco-incorp/${pkg}`;
   const baseline = `refs/tags/${pkg}-v${base}`, tagRef = `refs/tags/${tag}`;
-  const higher = `refs/tags/${pkg}-v${top}`, higherRef = 'e'.repeat(40);
   const registry = 'https://npm.pkg.github.com';
   const identity = { package: pkg, version, commit };
   const files = [...(evm ? ['abis.json', 'pot-profile.json'] : ['kitchen.so', 'kitchen-idl.json']), 'addresses.json', 'manifest.json'];
@@ -310,29 +309,19 @@ const releaseFixture = async (t, setup = {}) => {
         return license;
       }
       if (args[0] === 'rev-parse') return commit;
-      return `${baselineRef} ${baseline}${setup.higherTag ? `\n${higherRef} ${higher}` : ''}`;
+      return `${baselineRef} ${baseline}`;
     }
     if (command === 'gh') {
       if (args[1]?.includes('/git/matching-refs/')) {
         const ref = (ref, sha) => ({ ref, object: { sha } });
-        return JSON.stringify([[ref(baseline, setup.baselineMoved || (uploaded && setup.baselineMovedAfterUpload) ? moved : baselineRef),
-          ...(setup.higherTag ? [ref(higher, higherRef)] : [])],
+        return JSON.stringify([[ref(baseline, setup.baselineMoved || (uploaded && setup.baselineMovedAfterUpload) ? moved : baselineRef)],
           [...(tagCreated || setup.collision ? [ref(tagRef, commit)] : []),
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
-      if (args[2]?.startsWith('repos/eco-incorp/kitchen/releases?')) {
-        assert.equal(args[1], '--include');
-        assert.ok(options.maxBuffer >= 64 * 1024 * 1024);
-        if (setup.releasesFail) {
+      if (args[1]?.startsWith('repos/eco-incorp/kitchen/rules/branches/')) {
+        if (setup.rulesFail) {
           throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: https://objects.example/x?X-Amz-Signature=fixture-secret\n' });
         }
-        const page = Number(new URL(args[2], 'https://api.invalid/').searchParams.get('page'));
-        const release = (name, state = {}) => ({ tag_name: name, draft: false, prerelease: false, ...state });
-        const rows = [release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])];
-        const [status, body] = (setup.releasePages ?? [['200 OK', JSON.stringify(rows)]])[page - 1] ?? ['200 OK', '[]'];
-        return `HTTP/2.0 ${status}\nContent-Type: application/json\n\n${body}`;
-      }
-      if (args[1]?.startsWith('repos/eco-incorp/kitchen/rules/branches/')) {
         assert.equal(args[1], 'repos/eco-incorp/kitchen/rules/branches/releases%2Fkitchen-evm%2F1.5.x');
         return JSON.stringify([setup.rules ?? [{ type: 'creation', ruleset_id: 2 }, { type: 'deletion', ruleset_id: 1 },
           { type: 'non_fast_forward', ruleset_id: 1 },
@@ -343,7 +332,7 @@ const releaseFixture = async (t, setup = {}) => {
       }
       if (args[1] === 'repos/eco-incorp/kitchen/releases/latest') {
         assert.ok(promoted);
-        return setup.latestTag ?? (setup.higherTag && !setup.higherState ? higher.slice(10) : tag);
+        return setup.latestTag ?? (setup.env?.GITHUB_REF?.includes('/releases/') ? `${pkg}-v1.6.0` : tag);
       }
       if (args[1] === `repos/eco-incorp/kitchen/git/ref/tags/${tag}`) {
         return setup.candidateMoved || (promoted && setup.candidateMovedAfterPromotion) ? moved : commit;
@@ -435,22 +424,19 @@ test('publisher checks opt-in, event, branch and job token before invoking child
   }
 });
 
-test('a maintenance patch is held to its protected branch tip and never becomes Latest below a published release', async t => {
+test('a maintenance patch is held to its protected branch tip and never takes GitHub Latest', async t => {
   const branch = 'releases/kitchen-evm/1.5.x';
-  const line = (setup = {}) => releaseFixture(t, { evm: true, higherTag: true, ...setup, env: { GITHUB_REF: `refs/heads/${branch}` } });
+  const line = (setup = {}) => releaseFixture(t, { evm: true, ...setup, env: { GITHUB_REF: `refs/heads/${branch}` } });
   const patch = await line();
   patch.publish();
   const edit = patch.writes().find(([, area, action]) => area === 'release' && action === 'edit');
   assert.ok(edit.includes('--latest=false'));
+  assert.ok(!patch.calls.some(call => call[2]?.startsWith('repos/eco-incorp/kitchen/releases?')), 'no release history is read');
   const heads = patch.calls.filter(call => call[2]?.includes('/git/ref/heads/')).map(call => call[2]);
   assert.deepEqual(new Set(heads), new Set([`repos/eco-incorp/kitchen/git/ref/heads/${branch}`]));
-  const review = (count, ruleset_id = 1) => ({ type: 'pull_request', ruleset_id, parameters: { required_approving_review_count: count } });
-  const [creation, deletion, force] = [['creation', 2], ['deletion', 1], ['non_fast_forward', 1]].map(([type, ruleset_id]) => ({ type, ruleset_id }));
-  for (const rules of [
-    [deletion, force, review(1)],
-    [creation, deletion, force, review(0)],
-    [creation, deletion, review(1)],
-  ]) {
+  const review = count => ({ type: 'pull_request', parameters: { required_approving_review_count: count } });
+  const [creation, deletion, force] = ['creation', 'deletion', 'non_fast_forward'].map(type => ({ type }));
+  for (const rules of [[deletion, force, review(1)], [creation, deletion, force, review(0)], [creation, deletion, review(1)]]) {
     const unprotected = await line({ rules });
     assert.throws(unprotected.publish, /not protected as a maintenance line/);
     assert.deepEqual(unprotected.writes(), []);
@@ -463,40 +449,12 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
     const fixture = await line(setup);
     assert.throws(fixture.publish, problem);
   }
-  // A higher tag with only a draft or prerelease GitHub Release does not hold Latest.
-  for (const higherState of [{ draft: true }, { prerelease: true }]) {
-    const fixture = await line({ higherState });
-    fixture.publish();
-    assert.ok(fixture.writes().find(([, area, action]) => area === 'release' && action === 'edit').includes('--latest=true'));
-  }
-  const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
-  const outage = await line({ releasesFail: true });
+  const outage = await line({ rulesFail: true });
   assert.throws(outage.publish, error => /^gh failed before any write \(exit 1, HTTP 502\); nothing was published$/.test(error.message)
     && !/Signature/.test(error.message));
   assert.deepEqual(outage.writes(), []);
-  // Every page must be HTTP 200 with a JSON array, rows must be well formed, and the listing must hold the baseline:
-  // otherwise a missing higher release would let this patch take Latest.
-  const published = (tag, state = {}) => ({ tag_name: tag, draft: false, prerelease: false, ...state });
-  const full = JSON.stringify([published('kitchen-evm-v1.5.0'), ...Array.from({ length: 99 }, (_, i) => published(`kitchen-evm-v1.4.${i}`))]);
-  for (const [releasePages, problem] of [
-    [[['204 No Content', '']], /Invalid GitHub Releases page 1/],
-    [[['200 OK', full], ['204 No Content', '']], /Invalid GitHub Releases page 2/],
-    [[['200 OK', '{}']], /Invalid GitHub Releases page 1/],
-    [[['200 OK', full], ['200 OK', '{"message":"rate limited"}']], /Invalid GitHub Releases page 2/],
-    [[['200 OK', JSON.stringify([{ ...published('kitchen-evm-v1.5.0'), draft: 'false' }])]], /Invalid GitHub Release listing/],
-    [[['200 OK', JSON.stringify([{ tag_name: 'kitchen-evm-v1.5.0', draft: false }])]], /Invalid GitHub Release listing/],
-    [[['200 OK', '[]']], /lacks the published baseline/],
-    [[['200 OK', JSON.stringify([published('kitchen-evm-v1.5.0', { draft: true })])]], /lacks the published baseline/],
-  ]) {
-    const broken = await line({ releasePages });
-    assert.throws(broken.publish, problem);
-    assert.deepEqual(broken.writes(), []);
-  }
-  // A full first page continues to the next one, where a higher release keeps this patch from Latest.
-  const paged = await line({ higherTag: false, releasePages: [['200 OK', full], ['200 OK', JSON.stringify([published('kitchen-evm-v1.6.0')])]],
-    latestTag: 'kitchen-evm-v1.6.0' });
-  paged.publish();
-  assert.ok(paged.writes().find(([, area, action]) => area === 'release' && action === 'edit').includes('--latest=false'));
+  // A release from main takes Latest, and the readback must agree.
+  const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
   assert.throws(main.publish, error => /Latest/.test(error.cause?.message));
 });
 

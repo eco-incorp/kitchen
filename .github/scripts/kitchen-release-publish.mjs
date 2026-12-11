@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -80,32 +79,9 @@ function publish(dir, notes, env, run) {
 
   const localTags = new Map(git('for-each-ref', '--format=%(objectname) %(refname)', `${prefix}*`)
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
-  // GitHub "Latest" is numeric: it goes to this release only if no published stable release of the package is higher.
-  const { gt } = createRequire(import.meta.url)('semver');
-  // Read every page explicitly: each must be HTTP 200 with a JSON array, so an empty, 204 or malformed page fails closed
-  // instead of reading as "no higher release". A page shorter than the page size is the last.
-  const releases = [];
-  for (let page = 1; ; page++) {
-    if (page > 100) throw new Error('GitHub Releases listing exceeds 100 pages');
-    const response = gh('api', '--include', `${repo}/releases?per_page=100&page=${page}`);
-    const split = /\r?\n\r?\n/.exec(response);
-    const status = /^HTTP\/\S+ (\d{3})/.exec(response)?.[1];
-    const rows = split ? parseJson(response.slice(split.index + split[0].length), 'GitHub Releases page') : undefined;
-    if (status !== '200' || !Array.isArray(rows)) throw new Error(`Invalid GitHub Releases page ${page}`);
-    releases.push(...rows.map(({ tag_name, draft, prerelease } = {}) => ({ tag_name, draft, prerelease })));
-    if (rows.length < 100) break;
-  }
-  if (releases.some(row => typeof row?.tag_name !== 'string' || typeof row.draft !== 'boolean' || typeof row.prerelease !== 'boolean')) {
-    throw new Error('Invalid GitHub Release listing');
-  }
-  // The baseline is a published release; a listing without it is incomplete, not proof that nothing is higher.
-  if (!releases.some(row => row.tag_name === `${pkg}-v${baseline}` && !row.draft && !row.prerelease)) {
-    throw new Error(`GitHub Releases listing lacks the published baseline ${pkg}-v${baseline}`);
-  }
-  const latest = !releases.some(({ tag_name: name, draft, prerelease } = {}) => {
-    const value = typeof name === 'string' && name.startsWith(`${pkg}-v`) ? name.slice(pkg.length + 2) : '';
-    return draft === false && prerelease === false && stableVersion.test(value) && gt(value, version);
-  });
+  // A patch from a maintenance line never takes GitHub Latest; a release from main is the newest line (the planner
+  // refuses a main version that is not above every tag of its line), so it does. No release history is read.
+  const latest = !source.line;
   if (source.line) {
     const rules = parseJson(gh('api', `${repo}/rules/branches/${encodeURIComponent(source.branch)}`, '--paginate', '--slurp'),
       'branch rules');
@@ -264,7 +240,7 @@ function publish(dir, notes, env, run) {
     try {
       requireCandidateTag();
       if ((gh('api', `${repo}/releases/latest`, '--jq', '.tag_name') === tag) !== latest) {
-        throw new Error(`GitHub Latest release does not match the numeric policy (${tag} latest: ${latest})`);
+        throw new Error(`GitHub Latest release does not match the policy (${tag} latest: ${latest})`);
       }
       const release = parseJson(gh('api', `${repo}/releases/tags/${tag}`), 'published GitHub Release');
       if (!Number.isSafeInteger(release?.id) || release.id <= 0 || release.tag_name !== tag
