@@ -2,6 +2,8 @@
 // Copyright (c) 2025-2026 Eco, Inc. Licensed under the Eco, Inc. Proprietary License 1.1; see LICENSE.md.
 pragma solidity ^0.8.19;
 
+import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
+
 /// @dev Minimal view of the hosting {Pot}. The Dispatcher always executes as a delegatecall in the
 ///      Pot's context, so `IDispatchingPot(address(this))` is the Pot.
 interface IDispatchingPot {
@@ -38,9 +40,10 @@ interface IDispatchingPot {
 ///      calldata and value, and each call that runs costs the Pot one execution fee. A handler that
 ///      must only answer certain callers checks the caller in its own program.
 ///
-///      The venue Router is per Pot: the Kitchen's Router when the Pot was minted, and afterwards
-///      whatever the Pot's own {Pot.setRouter} names. The Dispatcher's own functions
-///      ({addHandler}, {handler}) are answered before the Router,
+///      The venue Router is per Pot: the Kitchen's Router when the Pot was minted, and afterwards the
+///      Kitchen's Router whenever the Pot's owner calls {upgradeRouter}. Nothing else selects it, so
+///      a Pot's owner cannot run a Router the Kitchen has not approved. The Dispatcher's own
+///      functions ({addHandler}, {handler}, {upgradeRouter}) are answered before the Router,
 ///      like the Pot's own functions are answered before the Dispatcher.
 contract Dispatcher {
     // =============================================================================
@@ -50,14 +53,14 @@ contract Dispatcher {
     /// @notice Neither the Pot, the Router nor a handler answers this selector. The same error as
     ///         `Router.UnknownSelector`, so it reads the same from both.
     error UnknownSelector(bytes4 selector);
-    /// @notice A handler was reached while one of the Pot's swaps or flashes was in
+    /// @notice A handler or {upgradeRouter} was reached while one of the Pot's swaps or flashes was in
     ///         flight: something the leg called, called the Pot back.
     error SwapInFlight();
-    /// @notice {addHandler} from anything but the Pot's owner or the Pot itself.
+    /// @notice {addHandler} or {upgradeRouter} from anything but the Pot's owner or the Pot itself.
     error NotOwner();
-    /// @notice {addHandler} on a Shared Pot.
+    /// @notice {addHandler} or {upgradeRouter} on a Shared Pot.
     error SharedPot();
-    /// @notice {addHandler} on a Private Pot whose Router is fixed.
+    /// @notice {addHandler} or {upgradeRouter} on a Private Pot whose Router is fixed.
     error RouterFixed();
     /// @notice {addHandler} without `upsert` for a selector that already has a handler.
     error HandlerExists(bytes4 selector);
@@ -72,6 +75,12 @@ contract Dispatcher {
     /// @notice {addHandler} for a selector the Router declares. The Router answers it first, so a
     ///         handler for it could only run on a revert the Router passes up from a callee.
     error RouterSelector(bytes4 selector);
+    /// @notice The Kitchen's Router has no code: a delegatecall to it would succeed having run
+    ///         nothing, so every call would answer as an empty success.
+    error RouterHasNoCode();
+    /// @notice The Kitchen's Router did not return the exact decline for an unknown selector, so
+    ///         no handler could ever be told apart from it.
+    error RouterMissingDecline();
     /// @notice The Pot has no venue Router: it was not minted bound to this Dispatcher.
     error VenueRouterUnset();
     /// @notice A registration named one of the Dispatcher's own selectors.
@@ -87,6 +96,9 @@ contract Dispatcher {
     event HandlerReplaced(bytes4 indexed selector, address indexed engine, address code, uint256 feeCap);
     /// @notice `selector` no longer has a handler.
     event HandlerCleared(bytes4 indexed selector);
+    /// @notice {upgradeRouter} moved the Pot to venue Router `router`. Emitted by the Pot, whose code
+    ///         runs this; the same event as {Pot.RouterSet}.
+    event RouterSet(address indexed router);
 
     // =============================================================================
     // Constants and storage
@@ -121,11 +133,22 @@ contract Dispatcher {
 
     /// @dev The Pot's venue Router, in the Pot's storage under ERC-7201 namespace
     ///      `sauce.storage.VenueRouter`, a whole word of its own. The Pot's constructor writes it at
-    ///      mint and {Pot.setRouter} rewrites it; nothing here writes it. `Pot` declares the same
+    ///      mint and {upgradeRouter} rewrites it; nothing else here writes it. `Pot` declares the same
     ///      constant.
     // keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 internal constant VENUE_ROUTER_LOCATION =
         0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
+
+    // =============================================================================
+    // Router upgrades
+    // =============================================================================
+
+    /// @notice Move this Pot's venue Router to the Kitchen's current one. The Pot's owner, or the Pot
+    ///         itself, on a dynamic Private Pot only, and never while a swap or flash leg is in
+    ///         flight. Follows whatever the Kitchen names when it runs.
+    function upgradeRouter() external {
+        _upgradeRouter();
+    }
 
     // =============================================================================
     // Registration
@@ -169,7 +192,10 @@ contract Dispatcher {
             return address(0);
         }
 
-        if (selector == Dispatcher.addHandler.selector || selector == Dispatcher.handler.selector) {
+        if (
+            selector == Dispatcher.addHandler.selector || selector == Dispatcher.handler.selector
+                || selector == bytes4(keccak256("upgradeRouter()"))
+        ) {
             revert DispatcherSelector(selector);
         }
         if (engine.code.length == 0) {
@@ -253,7 +279,7 @@ contract Dispatcher {
             revert UnknownSelector(selector);
         }
         // Registration checked this against the venue Router of its day, but a handler survives
-        // a venue change. Behind this Router, a selector it declares can only arrive here as a
+        // {upgradeRouter}. Behind this Router, a selector it declares can only arrive here as a
         // callee's revert the Router passed up: that revert is the answer.
         if (_routerDeclares(router, selector)) {
             revert UnknownSelector(selector);
@@ -315,6 +341,31 @@ contract Dispatcher {
     // =============================================================================
     // Internals
     // =============================================================================
+
+    /// @dev {upgradeRouter}'s body. Every check runs before the no-op test, so an unchanged venue
+    ///      answers the same refusals a changed one would.
+    function _upgradeRouter() private {
+        _requireOwnerOnOpenPot();
+        _requireNoSwapInFlight();
+        // Only a Pot minted on this Dispatcher has a venue to move. A Pot of an earlier generation
+        // that names this contract as its Router stays unset: it does not adopt a venue here.
+        address previous = _venueRouter();
+        address current = IKitchenDeployer(IDispatchingPot(address(this)).kitchen()).router();
+        if (current.code.length == 0) {
+            revert RouterHasNoCode();
+        }
+        if (_routerDeclares(current, 0xffffffff)) {
+            revert RouterMissingDecline();
+        }
+        if (current == previous) {
+            return;
+        }
+        bytes32 slot = VENUE_ROUTER_LOCATION;
+        assembly ("memory-safe") {
+            sstore(slot, current)
+        }
+        emit RouterSet(current);
+    }
 
     /// @dev The Pot's venue Router, read once per call frame; refuses an unset one, which would
     ///      otherwise delegatecall the zero address and answer every call with an empty success.

@@ -27,8 +27,8 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 ///      salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. A dynamic Private Pot's venue moves only when its owner
-///      calls {Pot.setRouter}. Fixed Pots keep their
+///      Pot addresses or Routers. A dynamic Private Pot adopts it only when its owner calls
+///      {Pot.upgradeRouter}; no owner can name a Router of their own. Fixed Pots keep their
 ///      original Router in code. A different current fixed-Router profile requires an explicitly
 ///      selected fresh salt.
 ///
@@ -165,7 +165,7 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
 
     /// @notice Deploy a dynamic Private Pot for `owner` at the given salt, or return a matching
     ///         deployed Pot. It runs {dispatcher}, on the Kitchen's {router} as its venue, and its
-    ///         owner moves that venue with {Pot.setRouter}.
+    ///         owner moves that venue only to a later Kitchen {router}, with {Pot.upgradeRouter}.
     /// @dev Reverts for an incompatible occupant or an exhausted CREATE3 identity.
     function deployPot(
         address owner,
@@ -230,7 +230,7 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
     ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it, and the
-    ///      dynamic Private Pots whose owners then move to it with {Pot.setRouter}. Nothing moves a fixed
+    ///      dynamic Private Pots whose owners then call {Pot.upgradeRouter}. Nothing moves a fixed
     ///      one. Refuses a Router that does not decline an unknown selector exactly
     ///      ({Pot.RouterMissingDecline}): every dynamic Private Pot is minted on it, and its
     ///      {Dispatcher} requires that decline.

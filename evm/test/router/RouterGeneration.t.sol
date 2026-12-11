@@ -32,7 +32,7 @@ contract RouterGenerationTest is Test {
     bytes32 internal constant GENERATION_3_RUNTIME_KECCAK =
         0x0102f36ae22c6e12599edeb7e8fb225382036e0690fad525a6e203fdde96b996;
     /// @dev How many selectors a Pot answers natively: the eleven functions in {Pot}'s ABI.
-    uint256 internal constant POT_SELECTORS = 12;
+    uint256 internal constant POT_SELECTORS = 13;
 
     // =========================================================================
     //  The occupied generations hold Routers this tree no longer builds
@@ -235,7 +235,7 @@ contract RouterGenerationTest is Test {
     ///         function sharing one would be unreachable — and a pool callback sharing one would send
     ///         the pool to a Pot getter instead. No generation-4 selector collides with any of them.
     function test_noGeneration4SelectorIsShadowedByThePot() public pure {
-        bytes4[13] memory shadowed = _shadowedSelectors();
+        bytes4[14] memory shadowed = _shadowedSelectors();
         bytes4[17] memory routed = [
             Dispatcher.addHandler.selector,
             Dispatcher.handler.selector,
@@ -285,9 +285,12 @@ contract RouterGenerationTest is Test {
         // The native mutators, which answer no word: each is refused by the Pot's own gate, which
         // the fallback (delegatecalling a Router that reverts with its own error) would not answer
         // with. `eval` is reachable only from the engine of a cook in flight, and there is none.
+        // `upgradeRouter` reaches the Dispatcher by the Pot's own hand, not the fallback's.
         vm.startPrank(makeAddr("stranger"));
-        vm.expectRevert(Pot.NotOwner.selector);
+        vm.expectRevert(Pot.RouterUpgradeOnly.selector);
         pot.setRouter(address(this));
+        vm.expectRevert(Pot.NotOwner.selector);
+        pot.upgradeRouter();
         vm.expectRevert(Pot.NotInFlightEngine.selector);
         pot.eval("");
         vm.expectRevert(Pot.NotOwner.selector);
@@ -304,7 +307,7 @@ contract RouterGenerationTest is Test {
     ///         emits each selector it dispatches as a PUSH4 immediate in the runtime.
     function test_everySelectorThePotDispatchesIsShadowed() public {
         Pot pot = PotFixture.deploy(address(this), address(new MockRefusingRouter()));
-        bytes4[13] memory shadowed = _shadowedSelectors();
+        bytes4[14] memory shadowed = _shadowedSelectors();
         bytes4[] memory dispatched = _dispatchedSelectors(address(pot));
 
         // Asserts the scan found the dispatcher rather than nothing: a scan that walked past it
@@ -326,7 +329,7 @@ contract RouterGenerationTest is Test {
 
     /// @dev Every selector a Pot answers before its fallback, so a Router function sharing one would
     ///      be unreachable. Both gates above read this one list.
-    function _shadowedSelectors() internal pure returns (bytes4[13] memory shadowed) {
+    function _shadowedSelectors() internal pure returns (bytes4[14] memory shadowed) {
         shadowed = [
             Pot.cook.selector,
             Pot.cookSigned.selector,
@@ -336,6 +339,7 @@ contract RouterGenerationTest is Test {
             bytes4(keccak256("gateSalt()")),
             Pot.router.selector,
             Pot.setRouter.selector,
+            bytes4(keccak256("upgradeRouter()")),
             bytes4(keccak256("dispatcher()")),
             bytes4(keccak256("userSalt()")),
             bytes4(keccak256("kitchen()")),
@@ -387,11 +391,12 @@ contract RouterGenerationTest is Test {
     function _notDispatched(
         bytes4 constant_
     ) internal pure returns (bool) {
-        bytes4[17] memory others = [
+        bytes4[18] memory others = [
             Pot.NotOwner.selector,
             Pot.EmptyProgram.selector,
             Pot.EngineHasNoCode.selector,
-            Pot.RouterHasNoCode.selector,
+            Pot.RouterUpgradeOnly.selector,
+            Pot.UnapprovedRouter.selector,
             Pot.RouterMissingDecline.selector,
             bytes4(0xc2a825f5), // UnknownSelector(bytes4), the decline the guard compares
             bytes4(0xffffffff), // the probe selector
