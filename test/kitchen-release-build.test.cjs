@@ -46,6 +46,8 @@ test('planning uses the approved reachable package baseline and never changes re
     GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
   };
+  // Actions sets these for the test run itself; planning applies main's rules only when GITHUB_REF is unset.
+  for (const key of ['GITHUB_REF', 'GITHUB_SHA']) delete env[key];
   const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
   git('init', '-q');
   const tree = git('write-tree');
