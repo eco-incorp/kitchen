@@ -34,6 +34,13 @@ test("canonical profile hash binds code and every immutable, independent of JSON
   const overlap = structuredClone(p);
   overlap.immutableReferences.owner = overlap.immutableReferences.kitchen;
   assert.throws(() => api.profileHash(overlap), /overlapping/);
+  // A Dispatcher release adds one immutable; it is bound like the others, and older profiles keep their hash.
+  const extended = { ...structuredClone(p), runtimeSize: 300 };
+  extended.immutableReferences.dispatcher = [{ start: 7 * 33 + 1, length: 32 }];
+  const extendedHash = api.profileHash(extended);
+  assert.notEqual(extendedHash, api.profileHash({ ...p, runtimeSize: 300 }));
+  extended.immutableReferences.dispatcher[0].start += 1;
+  assert.notEqual(api.profileHash(extended), extendedHash);
 });
 
 test("Pot profile hashing gives cast only the tool path and hides child failures", async t => {

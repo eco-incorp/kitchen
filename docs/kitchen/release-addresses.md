@@ -5,16 +5,28 @@ Versions select artifacts. Identical immutable creation bytes reuse a content-de
 | Component | Address input |
 | --- | --- |
 | EVM Router | keccak256 of released Router creation bytecode |
-| EVM Kitchen implementation | keccak256 of initcode, as used after Kitchen 1.0.0 |
+| EVM Kitchen implementation | keccak256 of initcode, as used after Kitchen 1.0.0; includes the Dispatcher address when the release has one |
+| EVM Dispatcher | keccak256 of released Dispatcher creation bytecode |
 | EVM Kitchen proxy | Fixed Kitchen generation; upgrades preserve its address and state |
 | EVM Pot | CREATE3 under Kitchen: owner, user salt and fixed kind, fixed proxy hash and proxy nonce one |
 | Solana Kitchen | Fixed program ID; upgrades preserve its fee and Pot PDAs |
 
-CreateX content salts encode the deployer (20 bytes), a chain-independent guard (1 byte), a zero content marker (1 byte), and the first 10 bytes of keccak256(initcode). The factory and deployer remain address inputs. `addresses.json` carries full hashes and salts. Deployment refuses a different runtime at an occupied address. Current Router and Kitchen constructors take no arguments.
+CreateX content salts encode the deployer (20 bytes), a chain-independent guard (1 byte), a zero content marker (1 byte), and the first 10 bytes of keccak256(initcode). The factory and deployer remain address inputs. `addresses.json` carries full hashes and salts. Deployment refuses a different runtime at an occupied address. The Router and Dispatcher constructors take no arguments; a Dispatcher release's Kitchen implementation takes the Dispatcher address.
 
-Kitchen, not external CreateX, deploys the Pot's fixed proxy. The Pot constructor takes Kitchen, owner, salt, fixed kind and Router explicitly. `potInitCodeHash` is introspection, not CREATE3 prediction. A code or profile change cannot move the same numerical prediction or replace an occupied Pot. A fresh profile needs an explicitly chosen fresh salt; see [compatibility](compatibility.md).
+Kitchen, not external CreateX, deploys the Pot's fixed proxy. The Pot constructor takes Kitchen, owner, salt, fixed kind, Router and Dispatcher explicitly. `potInitCodeHash` is introspection, not CREATE3 prediction. A code or profile change cannot move the same numerical prediction or replace an occupied Pot. A fresh profile needs an explicitly chosen fresh salt; see [compatibility](compatibility.md).
 
 `routerAddressing: content` identifies the content scheme. Historical releases without this marker use the published generation salt. The first content-addressed release uses a new address even when it has unchanged bytes. Historical assets and deployed contracts are not rewritten.
+
+Dispatcher-enabled releases publish `contracts.dispatcher` in `addresses.json`. The Dispatcher
+constructor takes no arguments, so its content salt hashes its creation bytecode alone and does not
+depend on the Router. The Kitchen implementation constructor takes the Dispatcher address: its
+initcode is the Kitchen creation bytecode followed by the ABI-encoded Dispatcher address, so a new
+Dispatcher moves the implementation, while a Router-only change moves neither. Deploy or verify the
+Dispatcher before the Kitchen implementation; the Router is independent of both. Deploy preflight
+and apply reuse an exact runtime match and refuse a mismatch. The deployment record carries the
+Dispatcher for explorer verification, and explorer verification checks the implementation creation
+input binds the released Dispatcher. New dynamic Private Pots bind the Dispatcher at mint; fixed and
+Shared Pots keep the fixed-Router compatibility anchor.
 
 ## Kitchen explorer verification
 

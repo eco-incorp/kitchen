@@ -15,21 +15,22 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 /// @notice Factory / entry point that deterministically deploys {Pot} proxies: Private Pots, each
 ///         run by its owner, and Shared Pots, which anyone may cook.
 /// @dev A fixed CREATE2 proxy under this Kitchen CREATE-deploys each Pot at proxy nonce one.
-///      Owner, user salt and fixed flag select the proxy salt; Pot code and Router do not select
-///      the address. Explicit constructor arguments bind Kitchen identity, owner, salt and Router.
-///      The engine independently authenticates runtime, immutables and CREATE3 derivation.
+///      Owner, user salt and fixed flag select the proxy salt; Pot code, Router and Dispatcher do
+///      not select the address. Explicit constructor arguments bind Kitchen identity, owner, salt,
+///      Router and {dispatcher}. The engine independently authenticates the CREATE3 derivation.
 ///
-///      THREE KINDS, ONE BYTECODE. {deployPot} mints a Private Pot whose Router its owner moves, as
-///      every Pot was before Shared Pots. {deployPot} with `routerFixed` mints a Private Pot whose
-///      Router is the Kitchen's at mint, for good. {deploySharedPot} mints a Pot with no owner, which
-///      anyone may cook, and always with a fixed Router: a Router any cooked program could rewrite
-///      has no place on a Pot that runs everyone's programs (see {Pot}). The fixed flag is in the
-///      CREATE3 proxy salt, so the three never share an address, and minting one cannot occupy another's.
+///      THREE KINDS, ONE BYTECODE. {deployPot} mints a dynamic Private Pot: it runs this
+///      implementation's {dispatcher}, which forwards to the Pot's venue Router, starting on the
+///      Kitchen's {router}. {deployPot} with `routerFixed` mints a Private Pot whose Router is the
+///      Kitchen's at mint, for good. {deploySharedPot} mints a Pot with no owner, which anyone may
+///      cook, and always with a fixed Router (see {Pot}). The fixed flag is in the CREATE3 proxy
+///      salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. Dynamic Private Pots keep owner-controlled Router storage.
-///      Fixed Pots keep their original Router in code and use an engine qualified for that Router.
-///      A different current fixed-Router profile requires an explicitly selected fresh salt.
+///      Pot addresses or Routers. A dynamic Private Pot's venue moves only when its owner
+///      calls {Pot.setRouter}. Fixed Pots keep their
+///      original Router in code. A different current fixed-Router profile requires an explicitly
+///      selected fresh salt.
 ///
 ///      The Kitchen also owns the flat execution fee: {Pot.cook} reads {executionFee} and remits it
 ///      here. The owner controls the fee, the Router and UUPS upgrades; initialization requires a nonzero fee.
@@ -102,16 +103,30 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Thrown by {setRouter} for an address with no code. A Pot started on one would answer
     ///         every swap self-call and pool callback with a silent, empty success.
     error RouterHasNoCode();
+    /// @notice Thrown at construction for a Dispatcher with no code: every dynamic Private Pot
+    ///         minted would delegatecall it and answer every call with an empty success.
+    error DispatcherHasNoCode();
 
     event PotDeployed(address indexed owner, bytes32 indexed salt, address pot);
     event ExecutionFeeSet(uint256 fee);
     event RouterSet(address indexed router);
     event ExecutionFeesWithdrawn(address indexed recipient, uint256 amount);
 
-    /// @dev No Router and no other argument: this implementation's bytecode is a function of the Pot
-    ///      creation code and its own address, and of nothing a Router rollout changes.
-    constructor() {
+    /// @notice The {Dispatcher} every dynamic Private Pot this implementation mints is bound to.
+    ///         Fixed in this implementation's code: a new Dispatcher takes a new implementation.
+    address public immutable dispatcher;
+
+    /// @dev No Router: this implementation's bytecode is a function of the Pot creation code, its
+    ///      own address and its Dispatcher, and of nothing a Router rollout changes. The Dispatcher
+    ///      takes no Router either, so a Router rollout moves neither.
+    constructor(
+        address dispatcher_
+    ) {
+        if (dispatcher_.code.length == 0) {
+            revert DispatcherHasNoCode();
+        }
         _disableInitializers();
+        dispatcher = dispatcher_;
         potInitCodeHash = keccak256(type(Pot).creationCode);
     }
 
@@ -148,9 +163,9 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Accept the execution fee remitted by Pots.
     receive() external payable { }
 
-    /// @notice Deploy a Private Pot for `owner` at the given salt, or return a matching deployed Pot.
-    ///         Its Router starts as the Kitchen's {router}, and its owner moves it with
-    ///         {Pot.setRouter}.
+    /// @notice Deploy a dynamic Private Pot for `owner` at the given salt, or return a matching
+    ///         deployed Pot. It runs {dispatcher}, on the Kitchen's {router} as its venue, and its
+    ///         owner moves that venue with {Pot.setRouter}.
     /// @dev Reverts for an incompatible occupant or an exhausted CREATE3 identity.
     function deployPot(
         address owner,
@@ -214,9 +229,11 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
 
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
-    ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it. A Pot
-    ///      already deployed keeps its own {Pot.router}: only a Private Pot's own owner moves it, and
-    ///      nothing moves a fixed one.
+    ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it, and the
+    ///      dynamic Private Pots whose owners then move to it with {Pot.setRouter}. Nothing moves a fixed
+    ///      one. Refuses a Router that does not decline an unknown selector exactly
+    ///      ({Pot.RouterMissingDecline}): every dynamic Private Pot is minted on it, and its
+    ///      {Dispatcher} requires that decline.
     ///
     ///      Also the upgrade's call: `upgradeToAndCall(newImplementation, setRouter(router))` installs
     ///      an implementation and its Router in one transaction, which is how a proxy initialized
@@ -226,6 +243,11 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     ) external onlyOwner {
         if (newRouter.code.length == 0) {
             revert RouterHasNoCode();
+        }
+        // Every dynamic Private Pot is minted on this Router, and its Dispatcher needs the exact decline.
+        (bool answered, bytes memory answer) = newRouter.staticcall(hex"ffffffff");
+        if (answered || keccak256(answer) != keccak256(abi.encodeWithSelector(0xc2a825f5, bytes4(0xffffffff)))) {
+            revert Pot.RouterMissingDecline();
         }
         _kitchenStorage().router = newRouter;
         emit RouterSet(newRouter);
@@ -311,7 +333,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
                 revert Pot.RouterUnset();
             }
             bytes memory initcode = abi.encodePacked(
-                type(Pot).creationCode, abi.encode(address(this), owner, salt, routerFixed, _kitchenStorage().router)
+                type(Pot).creationCode,
+                abi.encode(address(this), owner, salt, routerFixed, _kitchenStorage().router, dispatcher)
             );
             Create2.deploy(0, _salt(owner, salt, routerFixed), hex"67363d3d37363d34f03d5260086018f3");
             (bool success,) = potProxy.call(initcode);
@@ -320,7 +343,15 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
             }
             emit PotDeployed(owner, salt, pot);
         }
-        if (!PotProfile.matches(pot, address(this), owner, salt, routerFixed, _kitchenStorage().router)) {
+        if (!PotProfile.matches(
+                pot,
+                address(this),
+                owner,
+                salt,
+                routerFixed,
+                _kitchenStorage().router,
+                routerFixed ? address(0) : dispatcher
+            )) {
             revert OccupiedPotMismatch();
         }
     }

@@ -45,6 +45,12 @@ const COUNTERPART = {
     elfLength: positive, authority: v => v === null || solanaKey(v) },
 };
 
+const profileHash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/.test(value);
+const HANDLER_ROUND_TRIP = {
+  status: value => value === 'passed' || value === 'skipped',
+  kitchenProfileHash: profileHash, engineProfileHash: profileHash,
+};
+
 function shaped(value, shape, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} is not an object`);
   const keys = Object.keys(shape);
@@ -64,7 +70,10 @@ function trackedTarget(target) {
 }
 
 function canonicalReceipt(value) {
-  if (!value || typeof value !== 'object' || Object.keys(value).join() !== 'schema,status,target,kitchen,counterpart,cooks') {
+  const fields = 'schema,status,target,kitchen,counterpart,cooks';
+  const hasHandler = value && Object.hasOwn(value, 'handlerRoundTrip');
+  if (!value || typeof value !== 'object' ||
+      Object.keys(value).join() !== (hasHandler ? `${fields},handlerRoundTrip` : fields)) {
     fail('fields');
   }
   if (value.schema !== RECEIPT_SCHEMA) fail('unsupported schema');
@@ -73,9 +82,17 @@ function canonicalReceipt(value) {
   if (Object.keys(value.target).join() !== 'family,name,identity') fail('target fields');
   const cooks = COOKS[target.family];
   if (!Array.isArray(value.cooks) || value.cooks.join() !== cooks.join()) fail('cooks');
+  let handlerRoundTrip;
+  if (hasHandler) {
+    if (target.family !== 'evm') fail('handler round trip is EVM-only');
+    handlerRoundTrip = shaped(value.handlerRoundTrip, HANDLER_ROUND_TRIP, 'handlerRoundTrip');
+    const { status, kitchenProfileHash, engineProfileHash } = handlerRoundTrip;
+    if ((status === 'passed') !== (kitchenProfileHash === engineProfileHash)) fail('handler round trip profile mismatch');
+  }
   return { schema: RECEIPT_SCHEMA, status: 'installed-pair', target,
     kitchen: shaped(value.kitchen, KITCHEN[target.family], 'kitchen'),
-    counterpart: shaped(value.counterpart, COUNTERPART[target.family], 'counterpart'), cooks: [...cooks] };
+    counterpart: shaped(value.counterpart, COUNTERPART[target.family], 'counterpart'), cooks: [...cooks],
+    ...(handlerRoundTrip ? { handlerRoundTrip } : {}) };
 }
 
 // The name carries the versions and target for people and a digest of the canonical bytes for identity, so two
@@ -102,10 +119,11 @@ function requireReceiptBranch(branch, receipt) {
 
 // Only a confirmed installed-pair check produces a receipt. A rehearsal, or an unpaired bootstrap,
 // repair or record recovery, has none, and nothing here records a fee, plan, block or slot.
-export function installedPairReceipt(target, kitchen, result) {
+export function installedPairReceipt(target, kitchen, result, handlerProbe) {
   if (result?.status !== 'installed-pair' || !result.counterpart) fail('only a confirmed installed pair has a receipt');
   const receipt = canonicalReceipt({ schema: RECEIPT_SCHEMA, status: 'installed-pair', target, kitchen,
-    counterpart: result.counterpart, cooks: COOKS[target?.family] });
+    counterpart: result.counterpart, cooks: COOKS[target?.family],
+    ...(handlerProbe ? { handlerRoundTrip: { ...handlerProbe, status: handlerProbe.status === 'required' ? 'passed' : handlerProbe.status } } : {}) });
   const bytes = encode(receipt);
   return { name: receiptName(receipt, bytes), bytes, receipt };
 }

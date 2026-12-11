@@ -1,5 +1,66 @@
 # kitchen-evm v1 stability declaration
 
+## Pending v1 exception: Pots bound to the Kitchen's Dispatcher
+
+Dynamic Private Pots minted by an implementation built from this tree run the Kitchen's
+`Dispatcher`. This breaks the Pot ABI and behavior of new Pots, and needs explicit approval before
+release. It covers exactly these changes:
+
+- **Every new dynamic Private Pot runs the Kitchen's `Dispatcher`,** bound at mint in code and
+  named by the new `dispatcher()`. `router()` names the Router the Pot swaps through: on a dynamic
+  Pot its venue Router, the Kitchen's Router at mint, kept under the ERC-7201 namespace
+  `sauce.storage.VenueRouter`; on Fixed Private and Shared Pots the Kitchen's Router, bound
+  directly as before. `dispatcher()` is zero on a fixed Pot.
+- **`setRouter(address)` moves the venue.** On a new dynamic Private Pot the owner or the Pot
+  itself moves the venue Router; an address with no code is refused (`RouterHasNoCode()`). Fixed
+  and Shared Pots refuse it (`RouterFixed()`). The Dispatcher never moves.
+- **A Router without the exact decline** (`UnknownSelector(0xffffffff)` for the bare probe) cannot
+  be a dynamic Pot's venue at mint: `Kitchen.setRouter` refuses it (`RouterMissingDecline()`), and
+  minting a dynamic Pot on it fails. The deploy rehearsal mints a dynamic Pot too, so such a Router
+  stops a release before apply.
+- **Identity.** The `Dispatcher` takes no constructor argument, so its content address does not
+  depend on the Router. The Kitchen implementation takes the Dispatcher as its one constructor
+  argument and exposes `dispatcher()`; its content address binds it, so the Dispatcher deploys
+  first. The Pot constructor takes the Dispatcher too, and the Pot profile gains a `dispatcher`
+  immutable. A different Dispatcher needs a new implementation, after which a repeat `deployPot`
+  for an existing dynamic Pot reverts `OccupiedPotMismatch`; the Pot itself is unchanged.
+- **Engine.** The Pot runtime changes, so this ships with the next engine release.
+
+Pots minted earlier keep their code, and their `setRouter`. A Pot of an earlier
+release that names the Dispatcher as its Router fails closed (`VenueRouterUnset()`).
+
+## Unreleased: Pot handlers through a Dispatcher
+
+A new `Dispatcher` contract is what every new dynamic Private Pot's fallback runs (see the entry above). It offers every call to the Router
+first, then runs the sauce program the Pot's owner registered for the selector, through the Pot's own
+`cook` with the Kitchen's fee ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is
+claimed: the ABI changes are additive, and the failure-data change below is classed as compatible.
+
+- **Additive:** the `Dispatcher` contract and ABI (`addHandler`, `handler`, a payable
+  `fallback`, its events and errors), shipped in `abis.json`. On `Router`, a payable `fallback` and
+  the `UnknownSelector(bytes4)` error. No `Router` or `IRouter` function changes.
+- **Failure data:** through this Router, a selector that neither the Pot nor the Router declares,
+  and calldata of one to three bytes, reverted with empty data. It now reverts
+  `UnknownSelector(bytes4)`, on every Pot that runs this Router, fixed and Shared ones included.
+- **Swaps:** each swap method and `flash` marks its leg in flight in the Pot's transient storage
+  (`keccak256("SauceRouter.swapInFlight")`), and the Dispatcher refuses a handler while the mark is
+  set (`SwapInFlight()`). Swap and flash results and their failure data are unchanged: the mark opens
+  after each swap's own checks. Each leg pays for the mark in gas.
+- **Persisted schema:** handlers live in the Pot's storage under the ERC-7201 namespace
+  `sauce.storage.Dispatcher`, as `selector => { address code; uint256 feeCap; }`, each program in a
+  code contract `0x00 ++ engine ++ program`. Handlers outlive a Router switch, so a later Dispatcher
+  that reads this namespace must read it this way.
+- **Argument layout:** a handler's program receives `program ++ abi.encode(caller, value, data) ++
+  uint256(programLength)`. Programs written for it depend on this layout.
+- **Identity:** the Router's content address moves. An engine that binds a fixed Router must be
+  paired with this Router before fixed Private or Shared Pots are minted on it. How dynamic Private
+  Pots reach the Dispatcher is the entry above. Deploying a release built from this tree moves the
+  Kitchen's Router to the new Router; the Kitchen's Router is never the Dispatcher.
+- **Release dependency:** the Dispatcher ships with the next compatible engine release. The deploy
+  pipeline publishes and verifies the Dispatcher; the handler round trip runs on an installed pair
+  with a matching reviewed engine profile. A mismatch is recorded as skipped with both hashes;
+  a missing or malformed selected-engine pin fails preflight.
+
 ## Unreleased: license headers
 
 Kitchen, Pot, Router and the generated Pot profile library now name the Eco, Inc. Proprietary

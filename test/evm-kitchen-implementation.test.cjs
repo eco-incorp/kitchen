@@ -12,6 +12,43 @@ const deploy = import('../.github/scripts/evm-kitchen-deploy.mjs');
 const addr = (i) => `0x${String(i).padStart(40, '0')}`;
 const target = { router: addr(1), implementation: addr(2), kitchen: addr(3), verificationPot: addr(4) };
 
+test('Dispatcher handler proof requires a reviewed profile and skips only explicit mismatches', async () => {
+  const { handlerProbeApplicability } = await deploy;
+  const profile = `0x${'ab'.repeat(32)}`;
+  const different = `0x${'cd'.repeat(32)}`;
+  const gate = potProfileHash => handlerProbeApplicability(addr(1), '1.5.0',
+    [{ version: '1.5.0', potProfileHash }], profile);
+  assert.deepEqual(gate(`0x${'AB'.repeat(32)}`),
+    { status: 'required', kitchenProfileHash: profile, engineProfileHash: profile });
+  assert.deepEqual(gate(different),
+    { status: 'skipped', kitchenProfileHash: profile, engineProfileHash: different });
+  assert.throws(() => gate(undefined), /valid reviewed potProfileHash/);
+  assert.throws(() => gate('0x1234'), /valid reviewed potProfileHash/);
+  assert.throws(() => handlerProbeApplicability(addr(1), '1.5.0',
+    [{ version: '1.5.0', potProfileHash: profile }], 'invalid'), /Kitchen release needs a valid potProfileHash/);
+  assert.equal(handlerProbeApplicability(addr(1), undefined, [], profile), undefined);
+  assert.equal(handlerProbeApplicability(undefined, '1.5.0', [], profile), undefined);
+});
+
+test('preflight stops when the Kitchen implementation constructor rejects the Dispatcher', async () => {
+  const { checkConstructor } = await deploy;
+  const destination = addr(19);
+  const salt = `0x${'01'.repeat(32)}`;
+  const spec = { address: destination, rawSalt: salt, guardedSalt: salt };
+  const dispatcher = addr(18);
+  const overrides = { [dispatcher]: { code: '0x' } };
+  const view = {
+    code: async () => '0x',
+    call: async (tx, state) => {
+      if (!state) return `0x${destination.slice(2).padStart(64, '0')}`;
+      assert.equal(tx.to, undefined, 'constructor simulation precedes CREATE3 deployment');
+      assert.deepEqual(state[dispatcher], overrides[dispatcher]);
+      throw new Error('DispatcherHasNoCode');
+    },
+  };
+  await assert.rejects(checkConstructor(view, spec, '0x6000', overrides), /DispatcherHasNoCode/);
+});
+
 test('fresh, interrupted, upgraded, Router-only and already configured Kitchens have distinct write sets', async () => {
   const { stackPlan } = await deploy;
   const current = { implementation: target.implementation, router: target.router };
@@ -21,6 +58,15 @@ test('fresh, interrupted, upgraded, Router-only and already configured Kitchens 
   assert.deepEqual(stackPlan({ current: { ...current, implementation: addr(8) }, installed: stack, target }), ['upgrade']);
   assert.deepEqual(stackPlan({ current: { ...current, router: addr(9) }, installed: { ...stack, router: false }, target }), ['router', 'setRouter']);
   assert.deepEqual(stackPlan({ current, installed: stack, target }), []);
+  const withDispatcher = { ...target, dispatcher: addr(10) };
+  assert.deepEqual(stackPlan({ current: null, installed: {}, target: withDispatcher }),
+    ['router', 'dispatcher', 'implementation', 'kitchen', 'setRouter', 'pot']);
+  // A new Dispatcher moves the implementation that binds it; a new Router moves neither.
+  assert.deepEqual(stackPlan({ current: { ...current, implementation: addr(8) }, installed: { ...stack, implementation: false }, target: withDispatcher }),
+    ['dispatcher', 'implementation', 'upgrade']);
+  assert.deepEqual(stackPlan({ current: { ...current, router: addr(9) }, installed: { ...stack, router: false, dispatcher: true }, target: withDispatcher }),
+    ['router', 'setRouter']);
+  assert.deepEqual(stackPlan({ current, installed: { ...stack, dispatcher: true }, target: withDispatcher }), []);
 });
 
 test('contract Kitchen owners are refused for owner writes, not for verified no-ops', async () => {
@@ -304,6 +350,96 @@ test('the protected job cannot apply after reviewed Kitchen state or actions cha
   ]) {
     assert.notEqual(bind(state), bind(plan));
   }
+});
+
+test('preflight rehearses a fresh dynamic Pot mint at a block-bound salt', async () => {
+  const { rehearseDynamicMint } = await deploy;
+  const { predictPot } = await import('../.github/scripts/evm-kitchen-profile.mjs');
+  const { decodeFunctionData, parseAbi } = await import('viem');
+  const kitchen = addr(20);
+  const abi = parseAbi(['function deployPot(address,bytes32)', 'function deployPot(address,bytes32,bool)']);
+  const make = (hash, codeAt = () => '0x', fail = false) => {
+    const calls = [];
+    return { calls, view: { hash, code: async (at) => codeAt(at), call: async (tx) => {
+      calls.push(tx);
+      if (fail) throw new Error('PotDeploymentFailed');
+      const { args } = decodeFunctionData({ abi, data: tx.data });
+      return `0x${predictPot(kitchen, args[0], args[1], false).slice(2).padStart(64, '0')}`;
+    } } };
+  };
+  const dyn = { ...target, dispatcher: addr(10) };
+  const none = make(`0x${'aa'.repeat(32)}`);
+  await rehearseDynamicMint(none.view, { ...target, dispatcher: undefined }, kitchen, {});
+  assert.equal(none.calls.length, 0, 'no Dispatcher, no dynamic Pot');
+  const a = make(`0x${'aa'.repeat(32)}`);
+  await rehearseDynamicMint(a.view, dyn, kitchen, {});
+  assert.equal(a.calls.length, 1);
+  const { functionName, args } = decodeFunctionData({ abi, data: a.calls[0].data });
+  assert.equal(functionName, 'deployPot');
+  assert.equal(args.length, 2, 'the dynamic overload, fixed = false');
+  const b = make(`0x${'bb'.repeat(32)}`);
+  await rehearseDynamicMint(b.view, dyn, kitchen, {});
+  assert.notEqual(decodeFunctionData({ abi, data: b.calls[0].data }).args[1], args[1], 'salt moves with the pinned block');
+  const occupied = make(`0x${'aa'.repeat(32)}`, (at) => (at.toLowerCase() === predictPot(kitchen, args[0], args[1], false).toLowerCase() ? '0x00' : '0x'));
+  await assert.rejects(rehearseDynamicMint(occupied.view, dyn, kitchen, {}), /has code/);
+  assert.equal(occupied.calls.length, 0, 'an occupied Pot is never simulated');
+  await assert.rejects(rehearseDynamicMint(make(`0x${'aa'.repeat(32)}`, () => '0x', true).view, dyn, kitchen, {}), /PotDeploymentFailed/);
+  await assert.rejects(rehearseDynamicMint(make(undefined).view, dyn, kitchen, {}), /pinned block hash/);
+});
+
+test('apply re-rehearses the dynamic Pot mint at each write block, as preflight did', async () => {
+  const { applyPlan, rehearseDynamicMint } = await deploy;
+  const { predictPot } = await import('../.github/scripts/evm-kitchen-profile.mjs');
+  const { decodeFunctionData, parseAbi } = await import('viem');
+  const { deployer } = require('../.github/evm-deploy-identity.json');
+  const abi = parseAbi(['function deployPot(address,bytes32)']);
+  const dyn = { ...target, kitchen: addr(20), dispatcher: addr(10) };
+  const blocks = { '0x10': `0x${'10'.repeat(32)}`, '0x11': `0x${'11'.repeat(32)}` };
+  let head = '0x10';
+  const salts = [];
+  const rpc = async (method, params) => {
+    if (method === 'eth_getBlockByNumber') {
+      const number = params[0] === 'latest' ? head : params[0];
+      return { number, hash: blocks[number] };
+    }
+    if (method === 'eth_getCode') return '0x';
+    if (method === 'eth_usingBigBlocks') return true; // already opted in: no signing
+    if (method === 'eth_call') {
+      const { args } = decodeFunctionData({ abi, data: params[0].data });
+      salts.push(args[1]);
+      return `0x${predictPot(dyn.kitchen, args[0], args[1], false).slice(2).padStart(64, '0')}`;
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  // Preflight: the read view carries the pinned block hash.
+  await rehearseDynamicMint({ hash: blocks['0x10'], code: async () => '0x', call: (tx) => rpc('eth_call', [tx]) }, dyn, dyn.kitchen, {});
+  head = '0x11';
+  const stop = new Error('reached the write after a passing recheck');
+  const rechecked = [];
+  const recheckCompatibility = async (view) => {
+    rechecked.push(view.hash);
+    await rehearseDynamicMint(view, dyn, dyn.kitchen, {});
+    if (rechecked.length === 2) throw stop;
+  };
+  const rehearsal = { actions: ['dispatcher'], current: null, expected: {}, txs: { dispatcher: { from: deployer.toLowerCase(), to: addr(1), data: '0x' } } };
+  // The signer check shells out to `cast wallet address`: answer it with the deployer, refuse `send`, and pass
+  // every other call (hashing) to the real cast.
+  const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
+  const real = require('node:child_process').execFileSync('sh', ['-c', 'command -v cast'], { encoding: 'utf8' }).trim();
+  const bin = mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fake-cast-'));
+  writeFileSync(`${bin}/cast`, `#!/bin/sh\n[ "$1 $2" = "wallet address" ] && echo ${deployer} && exit 0\n[ "$1" = send ] && exit 1\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    await assert.rejects(applyPlan({ rpc, chain: 'test', target: dyn, rehearsal, owner: deployer, hyperFee: '1',
+      env: { EVM_DEPLOYER_PRIVATE_KEY: `0x${'00'.repeat(31)}01` }, recheckCompatibility,
+      minimumBlock: { number: '0x10', hash: blocks['0x10'] } }), (e) => e === stop);
+  } finally {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true, force: true });
+  }
+  assert.deepEqual(rechecked, [blocks['0x11'], blocks['0x11']], 'both apply-time rechecks carry the write block hash');
+  assert.equal(new Set(salts).size, 2, 'the apply-time salt differs from the preflight salt');
 });
 
 test('a failed GitHub read reports the gh exit status and HTTP status, never its raw output', async (t) => {

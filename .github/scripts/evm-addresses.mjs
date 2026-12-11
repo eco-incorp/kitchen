@@ -1,5 +1,6 @@
 // Publish chain-independent CREATE3 identities without RPCs. See docs/kitchen/release-addresses.md.
 // Pass --router-creation and --kitchen-creation for content identity.
+// --dispatcher-creation adds the Dispatcher and binds the Kitchen implementation initcode to its address.
 // Omitting those flags retains the legacy version/generation scheme for historical releases.
 // --pot-profile binds the Kitchen's current Pot artifact; --pot-creation is historical CREATE2.
 // --kitchen-proxy prints only the stable proxy address, independent of release version and code.
@@ -150,15 +151,17 @@ const common = {
   deployer,
 };
 
-const creationHash = (creation) => {
+const creationCode = (creation) => {
   const code = readFileSync(creation, "utf8").trim();
   if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(code)) throw new Error("empty or invalid creation bytecode");
 
-  return keccak(code);
+  return code;
 };
 
-const content = (creation) => {
-  const initCodeHash = creationHash(creation);
+const creationHash = (creation) => keccak(creationCode(creation));
+
+const content = (creation, args = "") => {
+  const initCodeHash = keccak(creationCode(creation) + args);
 
   return create3({
     deployer,
@@ -178,13 +181,17 @@ const kitchen = () => {
         name: "Router",
         trailer: ["--fixed", "--generation", String(routerGeneration)],
       });
+  // The Dispatcher takes no constructor arguments; the Kitchen implementation binds it instead.
+  const dispatcherCreation = arg("dispatcher-creation", { required: false });
+  const dispatcher = dispatcherCreation ? content(dispatcherCreation) : undefined;
   const proxy = kitchenProxy();
-  // Content-addressed when the release hands over the implementation's initcode — its creation code,
-  // since it takes no constructor arguments — and by version for the releases up to 1.0.0, whose
-  // addresses are live and must keep deriving where they were deployed.
+  // Content-addressed when the release hands over the implementation's creation code. A Dispatcher
+  // release appends the Dispatcher address word, which the implementation constructor takes. Releases
+  // up to 1.0.0 derive by version, whose addresses are live and must keep deriving where they were deployed.
   const kitchenCreation = arg("kitchen-creation", { required: false });
+  if (dispatcher && !kitchenCreation) throw new Error("Dispatcher requires a content-addressed Kitchen implementation");
   const implementation = kitchenCreation
-    ? content(kitchenCreation)
+    ? content(kitchenCreation, dispatcher ? dispatcher.address.slice(2).toLowerCase().padStart(64, "0") : "")
     : create3({
         deployer,
         factory,
@@ -219,6 +226,7 @@ const kitchen = () => {
     ...common,
     contracts: {
       router,
+      ...(dispatcher ? { dispatcher } : {}),
       // The address to call, and the one every Pot derives from. Fixed for the same reason.
       kitchen: {
         ...proxy,

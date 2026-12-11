@@ -84,7 +84,7 @@ jobs:
         run: |
           forge build src/Pot.sol
           node script/generate-kitchen-pot-profile.mjs --check
-          forge build --sizes src/Kitchen.sol src/KitchenProxy.sol src/Pot.sol src/Router.sol
+          forge build --sizes src/Kitchen.sol src/KitchenProxy.sol src/Pot.sol src/Router.sol src/Dispatcher.sol
           forge test
           forge test --isolate --match-contract '^KitchenCreate3LifecycleTest$'
           STAGE="$RUNNER_TEMP/kitchen-evm-preflight"

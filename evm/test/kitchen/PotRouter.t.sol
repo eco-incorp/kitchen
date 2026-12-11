@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { Dispatcher } from "../../src/Dispatcher.sol";
 import { Kitchen } from "../../src/Kitchen.sol";
 import { KitchenProxy } from "../../src/KitchenProxy.sol";
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
-import { Program, StubEngine } from "../helpers/StubEngine.sol";
+import { KitchenFixture } from "../helpers/KitchenFixture.sol";
+import { Program, Step, StubEngine } from "../helpers/StubEngine.sol";
 import "forge-std/Test.sol";
 
 /// @dev Answers every call with a marker naming itself, so a test can tell which Router a Pot's
-///      fallback reached.
+///      fallback reached, except the bare selector `0xffffffff`, which it declines exactly as a
+///      Router declines an unknown selector: the probe a Dispatcher venue must pass.
 contract MarkerRouter {
+    error UnknownSelector(bytes4 selector);
+
     bytes32 public immutable MARKER;
 
     constructor(
@@ -20,6 +25,9 @@ contract MarkerRouter {
     }
 
     fallback() external payable {
+        if (msg.sig == 0xffffffff) {
+            revert UnknownSelector(msg.sig);
+        }
         bytes32 marker = MARKER;
         assembly {
             mstore(0, marker)
@@ -28,23 +36,29 @@ contract MarkerRouter {
     }
 }
 
-/// @dev Delegatecalled by {Pot.cook}: switches the hosting Pot's Router through a self-call, the path
+/// @dev Has code but answers every call, the probe included: no Dispatcher could tell a handler's
+///      selector from one of its own.
+contract AnsweringRouter {
+    fallback() external payable { }
+}
+
+/// @dev Delegatecalled by {Pot.cook}: moves the hosting Pot's venue through a self-call, the path
 ///      the Pot's `address(this)` allowance exists for.
-contract SwitchingEngine {
+contract SettingEngine {
     fallback() external payable {
-        Pot(payable(address(this))).setRouter(abi.decode(msg.data, (address)));
+        Pot(payable(address(this))).setRouter(address(uint160(uint256(bytes32(msg.data)))));
     }
 }
 
-/// @notice {Pot.setRouter} and {Pot.router} on a Private Pot whose Router is movable: who may switch
-///         its fallback, what it may be switched to, how a Pot gets back to the Router it started on,
-///         and that none of it touches the Pot's identity. Pots whose Router is fixed, Shared ones
-///         included, are `SharedPot.t.sol`'s.
+/// @notice {Pot.setRouter}, {Pot.router} and {Pot.dispatcher} on a dynamic Private Pot: it runs
+///         the Kitchen's Dispatcher for good, and its owner moves the venue behind it. Pots whose Router is fixed,
+/// Shared ones included, are `SharedPot.t.sol`'s.
 contract PotRouterTest is Test {
     event RouterSet(address indexed router);
 
-    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff))`.
-    bytes32 internal constant POT_STORAGE_LOCATION = 0x5dcf1afeb37fe4804d4db2aa42e07f76a76c328b0f50beb6b52ea4daec1f5f00;
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
 
     address internal operator = makeAddr("operator");
     address internal potOwner = makeAddr("potOwner");
@@ -57,7 +71,7 @@ contract PotRouterTest is Test {
     function setUp() public {
         router = new MarkerRouter("router");
         other = new MarkerRouter("other");
-        Kitchen implementation = new Kitchen();
+        Kitchen implementation = KitchenFixture.implementation();
         kitchen = Kitchen(payable(new KitchenProxy(address(implementation), operator, 1)));
         vm.startPrank(operator);
         kitchen.setExecutionFee(0);
@@ -67,45 +81,69 @@ contract PotRouterTest is Test {
     }
 
     // =========================================================================
-    //  The default
+    //  Minting
     // =========================================================================
 
-    function test_aNewPotDefaultsToTheKitchensRouter() public {
+    function test_aNewPotRunsTheDispatcherOnTheKitchensRouter() public {
         bytes32 salt = bytes32(uint256(1));
         address predicted = kitchen.predictPot(potOwner, salt);
 
-        // Emitted from the Pot's own constructor, so an indexer's latest event is always the answer.
         vm.expectEmit(true, false, false, false, predicted);
         emit RouterSet(address(router));
         Pot fresh = Pot(payable(kitchen.deployPot(potOwner, salt)));
 
-        assertEq(fresh.router(), kitchen.router(), "a new Pot starts on the Kitchen's Router");
+        assertEq(fresh.dispatcher(), kitchen.dispatcher(), "it runs the Kitchen's Dispatcher");
+        assertEq(fresh.router(), kitchen.router(), "on the Kitchen's Router");
         assertEq(
-            vm.load(address(fresh), POT_STORAGE_LOCATION),
+            vm.load(address(fresh), VENUE_ROUTER_LOCATION),
             bytes32(uint256(uint160(address(router)))),
             "held in the namespaced slot"
         );
         assertEq(_reached(fresh), bytes32("router"), "and its fallback reaches that Router");
     }
 
+    /// @notice A Router that answers the decline probe cannot be a dynamic Pot's venue: the mint
+    ///         fails rather than leave the Dispatcher unable to tell its handlers apart.
+    function test_aDynamicPotIsNotMintedOnARouterThatDoesNotDecline() public {
+        address answering = address(new AnsweringRouter());
+        vm.prank(operator);
+        vm.expectRevert(Pot.RouterMissingDecline.selector);
+        kitchen.setRouter(answering);
+        // Forced past the Kitchen's own check, the mint still refuses it.
+        vm.store(
+            address(kitchen),
+            bytes32(uint256(0x5384a20a2274531eff1a9d6e0fd4a21c7fd0f38287b942efdb9af2a20efe5a01)),
+            bytes32(uint256(uint160(answering)))
+        );
+        vm.expectRevert(Kitchen.PotDeploymentFailed.selector);
+        kitchen.deployPot(potOwner, bytes32(uint256(1)));
+    }
+
     // =========================================================================
-    //  Setting it
+    //  Moving the venue
     // =========================================================================
 
-    function test_theOwnerSetsTheRouter() public {
-        vm.expectEmit(true, false, false, false, address(pot));
+    /// @notice The owner moves the venue; the Dispatcher stays.
+    function test_theOwnerMovesTheVenue() public {
+        vm.expectEmit(true, true, false, false, address(pot));
         emit RouterSet(address(other));
         vm.prank(potOwner);
         pot.setRouter(address(other));
 
         assertEq(pot.router(), address(other));
-        assertEq(vm.load(address(pot), POT_STORAGE_LOCATION), bytes32(uint256(uint160(address(other)))));
-        assertEq(_reached(pot), bytes32("other"), "the fallback follows the setting");
-        assertEq(kitchen.router(), address(router), "and the Kitchen's default does not");
+        assertEq(pot.dispatcher(), kitchen.dispatcher(), "the Dispatcher stays");
+        assertEq(_reached(pot), bytes32("other"), "the fallback follows the venue");
+    }
+
+    /// @notice The Kitchen moving its Router moves no Pot.
+    function test_theKitchensMoveAloneMovesNoPot() public {
+        _republish(address(other));
+        assertEq(pot.router(), address(router));
+        assertEq(_reached(pot), bytes32("router"));
     }
 
     /// @notice Everyone but the owner (and the Pot itself) is refused — including the Kitchen, its
-    ///         owner and the Router the Pot runs. There is no beacon and no admin path.
+    ///         owner and the Routers.
     function test_everyoneElseIsRefused() public {
         address[5] memory callers = [makeAddr("stranger"), operator, address(kitchen), address(router), address(other)];
         for (uint256 i; i < callers.length; ++i) {
@@ -116,14 +154,11 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router), "nothing moved");
     }
 
-    /// @notice A delegatecall to an address with no code succeeds and returns nothing, so a Pot
-    ///         pointed at one would answer every swap self-call and pool callback with a silent
-    ///         success. `address(0)` is one such address, and is refused like any other: it is not
-    ///         a sentinel for the default.
+    /// @notice A delegatecall to an address with no code succeeds and returns nothing, so the venue
+    ///         is never moved to one, `address(0)` included.
     function test_aCodelessRouterIsRefused() public {
         address[2] memory codeless = [address(0), makeAddr("codeless")];
         for (uint256 i; i < codeless.length; ++i) {
-            assertEq(codeless[i].code.length, 0, "premise: no code");
             vm.prank(potOwner);
             vm.expectRevert(Pot.RouterHasNoCode.selector);
             pot.setRouter(codeless[i]);
@@ -131,65 +166,23 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router), "nothing moved");
     }
 
-    /// @notice There is no "reset": the way back is to name the Router the Pot started on, which
-    ///         its construction-time event records. The Kitchen's CURRENT Router is not involved —
-    ///         it may have moved on since.
-    function test_theWayBackIsToNameTheRouterItStartedOn() public {
-        vm.recordLogs();
-        Pot fresh = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)))));
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        address startedOn;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter == address(fresh) && logs[i].topics[0] == RouterSet.selector) {
-                startedOn = address(uint160(uint256(logs[i].topics[1])));
-            }
-        }
-        assertEq(startedOn, address(router), "premise: the construction event names the starting Router");
-
-        vm.startPrank(potOwner);
-        fresh.setRouter(address(other));
-        vm.expectEmit(true, false, false, false, address(fresh));
-        emit RouterSet(startedOn);
-        fresh.setRouter(startedOn);
-        vm.stopPrank();
-
-        assertEq(fresh.router(), address(router));
-        assertEq(_reached(fresh), bytes32("router"));
-    }
-
-    /// @notice The Pot itself passes the gate, exactly as it passes {Pot.cook}'s: only code running AS
-    ///         the Pot can call with that sender, and that is code the owner chose to run.
-    function test_thePotItselfMaySetItsRouter() public {
-        address engine = address(new SwitchingEngine());
+    /// @notice The Pot itself passes the gate, exactly as it passes {Pot.cook}'s: only code running
+    ///         AS the Pot can call with that sender, and that is code the owner chose to run.
+    function test_thePotItselfMayMoveItsVenue() public {
+        address engine = address(new SettingEngine());
         vm.prank(potOwner);
         (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, abi.encode(address(other)))));
-        assertTrue(ok, "a cooked program switched its own Pot");
+        assertTrue(ok, "the Pot moved its own venue");
         assertEq(pot.router(), address(other));
-    }
-
-    /// @notice A cooked program runs in the Pot's storage, so it can write the Router slot directly
-    ///         — bypassing the code check and the event. Pinned because it is the documented edge of
-    ///         the trust model rather than a hole in it: every program a Private Pot cooks is its
-    ///         owner's. A Pot that cooks anyone's programs has a fixed Router, which this write
-    ///         cannot reach (`SharedPot.t.sol`).
-    function test_aCookedProgramCanWriteTheRouterSlotDirectly() public {
-        address engine = address(new StubEngine());
-        bytes memory program = Program.build(
-            Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))), Program.sload(POT_STORAGE_LOCATION)
-        );
-        vm.prank(potOwner);
-        (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, program)));
-        assertTrue(ok, "cook");
-        assertEq(pot.router(), address(other), "the program moved the fallback");
     }
 
     // =========================================================================
     //  Identity and layout
     // =========================================================================
 
-    /// @notice Switching is not identity: the Pot's address, its gate salt and the Kitchen's
-    ///         prediction are the same before and after.
-    function test_switchingMovesNothingThatIdentifiesThePot() public {
+    /// @notice Moving the venue is not identity: the Pot's address, its gate salt and the
+    ///         Kitchen's prediction are the same before and after.
+    function test_movingTheVenueMovesNothingThatIdentifiesThePot() public {
         bytes32 gateSaltBefore = pot.gateSalt();
         vm.prank(potOwner);
         pot.setRouter(address(other));
@@ -198,17 +191,17 @@ contract PotRouterTest is Test {
         assertEq(pot.owner(), potOwner);
     }
 
-    function test_theRouterLivesInTheErc7201Namespace() public pure {
-        bytes32 derived = keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff));
-        assertEq(derived, POT_STORAGE_LOCATION);
+    function test_theVenueLivesInTheErc7201Namespace() public pure {
+        bytes32 derived =
+            keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff));
+        assertEq(derived, VENUE_ROUTER_LOCATION);
     }
 
-    /// @notice The Pot answers `router()` and `setRouter(address)` natively, so a Router function
-    ///         sharing either selector would be unreachable through the fallback. None does: every
-    ///         generation-4 entrypoint and every venue callback is listed. The names match the
-    ///         Kitchen's own (`Kitchen.router`, `Kitchen.setRouter`), selectors and all.
+    /// @notice The Pot answers these natively, so a Router function sharing a selector would be
+    ///         unreachable through the fallback. None does: every generation-4 entrypoint and every
+    ///         venue callback is listed. `router` and `setRouter` keep the Kitchen's names.
     function test_theRouterSelectorsShadowNoRouterEntrypoint() public pure {
-        bytes4[2] memory added = [Pot.router.selector, Pot.setRouter.selector];
+        bytes4[3] memory added = [Pot.router.selector, Pot.setRouter.selector, bytes4(keccak256("dispatcher()"))];
         bytes4[15] memory routed = [
             Router.swapV3.selector,
             Router.swapV4.selector,
@@ -236,7 +229,13 @@ contract PotRouterTest is Test {
         assertEq(Pot.router.selector, Kitchen.router.selector, "one name, one selector, on both contracts");
         assertEq(Pot.setRouter.selector, Kitchen.setRouter.selector);
         assertEq(Pot.RouterSet.selector, Kitchen.RouterSet.selector, "and one event signature");
-        assertEq(Pot.RouterHasNoCode.selector, Kitchen.RouterHasNoCode.selector, "and one error");
+    }
+
+    function _republish(
+        address newRouter
+    ) private {
+        vm.prank(operator);
+        kitchen.setRouter(newRouter);
     }
 
     /// @dev Which marker the Pot's fallback answers with.
