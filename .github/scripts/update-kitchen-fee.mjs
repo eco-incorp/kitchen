@@ -220,7 +220,17 @@ export function resolveFeeAuthority({
       throw new Error(
         "Kitchen address differs from configured CREATE3 identity",
       );
-    if (!apply) return { kitchen };
+    // The selected release's implementation and Router identify the installed release behind the shared proxy.
+    const installed = {
+      implementation: addresses.contracts?.kitchenImplementation?.address,
+      router: addresses.contracts?.router?.address,
+    };
+    for (const key of ["implementation", "router"]) {
+      const derived = predicted.contracts[key === "implementation" ? "kitchenImplementation" : "router"]?.address;
+      if (!installed[key] || !derived || !isAddressEqual(installed[key], derived))
+        throw new Error(`Kitchen ${key} address differs from the selected release`);
+    }
+    if (!apply) return { kitchen, installed };
     const approved = env.APPROVED_EVM_FEE_OWNER;
     if ((approved || env.KITCHEN_AUTHENTICATED_RELEASE === "true") && !/^0x[0-9a-fA-F]{40}$/.test(approved ?? ""))
       throw new Error("Missing or invalid EVM Kitchen owner from fee preflight");
@@ -232,7 +242,7 @@ export function resolveFeeAuthority({
     );
     if (approved && !isAddressEqual(account.address, approved))
       throw new Error("EVM signing key differs from the approved Kitchen owner");
-    return { kitchen, authority: account.address, account };
+    return { kitchen, installed, authority: account.address, account };
   }
 }
 

@@ -31,12 +31,10 @@ test("EVM dry run derives the released Kitchen without accessing a signing key",
     root,
     releaseVersion: "1.0.0",
     apply: false,
-    addresses: {
-      commit: "a".repeat(40),
-      contracts: {
-        kitchen: { address: "0x19845b22989150E6B09dE55a661295Dd9188506b" },
-      },
-    },
+    // The release's own derived addresses: the proxy plus the implementation and Router that identify the release.
+    addresses: JSON.parse(execFileSync(process.execPath, [join(ROOT, ".github/scripts/evm-addresses.mjs"),
+      "--identity", join(root, ".github/evm-deploy-identity.json"), "--package", "kitchen-evm", "--version", "1.0.0",
+      "--commit", "a".repeat(40)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })),
     env: {
       get EVM_DEPLOYER_PRIVATE_KEY() {
         throw new Error("dry run accessed signing key");
@@ -44,6 +42,7 @@ test("EVM dry run derives the released Kitchen without accessing a signing key",
     },
   });
   assert.equal(target.kitchen, "0x19845b22989150E6B09dE55a661295Dd9188506b");
+  assert.ok(target.installed.implementation && target.installed.router);
   assert.equal(target.account, undefined);
 });
 
