@@ -131,9 +131,9 @@ contract KitchenRouterTest is Test {
 
         vm.prank(operator);
         vm.expectRevert(Pot.NotOwner.selector);
-        existing.setRouter(routerB);
+        existing.upgradeRouter();
         vm.prank(potOwner);
-        existing.setRouter(routerB);
+        existing.upgradeRouter();
         assertEq(existing.router(), routerB, "the owner opted in");
         assertTrue(_cooks(existing, engine));
     }
@@ -230,7 +230,8 @@ contract KitchenRouterTest is Test {
         assertEq(live.router(), routerA, "the Kitchen's Router survives at its offset");
         assertEq(live.executionFee(), 0, "and the fee at its");
         vm.prank(potOwner);
-        oldPot.setRouter(routerB);
+        (bool switched,) = address(oldPot).call(abi.encodeWithSelector(Pot.setRouter.selector, routerB));
+        assertTrue(switched, "legacy setter remains callable");
         assertEq(oldPot.router(), routerB, "an old Pot still answers its owner");
         assertTrue(_cooks(oldPot, engine), "and keeps cooking");
 

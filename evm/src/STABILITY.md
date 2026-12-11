@@ -1,5 +1,13 @@
 # kitchen-evm v1 stability declaration
 
+## Unreleased: Kitchen-approved Pot Router upgrades
+
+New dynamic Private Pots adopt the Kitchen's current Router via `upgradeRouter()` (owner or self).
+The old `setRouter(address)` selector reverts with `RouterUpgradeOnly()`; fixed Private and Shared
+Pots reject upgrades. Existing Pots retain their code. The new Pot profile requires a paired engine
+patch; the previously released engine cannot run these new Pots. Storage layout and CREATE3
+address derivation are unchanged.
+
 ## Unreleased: CREATE3 factory cutover
 
 New EVM Pot creation and prediction use CREATE3 through the existing factory selectors.

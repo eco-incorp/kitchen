@@ -33,7 +33,7 @@ import "forge-std/Test.sol";
 ///
 ///      Coverage:
 ///        - test_cook_v12Program_swapV3            FULL swap-through-cook (priority path).
-///        - ..._throughASwitchedRouter             the same after the owner's setRouter.
+///        - ..._throughASwitchedRouter             the same after the owner's upgradeRouter.
 ///        - test_cook_rawBlob_runsThroughRuntime   raw-program delegatecall mechanics (no swap).
 ///        - test_swapV3_external_revertsOnlySelf   direct external swapV3 reverts (onlySelf).
 ///        - test_cook_generation3ShapedSwap_*      a generation-3 program fails loudly on generation 4.
@@ -164,8 +164,9 @@ contract KitchenSwapTest is Test {
         // First onto a Router that refuses everything: the swap must fail there, which is
         // what shows the fallback follows the setting rather than the Router it was minted with.
         MockRefusingRouter refusing = new MockRefusingRouter();
+        kitchen.setRouter(address(refusing));
         vm.prank(ownerEOA);
-        pot.setRouter(address(refusing));
+        pot.upgradeRouter();
         (bool refused, bytes memory reason) = _cook(program);
         assertFalse(refused, "the swap reached the Router the owner set");
         assertEq(
@@ -175,10 +176,11 @@ contract KitchenSwapTest is Test {
         );
         assertEq(IERC20(tokenA).balanceOf(address(pot)), amountIn, "the refused swap moved nothing");
 
-        // Then onto a second Router the Kitchen never named.
+        // Then onto a second Router now approved by the Kitchen.
         Router next = new Router();
+        kitchen.setRouter(address(next));
         vm.prank(ownerEOA);
-        pot.setRouter(address(next));
+        pot.upgradeRouter();
         assertEq(pot.router(), address(next), "the Pot runs the Router its owner chose");
 
         uint256 potOutBefore = IERC20(tokenB).balanceOf(address(pot));
@@ -193,7 +195,7 @@ contract KitchenSwapTest is Test {
         assertEq(IERC20(tokenA).balanceOf(address(pool)), 1_000_000e18 + amountIn, "the callback paid the pool");
 
         assertEq(address(pot), kitchen.predictPot(ownerEOA, bytes32(0)), "switching must not move the Pot");
-        assertEq(kitchen.router(), address(routerImpl), "the Kitchen's default is untouched");
+        assertEq(kitchen.router(), address(next), "the Pot follows the Kitchen default");
     }
 
     // =========================================================================

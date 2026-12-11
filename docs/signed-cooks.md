@@ -135,9 +135,9 @@ would verify. The gate states the condition rather than inheriting it.
 the Pot's storage, and a cooked program can write any of it. So a program you cook can clear a spent bit
 and leave a signature of yours that has not expired — public in the calldata that spent it — to run again
 for whoever resubmits it. Cancel what you no longer want with `invalidateNonces`, sign short deadlines, and
-treat a program you did not write as able to do this. The exposure is your own, as `setRouter`'s is, and an
+treat a program you did not write as able to do this. The exposure is your own, and an
 owner who signs nothing carries none of it. Fixing the Router answers a different question — whether
-`setRouter` may run. Pot kind enters address derivation, so changing it requires a new Pot.
+`upgradeRouter()` may run. Pot kind enters address derivation, so changing it requires a new Pot.
 
 ## Cost
 

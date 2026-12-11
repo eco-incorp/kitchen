@@ -233,7 +233,7 @@ contract RouterGenerationTest is Test {
     ///         function sharing one would be unreachable — and a pool callback sharing one would send
     ///         the pool to a Pot getter instead. No generation-4 selector collides with any of them.
     function test_noGeneration4SelectorIsShadowedByThePot() public pure {
-        bytes4[12] memory shadowed = _shadowedSelectors();
+        bytes4[13] memory shadowed = _shadowedSelectors();
         bytes4[15] memory routed = [
             Router.swapV3.selector,
             Router.swapV4.selector,
@@ -281,8 +281,10 @@ contract RouterGenerationTest is Test {
         // the fallback (delegatecalling a Router that reverts with its own error) would not answer
         // with. `eval` is reachable only from the engine of a cook in flight, and there is none.
         vm.startPrank(makeAddr("stranger"));
-        vm.expectRevert(Pot.NotOwner.selector);
+        vm.expectRevert(Pot.RouterUpgradeOnly.selector);
         pot.setRouter(address(this));
+        vm.expectRevert(Pot.NotOwner.selector);
+        pot.upgradeRouter();
         vm.expectRevert(Pot.NotInFlightEngine.selector);
         pot.eval("");
         vm.expectRevert(Pot.NotOwner.selector);
@@ -299,7 +301,7 @@ contract RouterGenerationTest is Test {
     ///         emits each selector it dispatches as a PUSH4 immediate in the runtime.
     function test_everySelectorThePotDispatchesIsShadowed() public {
         Pot pot = PotFixture.deploy(address(this), address(new MockRefusingRouter()));
-        bytes4[12] memory shadowed = _shadowedSelectors();
+        bytes4[13] memory shadowed = _shadowedSelectors();
         bytes4[] memory dispatched = _dispatchedSelectors(address(pot));
 
         // Asserts the scan found the dispatcher rather than nothing: a scan that walked past it
@@ -321,7 +323,7 @@ contract RouterGenerationTest is Test {
 
     /// @dev Every selector a Pot answers before its fallback, so a Router function sharing one would
     ///      be unreachable. Both gates above read this one list.
-    function _shadowedSelectors() internal pure returns (bytes4[12] memory shadowed) {
+    function _shadowedSelectors() internal pure returns (bytes4[13] memory shadowed) {
         shadowed = [
             Pot.cook.selector,
             Pot.cookSigned.selector,
@@ -331,6 +333,7 @@ contract RouterGenerationTest is Test {
             bytes4(keccak256("gateSalt()")),
             Pot.router.selector,
             Pot.setRouter.selector,
+            Pot.upgradeRouter.selector,
             bytes4(keccak256("userSalt()")),
             bytes4(keccak256("kitchen()")),
             bytes4(keccak256("owner()")),
@@ -381,12 +384,14 @@ contract RouterGenerationTest is Test {
     function _notDispatched(
         bytes4 constant_
     ) internal pure returns (bool) {
-        bytes4[14] memory others = [
+        bytes4[16] memory others = [
             Pot.NotOwner.selector,
             Pot.EmptyProgram.selector,
             Pot.EngineHasNoCode.selector,
             Pot.RouterHasNoCode.selector,
             Pot.RouterFixed.selector,
+            Pot.RouterUpgradeOnly.selector,
+            bytes4(keccak256("router()")),
             Pot.FeeNotPaid.selector,
             Pot.FeeTransferFailed.selector,
             Pot.NotInFlightEngine.selector,
