@@ -25,14 +25,14 @@ permissions:
 
 jobs:
   reject-non-default-branch:
-    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    if: github.repository != 'eco-incorp/kitchen' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) || github.event.repository.default_branch != 'main'
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "Run this preflight from eco-incorp/kitchen on the main default branch" >&2
+          echo "Run this preflight from eco-incorp/kitchen on main or a releases/kitchen-evm/<major>.<minor>.x line" >&2
           exit 1
   preflight:
-    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -92,7 +92,7 @@ jobs:
             --chain "$CHAIN" --pot "$POT" --dir kitchen-release --root release-source/evm
 
   submit:
-    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.submit == true
+    if: github.repository == 'eco-incorp/kitchen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main' && inputs.submit == true
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60

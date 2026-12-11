@@ -93,7 +93,7 @@ function github(receipt, change = {}) {
     if (url === 'https://storage.example/receipt') return reply(state.download);
     if (path === `actions/runs/${runId}`) return reply(state.run);
     if (path === `actions/runs/${runId}/approvals`) return reply(state.approvals);
-    if (path === `compare/${headSha}...main`) return reply(state.compare);
+    if (path === `compare/${headSha}...${state.run.head_branch}`) return reply(state.compare);
     if (path.startsWith(`actions/runs/${runId}/artifacts?`)) return reply(state.artifacts);
     if (path === 'actions/artifacts/77/zip') return reply(null, 302, { location: 'https://storage.example/receipt' });
     throw new Error(`unexpected GitHub request ${path}`);
@@ -187,6 +187,43 @@ test('recording refuses an ineligible run, a mismatched artifact and the wrong b
   await assert.rejects(fetchVerifiedReceipt({ runId: swapped.runId, name: receipt.name, token: 'read-token', request: swapped.request }),
     /file name/);
   await assert.rejects(fetchVerifiedReceipt({ runId: 4242, name: receipt.name, token: '', request: github(receipt).request }), /GH_TOKEN/);
+});
+
+test('a maintenance-line deploy receipt is recorded and verified only on its own line', async t => {
+  const { fetchVerifiedReceipt, installedPairReceipt, recordReceipt, verifyRecorded } = await library;
+  const dir = mkdtempSync(join(tmpdir(), 'kitchen-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const receipt = installedPairReceipt(evm.target, evm.kitchen, installed(evm));
+  const branch = `releases/kitchen-evm/${evm.kitchen.version.split('.').slice(0, 2).join('.')}.x`;
+  const onLine = (on = branch, change = {}) => github(receipt, { run: run => ({ ...run, head_branch: on }), ...change });
+  const options = { name: receipt.name, token: 'read-token' };
+  const line = onLine();
+  assert.equal((await recordReceipt({ ...options, dir, branch, runId: line.runId, request: line.request })).recorded, true);
+  assert.ok(line.seen.some(([url]) => url.endsWith(`compare/${'f'.repeat(40)}...${branch}`)));
+  const provenance = JSON.parse(readFileSync(join(dir, receipt.name.replace(/\.json$/, '.provenance.json'))));
+  assert.equal(provenance.ref, `refs/heads/${branch}`);
+  assert.equal((await verifyRecorded({ ...options, dir, branch, request: line.request })).runId, line.runId);
+  // The line's receipt is refused on main and on any other line.
+  await assert.rejects(verifyRecorded({ ...options, dir, request: line.request }), /recorded from refs\/heads\/releases\/kitchen-evm\/.*, not main/);
+  await assert.rejects(verifyRecorded({ ...options, dir, branch: 'releases/kitchen-evm/9.9.x', request: line.request }), /not releases\/kitchen-evm\/9\.9\.x/);
+  for (const [on, recordAs, error] of [
+    [branch, 'main', /first-attempt main dispatch/],
+    ['releases/kitchen-evm/9.9.x', 'releases/kitchen-evm/9.9.x', /Kitchen release is not on releases\/kitchen-evm\/9\.9\.x/],
+    ['releases/kitchen-svm/1.1.x', 'releases/kitchen-svm/1.1.x', /only on main or a releases\/kitchen-evm/],
+    [branch, 'releases/kitchen-evm/9.9.x', /first-attempt releases\/kitchen-evm\/9\.9\.x dispatch/],
+  ]) {
+    await assert.rejects(fetchVerifiedReceipt({ ...options, branch: recordAs, runId: 4242, request: onLine(on).request }), error);
+  }
+  const svmRun = onLine(branch, { run: run => ({ ...run, head_branch: branch, path: '.github/workflows/deploy-kitchen-svm.yml' }) });
+  await assert.rejects(fetchVerifiedReceipt({ ...options, branch, runId: 4242, request: svmRun.request }), /family differs|not on releases/);
+  await assert.rejects(fetchVerifiedReceipt({ ...options, branch, runId: 4242, request: onLine(branch, { compare: { status: 'diverged' } }).request }),
+    /run commit is not on releases\/kitchen-evm/);
+  // A main receipt is refused on a line.
+  const mainDir = mkdtempSync(join(tmpdir(), 'kitchen-receipts-'));
+  t.after(() => rmSync(mainDir, { recursive: true, force: true }));
+  const main = github(receipt);
+  await recordReceipt({ ...options, dir: mainDir, runId: main.runId, request: main.request });
+  await assert.rejects(verifyRecorded({ ...options, dir: mainDir, branch, request: main.request }), /recorded from refs\/heads\/main, not releases/);
 });
 
 test('tracked receipts need their provenance and stay append-only', async t => {
@@ -318,7 +355,7 @@ test('deploy jobs upload one unarchived receipt before publishing a record, and 
     assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
     const text = JSON.stringify(receipt);
     assert.doesNotMatch(text, /PRIVATE_KEY|KEYPAIR|publish|--apply|deploy\.mjs apply|--authorize|record_only|contents: write/i);
-    assert.match(text, /kitchen-write-approval\.mjs release-deploy/);
+    assert.match(text, /kitchen-write-approval\.mjs (?:--evm-line )?release-deploy/);
   }
 });
 
@@ -347,7 +384,7 @@ test('the trusted receipt workflow runs only base-branch code with a read-only t
   assert.match(node.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
   assert.equal(verify.run, 'node .github/scripts/kitchen-pair-receipt.mjs check-pr');
   assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}', BASE_SHA: '${{ github.event.pull_request.base.sha }}',
-    HEAD_SHA: '${{ github.event.pull_request.head.sha }}' });
+    HEAD_SHA: '${{ github.event.pull_request.head.sha }}', BASE_REF: '${{ github.event.pull_request.base.ref }}' });
   assert.equal(job.steps.length, 3);
   assert.ok(!JSON.stringify(jobs).includes('secrets.'));
   // With the base commit missing its verifier, the trusted step fails visibly rather than passing.
@@ -550,4 +587,21 @@ test('the EVM receipt-only job installs the same pinned Foundry as apply before 
   const prepare = steps => steps.findIndex(step => step.run === 'node .github/scripts/evm-kitchen-deploy.mjs --prepare');
   assert.deepEqual(foundry(jobs.receipt.steps), foundry(jobs.apply.steps));
   assert.ok(jobs.receipt.steps.indexOf(foundry(jobs.receipt.steps)) < prepare(jobs.receipt.steps));
+});
+
+test('a pair already recorded from another branch is refused, and check-pr binds receipts to the event base branch', async t => {
+  const { checkPrOptions, installedPairReceipt, recordReceipt } = await library;
+  assert.deepEqual(checkPrOptions({ BASE_SHA: 'a', HEAD_SHA: 'b', BASE_REF: 'releases/kitchen-evm/1.5.x' }),
+    { baseSha: 'a', headSha: 'b', branch: 'releases/kitchen-evm/1.5.x' });
+  const dir = mkdtempSync(join(tmpdir(), 'kitchen-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const receipt = installedPairReceipt(evm.target, evm.kitchen, installed(evm));
+  const options = { dir, name: receipt.name, token: 'read-token' };
+  const main = github(receipt);
+  await recordReceipt({ ...options, runId: main.runId, request: main.request });
+  // A line cut from main inherits this recording; the same pair from the line's own run is refused, not reported as recorded.
+  const branch = `releases/kitchen-evm/${evm.kitchen.version.split('.').slice(0, 2).join('.')}.x`;
+  const line = github(receipt, { run: run => ({ ...run, head_branch: branch }) });
+  await assert.rejects(recordReceipt({ ...options, branch, runId: line.runId, request: line.request }),
+    new RegExp(`already recorded from refs/heads/main; it cannot be recorded again from refs/heads/${branch}`));
 });
