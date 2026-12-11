@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { childEnvironment } from './cast-deploy.mjs';
-import { assertReleaseManifest, json, KITCHEN_REPO, sha256, validateRelease, version } from './release-artifacts.mjs';
+import { assertReleaseManifest, json, KITCHEN_REPO, protectedLine, sha256, validateRelease, version } from './release-artifacts.mjs';
 
 const packages = new Map([
   ['kitchen-evm', ['abis.json']],
@@ -46,23 +46,25 @@ export function sourceTagCommit(tag, read = (endpoint) => JSON.parse(gh(endpoint
 }
 
 // An EVM maintenance patch ships from `releases/kitchen-evm/<major>.<minor>.x` and is never merged into main; accept it only
-// from the protected branch of its own line. Any read failure leaves the tag unaccepted.
+// from the protected branch of its own line. A failed read refuses the release with its cause.
 function onMaintenanceLine(pkg, ver, commit, read) {
   if (pkg !== 'kitchen-evm') return false;
   const branch = `releases/${pkg}/${ver.split('.').slice(0, 2).join('.')}.x`;
+  let rules, head;
   try {
-    const rules = new Set(read(`rules/branches/${branch}`).map(rule => rule?.type));
-    const head = read(`git/ref/heads/${branch}`);
-    if (!['deletion', 'non_fast_forward', 'pull_request'].every(type => rules.has(type)) ||
-        head?.ref !== `refs/heads/${branch}` || head.object?.type !== 'commit' || !commitHash.test(head.object.sha ?? '')) {
-      return false;
-    }
-    if (head.object.sha === commit) return true;
-    const relation = read(`compare/${commit}...${head.object.sha}?per_page=1`);
-    return relation?.status === 'ahead' && relation.merge_base_commit?.sha === commit;
-  } catch {
+    rules = read(`rules/branches/${branch}?per_page=100`);
+    head = read(`git/ref/heads/${branch}`);
+  } catch (error) {
+    throw new Error(`Kitchen source tag is not on main, and its maintenance branch ${branch} could not be read`, { cause: error });
+  }
+  // A full page could hide further rules; refuse rather than paginate past what the check has seen.
+  if (!Array.isArray(rules) || rules.length >= 100 || !protectedLine(rules) || head?.ref !== `refs/heads/${branch}` ||
+      head.object?.type !== 'commit' || !commitHash.test(head.object.sha ?? '')) {
     return false;
   }
+  if (head.object.sha === commit) return true;
+  const relation = read(`compare/${commit}...${head.object.sha}?per_page=1`);
+  return relation?.status === 'ahead' && relation.merge_base_commit?.sha === commit;
 }
 
 function exactRelease(pkg, ver, request) {

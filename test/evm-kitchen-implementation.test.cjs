@@ -194,9 +194,13 @@ test('main deploys a maintenance patch only from its own protected line branch',
   const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const { dir, release, branchEndpoint, replies, request } = releaseFixture(t);
   const branch = 'releases/kitchen-evm/1.2.x', tip = 'c'.repeat(40);
-  const rules = `rules/branches/${branch}`, head = `git/ref/heads/${branch}`, line = `compare/${release.commit}...${tip}?per_page=1`;
+  const rules = `rules/branches/${branch}?per_page=100`, head = `git/ref/heads/${branch}`;
+  const line = `compare/${release.commit}...${tip}?per_page=1`;
+  const review = count => ({ type: 'pull_request', parameters: { required_approving_review_count: count } });
+  const protectedRules = [{ type: 'creation' }, { type: 'deletion' }, { type: 'non_fast_forward' }, review(1)];
+  // A maintenance tag is never on main: main's history diverges from it.
   replies[branchEndpoint] = { status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } };
-  replies[rules] = [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'pull_request' }];
+  replies[rules] = protectedRules;
   replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
   replies[line] = { status: 'ahead', merge_base_commit: { sha: release.commit } };
   assert.equal(prepareDeployRelease(release.package, release.version, join(dir, 'line'), request).pins.version, release.version);
@@ -204,7 +208,11 @@ test('main deploys a maintenance patch only from its own protected line branch',
   prepareDeployRelease(release.package, release.version, join(dir, 'tip'), request);
   replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
   for (const [endpoint, value] of [
-    [rules, [{ type: 'deletion' }, { type: 'pull_request' }]],
+    [rules, protectedRules.filter(rule => rule.type !== 'creation')],
+    [rules, protectedRules.filter(rule => rule.type !== 'non_fast_forward')],
+    [rules, [...protectedRules.slice(0, 3), review(0)]],
+    [rules, protectedRules.slice(0, 3)],
+    [rules, [...protectedRules, ...Array.from({ length: 96 }, () => ({ type: 'required_signatures' }))]],
     [rules, {}],
     [head, { ref: 'refs/heads/releases/kitchen-evm/1.3.x', object: { type: 'commit', sha: tip } }],
     [line, { status: 'diverged', merge_base_commit: { sha: release.commit } }],
@@ -218,7 +226,8 @@ test('main deploys a maintenance patch only from its own protected line branch',
   }
   delete replies[rules];
   assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'missing'), request),
-    /source tag is not on main or its protected maintenance branch/);
+    error => /maintenance branch releases\/kitchen-evm\/1\.2\.x could not be read/.test(error.message)
+      && /Unexpected release read/.test(error.cause?.message));
 });
 
 test('a release line without a Dispatcher plans and records only Router, implementation, Kitchen and Pot', async () => {

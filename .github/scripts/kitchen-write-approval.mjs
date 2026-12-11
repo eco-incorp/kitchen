@@ -1,6 +1,5 @@
+// Import-free: sparse checkouts ship this file without the release scripts.
 import { pathToFileURL } from 'node:url';
-
-import { releaseSource } from './release-artifacts.mjs';
 
 const repo = 'eco-incorp/kitchen';
 
@@ -10,14 +9,11 @@ const positiveId = id => Number.isSafeInteger(id) && id > 0;
 // Every write runs from main; only the release publisher (`--release`) may also run from its package maintenance branch.
 export async function requireWriteApproval(environment, env = process.env, request = fetch, { release = false } = {}) {
   const { GH_TOKEN: token, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: sha } = env;
-  let branch = env.GITHUB_REF === 'refs/heads/main' ? 'main' : undefined;
-  if (release && !branch) {
-    try {
-      branch = releaseSource(env.GITHUB_REF, env.RELEASE_PACKAGE).branch;
-    } catch {
-      // Rejected below with the other dispatch checks.
-    }
-  }
+  // The release publisher alone may also run from a Kitchen EVM maintenance branch (`releases/kitchen-evm/<M>.<m>.x`);
+  // the planner and publisher enforce the same shape.
+  const line = /^refs\/heads\/(releases\/kitchen-evm\/(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.x)$/.exec(env.GITHUB_REF ?? '');
+  const branch = env.GITHUB_REF === 'refs/heads/main' ? 'main'
+    : release && env.RELEASE_PACKAGE === 'kitchen-evm' && line ? line[1] : undefined;
   if (env.GITHUB_REPOSITORY !== repo || !branch ||
       env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || attempt !== '1' || !/^[1-9]\d*$/.test(id ?? '') ||
       !positiveId(Number(id)) || !/^[a-f0-9]{40}$/.test(sha ?? '') || !token?.trim() ||

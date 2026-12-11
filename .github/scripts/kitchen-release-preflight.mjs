@@ -34,7 +34,8 @@ function plan(baseline, notes = false) {
   if (process.env.GITHUB_REF !== undefined && process.env.GITHUB_SHA !== git('rev-parse', 'HEAD')) {
     throw new Error('Checkout does not match the dispatch commit');
   }
-  const published = tags().map(name => name.slice(prefix.length)).filter(value => stableVersion.test(value) && valid(value));
+  // Every valid tag of a line, prereleases included, bounds its next patch: a patch never lands below any of them.
+  const published = tags().map(name => name.slice(prefix.length)).filter(value => valid(value));
   if (source.line) {
     if (lineOf(baseline) !== source.line) throw new Error(`${tag} is not on the ${source.branch} maintenance line`);
     if (rsort(published.filter(value => lineOf(value) === source.line))[0] !== baseline) {

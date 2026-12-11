@@ -26,6 +26,8 @@ for (const target of ['evm', 'svm']) {
     assert.equal(publish.environment, 'release-deploy');
     assert.deepEqual(publish.permissions, { actions: 'read', contents: 'write', packages: 'write' });
     assert.equal(publish.concurrency['cancel-in-progress'], false);
+    // GitHub "Latest" is repo-wide, so EVM and SVM promotions never overlap.
+    assert.equal(publish.concurrency.group, 'kitchen-release');
     assert.match(publish.if, /github\.event_name == 'workflow_dispatch'/);
     assert.match(publish.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(publish.if, /inputs\.publish && !inputs\.plan_only/);
