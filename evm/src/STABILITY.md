@@ -5,7 +5,7 @@
 This change applies to Pots minted by an implementation built from this tree. Their functions and events
 are unchanged; the ABI adds the error `UnapprovedRouter(address)`.
 
-- **`setRouter(address)` keeps its signature and callers** (owner or the Pot itself; `RouterFixed()`
+- **`setRouter(address)` keeps its signature and who may call it** (owner or the Pot itself; `RouterFixed()`
   on fixed Private and Shared Pots; `RouterHasNoCode()` for an address without code). It now also
   requires the address to be the Kitchen's current Router when the call executes, otherwise it reverts
   `UnapprovedRouter(router)`. Setting the Kitchen's current Router stores it and emits `RouterSet`, as
@@ -31,9 +31,7 @@ unchanged.
 | New dynamic Private | Owner or the Pot sets the Kitchen's current Router; any other address with code reverts `UnapprovedRouter(router)` | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
 | New fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The paired engine patch release |
 
-On a dynamic Private Pot, the owner or the Pot calling `setRouter` with the Kitchen's current Router
-keeps working, new Pots and earlier ones alike; fixed Private and Shared Pots still refuse it. On a new
-Pot, naming any other address with code reverts `UnapprovedRouter(router)`.
+A caller that passes the Kitchen's current Router is unaffected.
 
 ## Unreleased: CREATE3 factory cutover
 
