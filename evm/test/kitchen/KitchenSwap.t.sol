@@ -152,22 +152,22 @@ contract KitchenSwapTest is Test {
         assertEq(IERC20(tokenA).balanceOf(address(pool)), 1_000_000e18 + amountIn, "pool received tokenIn via callback");
     }
 
-    /// @notice The same swap-through-cook after the owner moves the Pot off the Router it was
-    ///         minted with. Both legs that reach {Pot.fallback} — the program's `swapV3` self-call
-    ///         and the pool's `uniswapV3SwapCallback` — go to the Router the owner set, and
-    ///         the switch moves nothing that identifies the Pot: same address.
-    function test_cook_v12Program_swapV3_throughASwitchedRouter() public {
+    /// @notice The same swap-through-cook after the owner moves the Pot's venue off the Router it was
+    ///         minted with, to each Router the Kitchen publishes in turn. Both legs that reach
+    ///         {Pot.fallback} — the program's `swapV3` self-call and the pool's
+    ///         `uniswapV3SwapCallback` — go to the venue the owner adopted, and the upgrade moves
+    ///         nothing that identifies the Pot: same address.
+    function test_cook_v12Program_swapV3_throughAnUpgradedRouter() public {
         uint256 amountIn = 1e18;
         ERC20Mock(tokenA).mint(address(pot), amountIn);
         bytes memory program = _buildSwapProgram(amountIn);
 
         // First onto a Router that refuses everything: the swap must fail there, which is
-        // what shows the fallback follows the setting rather than the Router it was minted with.
+        // what shows the fallback follows the venue rather than the Router it was minted with.
         MockRefusingRouter refusing = new MockRefusingRouter();
-        vm.prank(ownerEOA);
-        pot.setRouter(address(refusing));
+        _adopt(address(refusing));
         (bool refused, bytes memory reason) = _cook(program);
-        assertFalse(refused, "the swap reached the Router the owner set");
+        assertFalse(refused, "the swap reached the Router the owner adopted");
         assertEq(
             reason,
             abi.encodeWithSelector(MockRefusingRouter.RouterReached.selector),
@@ -175,11 +175,10 @@ contract KitchenSwapTest is Test {
         );
         assertEq(IERC20(tokenA).balanceOf(address(pot)), amountIn, "the refused swap moved nothing");
 
-        // Then onto a second Router the Kitchen never named.
+        // Then onto the next Router the Kitchen publishes.
         Router next = new Router();
-        vm.prank(ownerEOA);
-        pot.setRouter(address(next));
-        assertEq(pot.router(), address(next), "the Pot runs the Router its owner chose");
+        _adopt(address(next));
+        assertEq(pot.router(), address(next), "the Pot runs the Router its owner adopted");
 
         uint256 potOutBefore = IERC20(tokenB).balanceOf(address(pot));
         (bool ok, bytes memory ret) = _cook(program);
@@ -192,8 +191,16 @@ contract KitchenSwapTest is Test {
         assertEq(IERC20(tokenB).balanceOf(address(pot)) - potOutBefore, expectedOut, "Pot received expected output");
         assertEq(IERC20(tokenA).balanceOf(address(pool)), 1_000_000e18 + amountIn, "the callback paid the pool");
 
-        assertEq(address(pot), kitchen.predictPot(ownerEOA, bytes32(0)), "switching must not move the Pot");
-        assertEq(kitchen.router(), address(routerImpl), "the Kitchen's default is untouched");
+        assertEq(address(pot), kitchen.predictPot(ownerEOA, bytes32(0)), "upgrading must not move the Pot");
+    }
+
+    /// @dev The Kitchen publishes `newRouter`; the Pot's owner moves to it.
+    function _adopt(
+        address newRouter
+    ) private {
+        kitchen.setRouter(newRouter);
+        vm.prank(ownerEOA);
+        pot.setRouter(newRouter);
     }
 
     // =========================================================================

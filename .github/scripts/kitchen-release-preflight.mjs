@@ -81,18 +81,17 @@ function assemble(dir, programId) {
     const { package: abiPackage, contracts, version: abiVersion, commit: abiCommit } = json(path('abis.json'));
     if (abiPackage !== pkg || abiVersion !== VERSION || abiCommit !== COMMIT) throw new Error('ABI bundle identity mismatch');
     const pot = contracts.Pot.abi.find(entry => entry.type === 'constructor');
-    if (pot?.inputs?.map(({ type }) => type).join(',') !== 'address,address,bytes32,bool,address') {
+    const potInputs = `address,address,bytes32,bool,address${contracts.Dispatcher ? ',address' : ''}`;
+    if (pot?.inputs?.map(({ type }) => type).join(',') !== potInputs) {
       throw new Error('Unexpected CREATE3 Pot constructor');
     }
 
-    for (const name of ['Router', 'Kitchen']) {
-      writeFileSync(path(`${name}.creation.hex`), initCode(contracts[name]));
-    }
-    const dispatcher = contracts.Dispatcher;
-    if (dispatcher?.abi.find(entry => entry.type === 'constructor')?.inputs.map(({ type }) => type).join(',') !== 'address') {
-      throw new Error('Expected Dispatcher constructor with one Router address');
-    }
-    writeFileSync(path('Dispatcher.creation.hex'), dispatcher.bytecode);
+    const inputs = name => contracts[name]?.abi.find(entry => entry.type === 'constructor')?.inputs.map(({ type }) => type).join(',') ?? '';
+    if (!contracts.Dispatcher || inputs('Dispatcher') !== '') throw new Error('Expected Dispatcher without constructor arguments');
+    if (inputs('Kitchen') !== 'address') throw new Error('Expected Kitchen constructor with one Dispatcher address');
+    // evm-addresses appends the Dispatcher address word to the Kitchen creation code.
+    writeFileSync(path('Router.creation.hex'), initCode(contracts.Router));
+    for (const name of ['Kitchen', 'Dispatcher']) writeFileSync(path(`${name}.creation.hex`), contracts[name].bytecode);
 
     execFileSync(process.execPath, [fileURLToPath(new URL('./evm-addresses.mjs', import.meta.url)),
       '--package', pkg, '--version', VERSION, '--commit', COMMIT,

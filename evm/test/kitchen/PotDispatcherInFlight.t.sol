@@ -60,7 +60,6 @@ contract PotDispatcherInFlightTest is Test {
         Router router = new Router();
         kitchen = KitchenFixture.deploy(address(router));
         pot = Pot(payable(kitchen.deployPot(address(this), bytes32(0))));
-        pot.setRouter(address(new Dispatcher(address(router))));
         engine = address(new StubEngine());
         ERC20Mock(tokenA).mint(address(pot), 100 * AMOUNT);
 

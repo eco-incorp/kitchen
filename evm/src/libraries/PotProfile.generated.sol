@@ -10,60 +10,67 @@ library PotProfile {
         address owner,
         bytes32 salt,
         bool routerFixed,
-        address currentRouter
+        address currentRouter,
+        address dispatcher
     ) internal view returns (bool) {
         bytes memory code = pot.code;
-        if (code.length != 2886) {
+        if (code.length != 2957) {
             return false;
         }
-        bytes32[7] memory values;
-        values[0] = word(code, 462);
-        assembly { mstore(add(code, 494), 0) }
-        if (word(code, 1080) != values[0]) {
+        bytes32[8] memory values;
+        values[0] = word(code, 478);
+        assembly { mstore(add(code, 510), 0) }
+        if (word(code, 1096) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 1112), 0) }
-        if (word(code, 1250) != values[0]) {
+        assembly { mstore(add(code, 1128), 0) }
+        if (word(code, 1266) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 1282), 0) }
-        if (word(code, 2020) != values[0]) {
+        assembly { mstore(add(code, 1298), 0) }
+        if (word(code, 2092) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2052), 0) }
-        if (word(code, 2619) != values[0]) {
+        assembly { mstore(add(code, 2124), 0) }
+        if (word(code, 2691) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2651), 0) }
-        if (word(code, 2676) != values[0]) {
+        assembly { mstore(add(code, 2723), 0) }
+        if (word(code, 2748) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2708), 0) }
-        values[1] = word(code, 219);
-        assembly { mstore(add(code, 251), 0) }
-        values[2] = word(code, 1787);
-        assembly { mstore(add(code, 1819), 0) }
-        values[3] = word(code, 1397);
-        assembly { mstore(add(code, 1429), 0) }
-        if (word(code, 2322) != values[3]) {
+        assembly { mstore(add(code, 2780), 0) }
+        values[1] = word(code, 235);
+        assembly { mstore(add(code, 267), 0) }
+        values[2] = word(code, 1870);
+        assembly { mstore(add(code, 1902), 0) }
+        values[3] = word(code, 1413);
+        assembly { mstore(add(code, 1445), 0) }
+        if (word(code, 2394) != values[3]) {
             return false;
         }
-        assembly { mstore(add(code, 2354), 0) }
-        values[4] = word(code, 1468);
-        assembly { mstore(add(code, 1500), 0) }
-        if (word(code, 1840) != values[4]) {
+        assembly { mstore(add(code, 2426), 0) }
+        values[4] = word(code, 1484);
+        assembly { mstore(add(code, 1516), 0) }
+        if (word(code, 1923) != values[4]) {
             return false;
         }
-        assembly { mstore(add(code, 1872), 0) }
-        if (word(code, 2729) != values[4]) {
+        assembly { mstore(add(code, 1955), 0) }
+        if (word(code, 2801) != values[4]) {
             return false;
         }
-        assembly { mstore(add(code, 2761), 0) }
-        values[5] = word(code, 690);
-        assembly { mstore(add(code, 722), 0) }
-        values[6] = word(code, 656);
-        assembly { mstore(add(code, 688), 0) }
-        if (keccak256(code) != 0xed661ebb1cf25b7a6ec2b25c6f7c261f1da327817791fc6d35573258a87c7a79) {
+        assembly { mstore(add(code, 2833), 0) }
+        values[5] = word(code, 706);
+        assembly { mstore(add(code, 738), 0) }
+        values[6] = word(code, 672);
+        assembly { mstore(add(code, 704), 0) }
+        values[7] = word(code, 1811);
+        assembly { mstore(add(code, 1843), 0) }
+        if (word(code, 2867) != values[7]) {
+            return false;
+        }
+        assembly { mstore(add(code, 2899), 0) }
+        if (keccak256(code) != 0xd11d8be71dd1063b0af1c078f63ce6f1119fc18f6f4274ba70911d9f6ab5ad61) {
             return false;
         }
         if (
@@ -84,6 +91,12 @@ library PotProfile {
         if (routerFixed
                 ? fixedRouter != currentRouter || fixedRouter.code.length == 0
                 : fixedRouter != address(0) || owner == address(0)) {
+            return false;
+        }
+        if (values[7] != bytes32(uint256(uint160(routerFixed ? address(0) : dispatcher)))) {
+            return false;
+        }
+        if (!routerFixed && dispatcher.code.length == 0) {
             return false;
         }
         return values[5]

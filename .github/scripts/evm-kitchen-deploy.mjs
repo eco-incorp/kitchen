@@ -220,15 +220,15 @@ function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
   // Older CREATE2 releases remain inspectable through explorer verification, not installable here.
   requireCreate3Activation({ scheme: addresses.pot?.scheme, acknowledged: 'true' });
   eq(manifest.routerAddressing, 'content', 'Released Router addressing');
-  eq((contracts.Kitchen.abi.find(item => item.type === 'constructor')?.inputs ?? []).length, 0, 'Kitchen constructor arguments');
+  // A Dispatcher release binds the Kitchen implementation to the Dispatcher through its one constructor argument.
+  eq((contracts.Kitchen.abi.find(item => item.type === 'constructor')?.inputs ?? []).length, contracts.Dispatcher ? 1 : 0, 'Kitchen constructor arguments');
   const routerCode = initCode(contracts.Router);
-  const implementationCode = initCode(contracts.Kitchen);
   const dispatcherFile = join(scratch, 'dispatcher.hex');
   if (contracts.Dispatcher) writeFileSync(dispatcherFile, contracts.Dispatcher.bytecode);
   const routerFile = join(scratch, 'router.hex');
   const implementationFile = join(scratch, 'implementation.hex');
   writeFileSync(routerFile, routerCode);
-  writeFileSync(implementationFile, implementationCode);
+  writeFileSync(implementationFile, contracts.Kitchen.bytecode);
   const calculated = JSON.parse(command(process.execPath, [fileURLToPath(new URL('./evm-addresses.mjs', import.meta.url)),
     '--package', pkg, '--version', manifest.version, '--commit', manifest.commit, '--router-creation', routerFile,
     ...(contracts.Dispatcher ? ['--dispatcher-creation', dispatcherFile] : []),
@@ -251,7 +251,8 @@ function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
   const kitchen = address(calculated.contracts.kitchen.address);
   const { salt, verificationPot } = fixedVerificationPot(kitchen, router, contracts.Pot.bytecode);
   const dispatcher = calculated.contracts.dispatcher?.address?.toLowerCase();
-  const dispatcherCode = dispatcher ? initCode(contracts.Dispatcher, router) : undefined;
+  const dispatcherCode = dispatcher ? initCode(contracts.Dispatcher) : undefined;
+  const implementationCode = initCode(contracts.Kitchen, dispatcher);
   return { router, dispatcher, dispatcherCode, implementation, kitchen, salt, verificationPot, calculated: calculated.contracts, routerCode, implementationCode };
 }
 
@@ -310,6 +311,22 @@ const potCall = (kitchen, sig, salt, fixed) => ({ to: kitchen, data: fixed
 const readProbe = async (view, kitchen, salt, overrides, fixed = false) =>
   deployedAddress(await view.call(potCall(kitchen, 'predictPot', salt, fixed), overrides));
 
+// A dynamic Private Pot probes the Router's exact decline at mint, which a fixed Pot never does: rehearse that mint
+// too, so a Router dynamic Pots cannot be minted on stops before apply. The salt is bound to the pinned block, and the
+// Pot and its proxy must be empty, so the simulation runs the constructor rather than returning an existing Pot.
+export async function rehearseDynamicMint(view, target, kitchen, overrides) {
+  if (!target.dispatcher) return;
+  if (!digest(view.hash)) throw new Error('Dynamic Pot mint rehearsal needs the pinned block hash');
+  const salt = keccak256(encodeAbiParameters([{ type: 'string' }, ...addressType, ...addressType, { type: 'bytes32' }],
+    ['sauce:dynamic-mint-rehearsal', target.implementation, target.router, view.hash]));
+  const pot = predictPot(kitchen, deployer, salt, false);
+  for (const at of [predictPotProxy(kitchen, deployer, salt, false), pot]) {
+    if (await view.code(at) !== '0x') throw new Error(`Dynamic Pot mint rehearsal address ${at} has code`);
+  }
+  const minted = deployedAddress(await view.call({ from: deployer, ...potCall(kitchen, 'deployPot', salt, false) }, overrides));
+  eq(minted, pot, 'Kitchen dynamic Pot mint simulation');
+}
+
 async function rehearse({ view, target, owner, initialFee, contracts, profile, chainId }) {
   const { router, implementation, kitchen, calculated, routerCode, implementationCode, verificationPot, salt } = target;
   const proxyBytecode = contracts.KitchenProxy.bytecode;
@@ -317,14 +334,15 @@ async function rehearse({ view, target, owner, initialFee, contracts, profile, c
   const proxy = concatHex([proxyBytecode, encodeAbiParameters([
     ...addressType, ...addressType, ...uintType,
   ], [implementation, owner, initialFee])]);
-  const [routerDeploy, implDeploy] = await Promise.all([
-    checkConstructor(view, calculated.router, routerCode), checkConstructor(view, calculated.kitchenImplementation, implementationCode),
+  const [routerDeploy, dispatcherDeploy] = await Promise.all([
+    checkConstructor(view, calculated.router, routerCode),
+    target.dispatcher ? checkConstructor(view, calculated.dispatcher, target.dispatcherCode) : undefined,
   ]);
-  const dispatcherDeploy = target.dispatcher ? await checkConstructor(
-    view, calculated.dispatcher, target.dispatcherCode,
-    routerDeploy.installed ? {} : { [router]: codeOverride(routerDeploy.expected) },
-  ) : undefined;
-  const implementationOverride = { [implementation]: codeOverride(implDeploy.expected) };
+  // The implementation constructor requires Dispatcher code, and later Kitchen calls may reach it.
+  const dispatcherOverride = target.dispatcher ? { [target.dispatcher]: codeOverride(dispatcherDeploy.expected) } : {};
+  const implDeploy = await checkConstructor(view, calculated.kitchenImplementation, implementationCode,
+    dispatcherDeploy?.installed ? {} : dispatcherOverride);
+  const implementationOverride = { ...dispatcherOverride, [implementation]: codeOverride(implDeploy.expected) };
   const kitchenDeploy = await checkConstructor(view, calculated.kitchen, proxy, implementationOverride);
   const proxiable = async (at, overrides) => {
     eq(await view.call({ to: at, data: fn('proxiableUUID()') }, overrides), slot, 'UUPS implementation UUID');
@@ -367,12 +385,14 @@ async function rehearse({ view, target, owner, initialFee, contracts, profile, c
   const potChild = predictPotProxy(kitchen, deployer, salt, true);
   const installedPot = await view.code(verificationPot);
   if (installedPot === '0x') await assertAvailable(view, verificationPot, potChild, 'Verification Pot');
-  const context = { owner: deployer, kitchen, router, salt, fixed: true, chainId, target: verificationPot };
+  const context = { owner: deployer, kitchen, router, salt, fixed: true, chainId, target: verificationPot,
+    ...(target.dispatcher ? { dispatcher: target.dispatcher } : {}) };
   const potRuntime = await constructorRuntime(view, potChild, verificationPot, initCode(contracts.Pot, router, context), after);
   validatePotRuntime(profile, potRuntime, context);
   if (installedPot !== '0x') eq(installedPot, potRuntime, 'Occupied verification Pot runtime');
   const pot = { from: deployer, ...potCall(kitchen, 'deployPot', salt, true) };
   eq(deployedAddress(await view.call(pot, after)), verificationPot, 'Kitchen verification Pot mint simulation');
+  await rehearseDynamicMint(view, target, kitchen, after);
   const actions = stackPlan({ current, target, installed: {
     router: routerDeploy.installed, implementation: implDeploy.installed, kitchen: kitchenDeploy.installed, pot: installedPot !== '0x',
     dispatcher: dispatcherDeploy?.installed,
@@ -487,7 +507,7 @@ export async function verifyFunding(rpc, block, network, { actions, txs, expecte
   const maxFee = hyperFee ? BigInt(hyperFee) : 2n * quantity(await rpc('eth_gasPrice'));
   if (maxFee <= 0n) throw new Error('Missing positive EVM gas quote');
   const prerequisites = {
-    dispatcher: ['router'],
+    implementation: ['dispatcher'],
     kitchen: ['implementation'], upgrade: ['implementation', 'router'],
     setRouter: ['kitchen', 'router'], pot: ['kitchen', 'setRouter', 'upgrade'],
   };
@@ -574,7 +594,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
   };
   if (hyperFee) {
     const block = await writeBlock();
-    await recheckCompatibility(blockView(rpc, block.number));
+    await recheckCompatibility(blockView(rpc, block.number, block.hash));
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Counterpart check block hash');
     await enableBigBlocks(rpc, chain, deployer, key, scratch);
   }
@@ -584,7 +604,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
     const { from, to, data } = rehearsal.txs[kind];
     // Re-simulate each exact transaction after prior steps have been confirmed, never with write keys.
     const live = await writeBlock();
-    const view = blockView(rpc, live.number);
+    const view = blockView(rpc, live.number, live.hash);
     if (expectedState) {
       eq(await view.code(target.kitchen), rehearsal.expected.kitchen, 'Kitchen runtime before write');
       const current = await liveKitchen(view, target.kitchen);
@@ -595,7 +615,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
       throw new Error('Kitchen proxy appeared after rehearsal; rerun deployment preflight');
     }
     const dependencies = {
-      dispatcher: ['router'],
+      implementation: target.dispatcher ? ['dispatcher'] : [],
       kitchen: ['implementation'], upgrade: ['implementation', 'router'],
       setRouter: ['implementation', 'router'], pot: ['implementation', 'router'],
     };
@@ -611,7 +631,7 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
     const receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key, hyperFee }));
     observed = confirmedReceipt(receipt, from, to);
     await waitForReceiptBlock(rpc, observed);
-    await verifyStage(blockView(rpc, observed.number), kind, target, rehearsal.expected, owner, rehearsal.fee);
+    await verifyStage(blockView(rpc, observed.number, observed.hash), kind, target, rehearsal.expected, owner, rehearsal.fee);
     if (kind === 'kitchen' || kind === 'setRouter' || kind === 'upgrade') {
       expectedState = { owner, fee: rehearsal.fee, implementation: target.implementation,
         router: kind === 'kitchen' ? zeroAddress : target.router };

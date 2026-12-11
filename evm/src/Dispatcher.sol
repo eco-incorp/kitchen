@@ -8,6 +8,7 @@ interface IDispatchingPot {
     function owner() external view returns (address);
     function userSalt() external view returns (bytes32);
     function gateSalt() external view returns (bytes32);
+    function kitchen() external view returns (address);
     function cook(
         address engine,
         bytes calldata program
@@ -15,27 +16,32 @@ interface IDispatchingPot {
 }
 
 /// @title Dispatcher
-/// @notice A Router for a dynamic Private Pot that also answers selectors with sauce programs the
-///         Pot's owner registers. A Pot is given it at construction; Fixed and Shared Pots never
-///         reach it. See `docs/pot-handlers.md`.
+/// @notice The dispatch target of every new dynamic Private Pot: it forwards to the Pot's venue
+///         Router, and answers selectors the Router declines with sauce programs the Pot's owner
+///         registers. The Kitchen pins it, and each dynamic Private Pot is bound to it at mint, for
+///         good. Fixed and Shared Pots bind their Router directly and never reach it. See
+///         `docs/pot-handlers.md`.
 /// @dev Runs only by delegatecall, as the Pot. A call the Pot does not declare reaches the fallback:
 ///
-///        1. The Router named at construction ({swapRouter}) gets it first, by delegatecall, with
-///           the calldata unchanged. Its success is returned as is.
+///        1. The Pot's venue Router ({VENUE_ROUTER_LOCATION}) gets it first, by delegatecall, with
+///           the calldata unchanged. Its success is returned as is. A Pot with no venue Router fails
+///           closed ({VenueRouterUnset}).
 ///        2. A revert from it is bubbled as is, UNLESS it is exactly the 36 bytes
 ///           `UnknownSelector(msg.sig)`: the Router declining the call. Any other revert ends the
 ///           call, so a swap's own failures, the Router's `onlySelf` refusal and a venue callback's
 ///           guards all come back unchanged.
-///        3. On a decline, recheck the selector against the bound Router before running any stored
-///           handler. The Pot cooks the program with value `min(selfbalance(), feeCap)`.
+///        3. On a decline, recheck the selector against that same venue Router before running any
+///           stored handler. The Pot cooks the program with value `min(selfbalance(), feeCap)`.
 ///        4. With no handler, the call reverts `UnknownSelector(msg.sig)`.
 ///
 ///      NOBODY IS AUTHENTICATED AT DISPATCH. Anyone may call a registered selector, with any
 ///      calldata and value, and each call that runs costs the Pot one execution fee. A handler that
 ///      must only answer certain callers checks the caller in its own program.
 ///
-///      The Dispatcher's own functions ({addHandler}, {handler}, {swapRouter}) are answered before
-///      the Router, like the Pot's own functions are answered before the Dispatcher.
+///      The venue Router is per Pot: the Kitchen's Router when the Pot was minted, and afterwards
+///      whatever the Pot's own {Pot.setRouter} names. The Dispatcher's own functions
+///      ({addHandler}, {handler}) are answered before the Router,
+///      like the Pot's own functions are answered before the Dispatcher.
 contract Dispatcher {
     // =============================================================================
     // Errors
@@ -44,8 +50,8 @@ contract Dispatcher {
     /// @notice Neither the Pot, the Router nor a handler answers this selector. The same error as
     ///         `Router.UnknownSelector`, so it reads the same from both.
     error UnknownSelector(bytes4 selector);
-    /// @notice A handler was reached while one of the Pot's swaps or flashes was in flight:
-    ///         something the leg called, called the Pot back.
+    /// @notice A handler was reached while one of the Pot's swaps or flashes was in
+    ///         flight: something the leg called, called the Pot back.
     error SwapInFlight();
     /// @notice {addHandler} from anything but the Pot's owner or the Pot itself.
     error NotOwner();
@@ -66,10 +72,8 @@ contract Dispatcher {
     /// @notice {addHandler} for a selector the Router declares. The Router answers it first, so a
     ///         handler for it could only run on a revert the Router passes up from a callee.
     error RouterSelector(bytes4 selector);
-    /// @notice The constructor was given a Router with no code.
-    error RouterHasNoCode();
-    /// @notice The Router did not return the exact decline for the constructor probe.
-    error RouterMissingDecline();
+    /// @notice The Pot has no venue Router: it was not minted bound to this Dispatcher.
+    error VenueRouterUnset();
     /// @notice A registration named one of the Dispatcher's own selectors.
     error DispatcherSelector(bytes4 selector);
 
@@ -115,22 +119,13 @@ contract Dispatcher {
     // keccak256(abi.encode(uint256(keccak256("sauce.storage.Dispatcher")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant DISPATCHER_LOCATION = 0x13a95b18ae695f4c11e70850dfb7590e3f12237cfbeb782445b8a1491de35600;
 
-    /// @notice The Router every call is offered to first.
-    address public immutable swapRouter;
-
-    /// @dev Refuses a Router with no code: a delegatecall to one succeeds having run nothing, so every
-    ///      call would answer as an empty success.
-    constructor(
-        address swapRouter_
-    ) {
-        if (swapRouter_.code.length == 0) {
-            revert RouterHasNoCode();
-        }
-        if (_routerDeclares(swapRouter_, 0xffffffff)) {
-            revert RouterMissingDecline();
-        }
-        swapRouter = swapRouter_;
-    }
+    /// @dev The Pot's venue Router, in the Pot's storage under ERC-7201 namespace
+    ///      `sauce.storage.VenueRouter`, a whole word of its own. The Pot's constructor writes it at
+    ///      mint and {Pot.setRouter} rewrites it; nothing here writes it. `Pot` declares the same
+    ///      constant.
+    // keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
 
     // =============================================================================
     // Registration
@@ -174,16 +169,13 @@ contract Dispatcher {
             return address(0);
         }
 
-        if (
-            selector == Dispatcher.addHandler.selector || selector == Dispatcher.handler.selector
-                || selector == bytes4(keccak256("swapRouter()"))
-        ) {
+        if (selector == Dispatcher.addHandler.selector || selector == Dispatcher.handler.selector) {
             revert DispatcherSelector(selector);
         }
         if (engine.code.length == 0) {
             revert EngineHasNoCode();
         }
-        if (_routerDeclares(swapRouter, selector)) {
+        if (_routerDeclares(_venueRouter(), selector)) {
             revert RouterSelector(selector);
         }
         code = _deployHandler(engine, program);
@@ -222,7 +214,7 @@ contract Dispatcher {
     /// @notice Every selector the Pot and this contract do not declare: the Router first, then the
     ///         registered handler. See the contract's notes.
     fallback() external payable {
-        address router = swapRouter;
+        address router = _venueRouter();
         assembly ("memory-safe") {
             let ptr := mload(0x40)
             calldatacopy(ptr, 0, calldatasize())
@@ -247,22 +239,23 @@ contract Dispatcher {
                 revert(ptr, returndatasize())
             }
         }
-        _runHandler(msg.sig);
+        _runHandler(msg.sig, router);
     }
 
     /// @dev Cook `selector`'s handler, or refuse. Never returns to the fallback.
     function _runHandler(
-        bytes4 selector
+        bytes4 selector,
+        address router
     ) private {
         Handler storage stored = _handlers()[selector];
         address code = stored.code;
         if (code == address(0)) {
             revert UnknownSelector(selector);
         }
-        // Registration checked this against the Router of the Dispatcher it was made behind, but a
-        // handler lives in the Pot's storage. Behind this Router, a selector it declares can only arrive
-        // here as a callee's revert the Router passed up: that revert is the answer.
-        if (_routerDeclares(swapRouter, selector)) {
+        // Registration checked this against the venue Router of its day, but a handler survives
+        // a venue change. Behind this Router, a selector it declares can only arrive here as a
+        // callee's revert the Router passed up: that revert is the answer.
+        if (_routerDeclares(router, selector)) {
             revert UnknownSelector(selector);
         }
         _requireNoSwapInFlight();
@@ -322,6 +315,18 @@ contract Dispatcher {
     // =============================================================================
     // Internals
     // =============================================================================
+
+    /// @dev The Pot's venue Router, read once per call frame; refuses an unset one, which would
+    ///      otherwise delegatecall the zero address and answer every call with an empty success.
+    function _venueRouter() private view returns (address router) {
+        bytes32 slot = VENUE_ROUTER_LOCATION;
+        assembly ("memory-safe") {
+            router := sload(slot)
+        }
+        if (router == address(0)) {
+            revert VenueRouterUnset();
+        }
+    }
 
     /// @dev {DispatcherStorage.handlers}, its only member, so at the namespace's own slot.
     function _handlers() private pure returns (mapping(bytes4 => Handler) storage handlers) {

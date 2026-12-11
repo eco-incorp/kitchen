@@ -4,6 +4,7 @@ pragma solidity 0.8.27;
 interface IInstalledKitchen {
     function executionFee() external view returns (uint256);
     function router() external view returns (address);
+    function dispatcher() external view returns (address);
     function deployPot(
         address owner,
         bytes32 salt,
@@ -16,19 +17,19 @@ interface IInstalledKitchen {
 
 interface IInstalledPot {
     function router() external view returns (address);
-    function setRouter(
-        address router_
-    ) external;
+    function dispatcher() external view returns (address);
 }
 
 /// @notice Deploy-time check of an installed Kitchen and execution engine. It runs only as the
 ///         creation code of an unsigned `eth_call` and is never deployed. Inside that one call it
 ///         mints a dynamic Private Pot it owns and the Shared Pot at `salt` through the installed
-///         Kitchen, reads each Pot's Router, and cooks `program` on `engine` in each.
+///         Kitchen, checks the dynamic Pot runs the Kitchen's Dispatcher, reads each Pot's
+///         Router, and cooks `program` on `engine` in each.
 /// @dev Returns `abi.encode(kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter,
-///      privateAnswer, sharedAnswer)` as its creation result. Each answer is the Pot's raw cook
-///      output. Send twice the execution fee, or three times the fee when `dispatcher` is nonzero
-///      and the probe also checks a handler on the dynamic Private Pot.
+///      privateAnswer, sharedAnswer)` as its creation result, the Routers being each Pot's `router()`.
+///      Each answer is the Pot's raw cook output. Send twice the execution fee, or three times the
+///      fee when `dispatcher` is nonzero and the probe also checks a handler on the dynamic Private
+///      Pot, which it registers on the Dispatcher the Pot was minted on, never by moving the Pot.
 contract KitchenCookCheck {
     constructor(
         IInstalledKitchen kitchen,
@@ -40,6 +41,7 @@ contract KitchenCookCheck {
         uint256 fee = kitchen.executionFee();
         address privatePot = kitchen.deployPot(address(this), salt, false);
         address sharedPot = kitchen.deploySharedPot(salt);
+        require(IInstalledPot(privatePot).dispatcher() == kitchen.dispatcher(), "dynamic Pot not on the Dispatcher");
         bytes memory result = abi.encode(
             kitchen.router(),
             privatePot,
@@ -50,7 +52,8 @@ contract KitchenCookCheck {
             _cook(sharedPot, engine, program, fee)
         );
         if (dispatcher != address(0)) {
-            _checkHandler(kitchen, privatePot, dispatcher, engine, fee);
+            require(kitchen.dispatcher() == dispatcher, "Kitchen Dispatcher mismatch");
+            _checkHandler(kitchen, privatePot, engine, fee);
         }
         assembly ("memory-safe") {
             return(add(result, 32), mload(result))
@@ -60,11 +63,9 @@ contract KitchenCookCheck {
     function _checkHandler(
         IInstalledKitchen kitchen,
         address pot,
-        address dispatcher,
         address engine,
         uint256 fee
     ) private {
-        IInstalledPot(pot).setRouter(dispatcher);
         bytes4 selector = bytes4(keccak256("kitchenDispatcherProbe()"));
         // A known-answer program: write a word and return 1.
         bytes memory program = hex"012a0107c50101d001208ae1d18905200000000031";

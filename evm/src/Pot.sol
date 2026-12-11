@@ -17,25 +17,25 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          is through {cook}, which is where the flat execution fee is charged. The engine's gate
 ///          authenticates this Pot's compiled runtime and immutable identity, then re-derives its
 ///          CREATE3 address. At the engine's own address it only relays EVAL back to {eval}.
-///        - {router} — the {Router} swap surface this Pot was minted with, unless its owner has
-///          since named another through {setRouter}. The {fallback} delegatecalls into it. The
-///          names are the Kitchen's own, and mean the same thing one level down: the Kitchen's
-///          Router is the one its new Pots start on, a Pot's is the one it runs.
+///        - {router} — the Router this Pot swaps through. A fixed Private or Shared Pot's {fallback}
+///          delegatecalls the Kitchen's Router of its mint directly. A dynamic Private Pot's
+///          {fallback} delegatecalls the Kitchen's {Dispatcher}, fixed at mint ({dispatcher}), which
+///          forwards to the Pot's venue Router ({router}):
+///          the Kitchen's Router at mint, and afterwards whatever Router the owner names with
+///          {setRouter}.
 ///
-///      ONE BYTECODE, TWO SETTINGS. Every Pot is this contract, and two immutables set what kind:
+///      ONE BYTECODE, TWO SETTINGS. Every Pot is this contract, and its immutables set what kind:
 ///
 ///        - {owner}: who may {cook}. Zero makes the Pot SHARED: anyone may cook it, and the Kitchen's
 ///          fee is charged all the same.
-///        - `fixedRouter`: where the {fallback} goes. Nonzero FIXES the Router: the fallback runs
-///          that address and nothing else, and {setRouter} refuses. Zero keeps it in {PotStorage},
-///          where the owner moves it.
+///        - `fixedRouter` or `dispatcher`, exactly one of them nonzero: where the {fallback} goes.
+///          `fixedRouter` FIXES the Router: the fallback runs that address and nothing else, and
+///          {setRouter} refuses. `dispatcher` keeps the venue Router in storage, where the owner
+///          moves it with {setRouter}.
 ///
-///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. A program
-///      runs with this account's storage, so a Router held there is one every cooked program can
-///      rewrite, and every later swap self-call and pool callback would then run that program's
-///      choice with this Pot's funds. On a Private Pot every program is one the owner chose, so that
-///      is the owner's own risk to take, and storage keeps the Router upgradable. A Pot that runs
-///      anyone's programs cannot let any of them choose its Router, so its Router is code. A Private
+///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. On a
+///      dynamic Private Pot the venue Router is storage. A Pot that runs anyone's programs keeps its
+///      Router in code. A Private
 ///      Pot may fix its Router too ({Kitchen.deployPot} with `routerFixed`), for an owner who cooks
 ///      programs others wrote.
 ///
@@ -55,31 +55,35 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///      cancels outstanding ones with {invalidateNonces}. A Shared Pot takes none — it has no owner
 ///      to sign: see {cookSigned}.
 ///
-///      EXPLICIT CONSTRUCTION IDENTITY. The Kitchen passes owner, salt, fixed flag and Router to its
-///      CREATE3 proxy atomically. The constructor accepts only the proxy derived under that Kitchen
-///      and identity, at its nonce-one child address. The proxy never forwards runtime calls. Changing
-///      Pot code moves no prediction, but an occupied address cannot be reused for another runtime.
+///      EXPLICIT CONSTRUCTION IDENTITY. The Kitchen passes owner, salt, fixed flag, Router and its
+///      Dispatcher to its CREATE3 proxy atomically. The constructor accepts only the proxy derived
+///      under that Kitchen and identity, at its nonce-one child address. The proxy never forwards
+///      runtime calls. Changing Pot code moves no prediction, but an occupied address cannot be
+///      reused for another runtime.
 ///
-///      The Router is not an address input. Existing fixed Pots retain theirs; a new engine profile
-///      authenticates its release's fixed Router independently. Dynamic Private Routers remain
-///      owner-controlled storage. Kitchen Router changes affect future construction, not deployed Pots.
+///      Neither Router nor Dispatcher is an address input. Existing Pots keep their bindings: a
+///      Kitchen Router change reaches future construction, and a dynamic Private Pot's venue only
+///      when its owner calls {setRouter}.
 contract Pot {
     error NotOwner();
     error EmptyProgram();
     error EngineHasNoCode();
     error WrongDeployer();
-    /// @notice {setRouter} named an address with no code. A delegatecall to one succeeds and returns
-    ///         nothing, so every swap self-call and pool callback would look like it ran. The
-    ///         Kitchen's `setRouter` refuses with the same error.
+    /// @notice {setRouter} was given an address with no code: delegating to it would succeed
+    ///         having run nothing.
     error RouterHasNoCode();
+    /// @notice The Kitchen's Router did not decline an unknown selector exactly when a dynamic
+    ///         Private Pot was being minted on it, so its {Dispatcher} could not tell a handler's
+    ///         selector from the Router's.
+    error RouterMissingDecline();
     /// @notice The Kitchen had no Router when this Pot was being minted: a fresh proxy before its
     ///         first `setRouter`, or an upgrade that did not pass one.
     error RouterUnset();
-    /// @notice {setRouter} on a Pot whose Router is fixed: nothing moves it. Also {cookSigned} on such a
-    ///         Pot, every Shared Pot included, which takes no signed cooks.
+    /// @notice {setRouter} on a Pot whose Router is fixed, every Shared Pot included: nothing
+    ///         moves it.
     error RouterFixed();
-    /// @notice The Kitchen asked for a Pot with no owner and a Router in storage: one anyone could
-    ///         cook, and so one any program could re-route. No Kitchen implementation can mint it.
+    /// @notice The Kitchen asked for a Pot with no owner and a Router in storage: a Shared Pot's
+    ///         Router must be fixed. No Kitchen implementation can mint it.
     error SharedRouterNotFixed();
     /// @notice {cook} was sent less than the Kitchen's {IKitchenDeployer.executionFee}; or, for
     ///         {cookSigned}, the fee is above the smaller of the Pot's balance and the signed
@@ -107,16 +111,17 @@ contract Pot {
     /// @notice {invalidateNonces} set `mask` in the bitmap `word`.
     event NoncesInvalidated(uint256 indexed word, uint256 mask);
 
-    /// @notice {fallback} now delegatecalls `router`. Emitted at construction with the Router the Pot
-    ///         starts on, and on every {setRouter} — so a Pot's latest one names what it runs, and its
-    ///         first names the Router it started on. A fixed Pot emits it once, at construction. The
-    ///         Kitchen emits the same event when ITS Router changes; the emitting address tells the
-    ///         two apart. A program that writes {PotStorage} directly bypasses it; see there.
+    /// @notice The Pot now swaps through `router`. Emitted at construction with the Router the Pot
+    ///         starts on, and by {setRouter} when it moves a dynamic Pot's Router. A fixed Pot emits it once, at
+    /// construction. The Kitchen emits the same event when ITS Router changes; the emitting address tells
+    ///         the two apart. ADVISORY: events are a history, not the state, and may repeat or lag the
+    ///         Router a Pot runs. Read {router} for that.
     event RouterSet(address indexed router);
 
-    /// @notice The only external address allowed to {cook} or {setRouter} (besides the Pot itself,
-    ///         for the VM's self-calls), and the one whose signature a {cookSigned} carries; or zero
-    ///         for a Shared Pot, which anyone may cook. Sourced from the Kitchen at construction.
+    /// @notice The only external address allowed to {cook} or {setRouter} (besides the Pot
+    ///         itself, for the VM's self-calls), and the one whose signature a {cookSigned} carries;
+    ///         or zero for a Shared Pot, which anyone may cook. Sourced from the Kitchen at
+    ///         construction.
     address public immutable owner;
     /// @notice The caller-chosen user salt this Pot was deployed with. Part of {gateSalt}.
     bytes32 public immutable userSalt;
@@ -128,10 +133,14 @@ contract Pot {
     /// @notice The {Kitchen} that deployed this Pot and receives the execution fee.
     address public immutable kitchen;
     /// @dev The Router, when it is fixed: the Kitchen's at mint, and the only one {fallback} runs.
-    ///      Zero when it is not, and {router} is then the one in {PotStorage}. Code, so nothing a
-    ///      program does to this account's storage reaches it. Not public: {router} answers which
-    ///      Router runs either way, and the fixed flag is in the address ({gateSalt}).
+    ///      Zero when it is not. Code, so nothing a program does to this account's storage reaches
+    ///      it. Not public: {router} names it on a fixed Pot, and the fixed flag is in the address
+    ///      ({gateSalt}).
     address private immutable fixedRouter;
+    /// @dev The Kitchen's {Dispatcher} on a dynamic Private Pot, and the only code {fallback} runs
+    ///      there; zero on a fixed one. Code, like `fixedRouter`: a program can move the venue the
+    ///      Dispatcher forwards to, never the Dispatcher.
+    address public immutable dispatcher;
     /// @dev Separate immutable domain and construction chain let the gate authenticate both without
     ///      changing signed-cook refusal on a fork whose chain ID differs.
     bytes32 private immutable domainSeparator;
@@ -146,10 +155,9 @@ contract Pot {
 
     /// @notice ERC-7201 namespaced storage for the signed-cook nonces: bit `nonce & 255` of word
     ///         `nonce >> 8` is set once that nonce is used or cancelled. Nothing in the Pot clears one.
-    /// @dev Its own namespace, not a field of {PotStorage}, whose whole-word {_storeRouter} would zero
-    ///      a field packed beside the Router. A cooked program can write these words, as it can
-    ///      {PotStorage}, which is why {cookSigned} is refused where the programs a Pot runs are not
-    ///      its owner's own.
+    /// @dev Its own namespace, not a field beside the venue Router, whose whole-word store would zero
+    ///      a field packed beside it. {cookSigned} is refused on Pots whose programs are not
+    ///      their owner's own.
     /// @custom:storage-location erc7201:sauce.storage.CookNonces
     struct CookNonces {
         mapping(uint256 word => uint256 bits) bitmap;
@@ -158,63 +166,38 @@ contract Pot {
     // keccak256(abi.encode(uint256(keccak256("sauce.storage.CookNonces")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant COOK_NONCES_LOCATION = 0x08184ababcb38dd115581f50f6ee2ae87aeba9473b07b25b94798bbfbf936b00;
 
-    /// @notice ERC-7201 namespaced storage for the Pot's one mutable setting.
-    /// @dev `router` is written by the constructor and by {setRouter}, and read by every {fallback}
-    ///      call, on a Pot whose Router is not fixed. On a fixed Pot nothing writes it and nothing
-    ///      reads it.
+    /// @notice ERC-7201 namespace `sauce.storage.VenueRouter`: a dynamic Private Pot's venue Router,
+    ///         the one its {Dispatcher} forwards to. A whole word of its own; the Dispatcher declares
+    ///         the same constant and is its only other reader and writer.
+    /// @dev Written by the constructor and by {setRouter}, and read by every Dispatcher call. On
+    ///      a fixed Pot nothing writes it and nothing reads it. Not the slot of earlier Pots'
+    ///      `sauce.storage.Pot` namespace, so a Pot of an earlier generation that names the Dispatcher
+    ///      as its Router reads it as unset and fails closed, unless a program of its own has already
+    ///      written that slot.
     ///
     ///      Namespaced, not slot 0, because this account's storage is shared. The engine's SSTORE
-    ///      writes whatever key a cooked program supplies, and whatever {router} is executes here too.
-    ///      A cooked program CAN write this slot. On a Private Pot whose Router is not fixed, doing so
-    ///      moves {fallback} exactly as {setRouter} would, without its code check or its event. That
-    ///      is no new power: every program {cook} runs there is one the owner chose, and {cook}
-    ///      already hands it this account's storage and funds. On a fixed Pot — every Shared Pot —
-    ///      the write changes nothing, since {fallback} never reads the slot. What the namespace buys
-    ///      is that a program deriving its keys by hashing, as `docs/runtime/storage.md` requires,
-    ///      reaches it only through a keccak preimage. CI keeps `forge inspect Pot storageLayout`
-    ///      empty, so the Pot declares nothing at a sequential slot that a program's constant key
-    ///      could hit.
-    /// @custom:storage-location erc7201:sauce.storage.Pot
-    struct PotStorage {
-        address router;
-    }
-
-    // keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 private constant POT_STORAGE_LOCATION = 0x5dcf1afeb37fe4804d4db2aa42e07f76a76c328b0f50beb6b52ea4daec1f5f00;
-
-    function _potStorage() private pure returns (PotStorage storage $) {
-        assembly {
-            $.slot := POT_STORAGE_LOCATION
-        }
-    }
-
-    /// @dev A whole-word store. The typed `_potStorage().router = ...` would first SLOAD the slot to
-    ///      preserve its other twelve bytes, and nothing else lives there — at construction that read
-    ///      alone is a cold 2,100 gas on every Pot.
-    ///
-    ///      Which makes the slot the Router's alone, and that is a constraint on {PotStorage}, not
-    ///      a detail of this function. A field of twelve bytes or fewer added to the struct packs in
-    ///      beside `router` and is zeroed here by every `setRouter` and every Pot constructor —
-    ///      silently, with no warning and nothing to fail. A new field needs its own ERC-7201
-    ///      namespace, or this store has to become the typed one and pay the SLOAD.
-    function _storeRouter(
-        address newRouter
-    ) private {
-        assembly {
-            sstore(POT_STORAGE_LOCATION, newRouter)
-        }
-    }
+    ///      writes whatever key a cooked program supplies. On a fixed Pot — every Shared Pot —
+    ///      nothing reads the slot. What the namespace buys is that a program deriving its
+    ///      keys by hashing, as `docs/runtime/storage.md` requires, reaches it only through a keccak
+    ///      preimage. CI keeps `forge inspect Pot storageLayout` empty, so the Pot declares nothing
+    ///      at a sequential slot that a program's constant key could hit.
+    // keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
 
     /// @dev Kitchen passes construction identity explicitly through its fixed CREATE3 proxy.
     ///      Only that identity's proxy may construct this Pot, and only at its nonce-one address.
-    ///      Router zero is unset; Shared Pots must fix a nonzero Router. Kitchen checks Router code
-    ///      before selecting it. A fixed Pot stores Router in code; a dynamic Private Pot initializes {PotStorage}.
+    ///      Router zero is unset; Shared Pots must fix a nonzero Router. Kitchen checks Router and
+    ///      Dispatcher code before selecting them. A fixed Pot keeps the Router in code and ignores
+    ///      `dispatcher_`; a dynamic Private Pot keeps `dispatcher_` in code and initializes its venue
+    ///      slot with the Router, which must decline an unknown selector as the Dispatcher expects.
     constructor(
         address kitchen_,
         address owner_,
         bytes32 salt_,
         bool routerFixed,
-        address startingRouter
+        address startingRouter,
+        address dispatcher_
     ) {
         if (startingRouter == address(0)) {
             revert RouterUnset();
@@ -244,11 +227,20 @@ contract Pot {
             revert WrongDeployer();
         }
         kitchen = kitchen_;
-        fixedRouter = routerFixed ? startingRouter : address(0);
-        if (!routerFixed) {
-            _storeRouter(startingRouter);
+        if (routerFixed) {
+            fixedRouter = startingRouter;
+            emit RouterSet(startingRouter);
+        } else {
+            (bool ok, bytes memory answer) = startingRouter.staticcall(hex"ffffffff");
+            if (ok || keccak256(answer) != keccak256(abi.encodeWithSelector(0xc2a825f5, bytes4(0xffffffff)))) {
+                revert RouterMissingDecline();
+            }
+            dispatcher = dispatcher_;
+            assembly {
+                sstore(VENUE_ROUTER_LOCATION, startingRouter)
+            }
+            emit RouterSet(startingRouter);
         }
-        emit RouterSet(startingRouter);
         domainChainId = block.chainid;
         domainSeparator = keccak256(
             abi.encode(
@@ -324,9 +316,9 @@ contract Pot {
     ///      A PRIVATE POT TAKES THEM WHETHER OR NOT ITS ROUTER IS FIXED. The nonce bitmap lives in
     ///      this account's storage and a cooked program can write any of it, so a program the owner
     ///      cooks can clear a spent bit and leave an unexpired signature — public in the calldata
-    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own,
-    ///      as {setRouter}'s is, and an owner who signs nothing carries none of it. Fixing the Router
-    ///      answers a different question, and keying this on it would be permanent: `routerFixed` is
+    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own, and an owner who
+    /// signs nothing carries none of it. Fixing the Router answers a different question, and keying this on it would be
+    /// permanent: `routerFixed` is
     ///      in the CREATE3 proxy salt, so there is no re-minting at the same address without it.
     ///
     ///      As with {cook}, CALLERS MUST USE A RAW CALL AND NOT ABI-DECODE THE RESULT.
@@ -395,27 +387,9 @@ contract Pot {
         emit NoncesInvalidated(word, mask);
     }
 
-    /// @notice Point {fallback} at `newRouter`. The owner, or the Pot itself, only, and never on a
-    ///         Pot whose Router is fixed.
-    /// @dev {cook}'s gate on a Private Pot, deliberately the same one. The owner can already make this
-    ///      Pot delegatecall any engine with its storage and funds, so choosing what its fallback
-    ///      delegatecalls grants nothing new — which is also why it may be any contract, not only a
-    ///      {Router}. `address(this)` passes for the reason it passes {cook}: only code executing AS
-    ///      this Pot — a program the owner cooked, or the Router the owner chose — can call with that
-    ///      sender, and such code can already write {PotStorage} directly. A pool or token this Pot
-    ///      calls out to calls back with its own address as `msg.sender`, so none of them passes.
-    ///
-    ///      That argument, like {cook}'s, holds only while no Router lets an outside caller make this
-    ///      Pot call ITSELF with a selector of the caller's choosing. The generation-4 {Router} has
-    ///      no such path. An owner choosing any other contract must hold it to the same rule: one
-    ///      that forwards arbitrary self-calls hands {cook} and this function to whoever calls it.
-    ///
-    ///      A fixed Pot refuses everyone ({RouterFixed}), itself included, which is what keeps a
-    ///      Shared Pot's Router out of reach of the programs anyone cooks on it.
-    ///
-    ///      Refuses an address with no code, `address(0)` included. There is no sentinel for "back to
-    ///      the default": the way back is to name the Router this Pot started on, which its
-    ///      construction-time {RouterSet} records.
+    /// @notice Move a dynamic Private Pot's venue Router: the Router its {Dispatcher} forwards to.
+    ///         The owner, or the Pot itself; a fixed Pot refuses everyone ({RouterFixed}).
+    /// @dev Refuses an address with no code, `address(0)` included. The Dispatcher stays: it is code.
     function setRouter(
         address newRouter
     ) external {
@@ -426,15 +400,21 @@ contract Pot {
         if (newRouter.code.length == 0) {
             _refuse(RouterHasNoCode.selector);
         }
-        _storeRouter(newRouter);
+        assembly {
+            sstore(VENUE_ROUTER_LOCATION, newRouter)
+        }
         emit RouterSet(newRouter);
     }
 
-    /// @notice Where {fallback} delegatecalls: the Router this Pot was minted with, unless its owner
-    ///         has since named another through {setRouter}. A fixed Pot's never moves.
-    function router() external view returns (address) {
-        address fixed_ = fixedRouter;
-        return fixed_ != address(0) ? fixed_ : _potStorage().router;
+    /// @notice The Router this Pot swaps through: a fixed Pot's Router, or the venue Router a
+    ///         dynamic Private Pot's {dispatcher} forwards to.
+    function router() external view returns (address venue) {
+        venue = fixedRouter;
+        if (venue == address(0)) {
+            assembly {
+                venue := sload(VENUE_ROUTER_LOCATION)
+            }
+        }
     }
 
     /// @notice Run `program` AS this Pot, read-only: how an EVAL in a program this Pot is cooking
@@ -492,8 +472,9 @@ contract Pot {
     receive() external payable { }
 
     /// @notice Pool swap callbacks and the sauce VM's swap self-calls land here.
-    /// @dev Open forwarder to {router}; the Router applies its own onlySelf and per-pool callback
-    ///      guards. The self-call fee is NOT charged here — only {cook} charges, so the VM's own swap
+    /// @dev Open forwarder to the Router ({fixedRouter}, or {dispatcher} on a dynamic Pot); the Router applies its own
+    /// onlySelf and per-pool callback guards. The self-call fee is NOT charged here — only {cook} charges, so the
+    /// VM's own swap
     ///      self-calls (which land in this fallback) run within the one paid cook.
     fallback() external payable {
         _delegateToRouter();
@@ -514,24 +495,19 @@ contract Pot {
         return owner != address(0);
     }
 
-    /// @dev Whether {fallback} reads its Router out of code rather than storage, which is what makes
-    ///      {setRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot may be either, and
-    ///      a Shared one is always fixed ({SharedRouterNotFixed}). Nothing may read one for the other.
+    /// @dev Whether {fallback} runs a Router fixed in code rather than the {Dispatcher}, which is
+    ///      what makes {setRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot
+    ///      may be either, and a Shared one is always fixed ({SharedRouterNotFixed}). Nothing may read
+    ///      one for the other.
     function _isRouterFixed() private view returns (bool) {
         return fixedRouter != address(0);
     }
 
-    /// @dev {setRouter}'s gate, and {cook}'s on a Private Pot. There must BE an owner: `msg.sender` is
-    ///      never `address(0)`, so on a Shared Pot the later tests already refuse every caller but the
-    ///      Pot itself — which any cooked program reaches with a call to its own address. Without
-    ///      {_hasOwner} such a program could {invalidateNonces} on a Pot that spends none, emitting a
-    ///      cancellation no owner authorised. {setRouter}'s path is unchanged: a Shared Pot's Router is
-    ///      fixed by construction, so {RouterFixed} refuses there before this runs.
-    ///
-    ///      The call costs 32 bytes of runtime — a second call site is one too many for the optimizer
-    ///      to inline it — and that is paid deliberately. This contract shipped a predicate answering
-    ///      two questions; two spellings of ONE predicate, in the two gates that ask it, is the same
-    ///      hazard written smaller.
+    /// @dev {invalidateNonces}'s gate, and {cook}'s on a Private Pot. There must BE an owner:
+    ///      `msg.sender` is never `address(0)`, so on a Shared Pot the later tests already refuse
+    ///      every caller but the Pot itself — which any cooked program reaches with a call to its own
+    ///      address. Without {_hasOwner} such a program could {invalidateNonces} on a Pot that spends
+    ///      none, emitting a cancellation no owner authorised.
     function _requireOwnerOrSelf() private view {
         if (!_hasOwner() || (msg.sender != owner && msg.sender != address(this))) {
             _refuse(NotOwner.selector);
@@ -704,16 +680,15 @@ contract Pot {
         }
     }
 
-    /// @dev Forward the full calldata to {router} via delegatecall and bubble its raw return/revert
-    ///      data verbatim. A fixed Pot takes `fixedRouter` and never reads storage; any other reads
-    ///      the slot raw rather than through {router}: DELEGATECALL takes the low 160 bits of its
-    ///      address operand, which is exactly what the getter's masked read reports, so the mask
-    ///      would only cost gas on every call.
+    /// @dev Forward the full calldata via delegatecall and bubble its raw return/revert
+    ///      data verbatim: `fixedRouter` on a fixed Pot, `dispatcher` on any other. Both are code,
+    ///      so this reads no storage.
     function _delegateToRouter() private {
         address fixed_ = fixedRouter;
+        address dispatcher_ = dispatcher;
         assembly {
             let impl := fixed_
-            if iszero(impl) { impl := sload(POT_STORAGE_LOCATION) }
+            if iszero(impl) { impl := dispatcher_ }
             calldatacopy(0, 0, calldatasize())
             let ok := delegatecall(gas(), impl, 0, calldatasize(), 0, 0)
             returndatacopy(0, 0, returndatasize())

@@ -148,8 +148,8 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
     package: pkg, version: ver, commit,
     contracts: {
       Router: { bytecode: '0x6001', abi: [] },
-      Dispatcher: { bytecode: '0x6003', abi: [{ type: 'constructor', inputs: [{ type: 'address' }] }] },
-      Kitchen: { bytecode: '0x6002', abi: [] },
+      Dispatcher: { bytecode: '0x6003', abi: [] },
+      Kitchen: { bytecode: '0x6002', abi: [{ type: 'constructor', inputs: [{ type: 'address' }] }] },
       Pot: { abi: [{ type: 'constructor', inputs: [] }] },
     },
   };
@@ -163,7 +163,7 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
   const wrongConstructor = run();
   assert.equal(wrongConstructor.status, 1);
   assert.match(wrongConstructor.stderr, /Unexpected CREATE3 Pot constructor/);
-  bundle.contracts.Pot.abi[0].inputs = ['address', 'address', 'bytes32', 'bool', 'address'].map(type => ({ type }));
+  bundle.contracts.Pot.abi[0].inputs = ['address', 'address', 'bytes32', 'bool', 'address', 'address'].map(type => ({ type }));
   writeBundle();
   const result = run();
   assert.equal(result.status, 0, result.stderr);
@@ -174,8 +174,9 @@ test('EVM assembly derives content addresses and binds the committed Pot profile
   assert.equal(manifest.routerAddressing, 'content');
   assert.equal(addresses.pot.fixedRouter, addresses.contracts.router.address);
   const { keccak256 } = await import('viem');
-  const routerArg = addresses.contracts.router.address.slice(2).padStart(64, '0');
-  assert.equal(addresses.contracts.dispatcher.initCodeHash, keccak256(`0x6003${routerArg}`));
+  assert.equal(addresses.contracts.dispatcher.initCodeHash, keccak256('0x6003'));
+  const dispatcherArg = addresses.contracts.dispatcher.address.slice(2).toLowerCase().padStart(64, '0');
+  assert.equal(addresses.contracts.kitchenImplementation.initCodeHash, keccak256(`0x6002${dispatcherArg}`));
   assert.equal(addresses.pot.potProfileHash, manifest.potProfile.profileHash);
   bundle.contracts.Router.bytecode = '0x6003';
   writeBundle();

@@ -73,9 +73,9 @@ contract StaticCaller {
 }
 
 /// @title PotDispatcher
-/// @notice The {Dispatcher} as a dynamic Private Pot's Router: the Router answers first, a decline
-///         is exactly `UnknownSelector(msg.sig)`, a registered selector is cooked through the Pot's
-///         own `cook` with value `min(selfbalance(), feeCap)`, and registration is the owner's.
+/// @notice The {Dispatcher} a dynamic Private Pot is minted on: the venue Router answers first, a
+///         decline is exactly `UnknownSelector(msg.sig)`, a registered selector is cooked through the
+///         Pot's own `cook` with value `min(selfbalance(), feeCap)`, and registration is the owner's.
 /// @dev Through a real {Kitchen}, {Pot} and {Router}, with {StubEngine} as the engine. The real
 ///      engine and compiled programs are `PotDispatcherEngine.t.sol`'s.
 contract PotDispatcherTest is Test {
@@ -96,15 +96,17 @@ contract PotDispatcherTest is Test {
     event HandlerReplaced(bytes4 indexed selector, address indexed engine, address code, uint256 feeCap);
     event HandlerCleared(bytes4 indexed selector);
 
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
+
     function setUp() public {
         router = new Router();
-        dispatcher = new Dispatcher(payable(address(router)));
         kitchen = KitchenFixture.deploy(address(router));
+        dispatcher = Dispatcher(payable(kitchen.dispatcher()));
         kitchen.setExecutionFee(FEE);
         pot = Pot(payable(kitchen.deployPot(potOwner, bytes32(0))));
         engine = address(new StubEngine());
-        vm.prank(potOwner);
-        pot.setRouter(address(dispatcher));
         vm.deal(address(pot), 1 ether);
         vm.deal(stranger, 1 ether);
         vm.deal(potOwner, 1 ether);
@@ -149,13 +151,12 @@ contract PotDispatcherTest is Test {
 
     /// @notice A venue that reverts exactly `UnknownSelector(msg.sig)` under a swap forges a decline,
     ///         and the Router bubbles it. A handler for `swapV3`, registered behind a Router that
-    ///         does not declare it and carried over by `setRouter`, still does not run: the forged
-    ///         decline comes back as is, and no fee is paid.
+    ///         does not declare it and carried over a venue change, still does not run: the
+    ///         forged decline comes back as is, and no fee is paid.
     function test_aForgedDeclineFromAVenueRunsNoHandler() public {
         _behindTheSpoof();
         _add(IRouter.swapV3.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
-        vm.prank(potOwner);
-        pot.setRouter(address(dispatcher));
+        _onVenue(address(router));
         (, address code,) = Dispatcher(payable(address(pot))).handler(IRouter.swapV3.selector);
         assertTrue(code != address(0), "premise: a handler for a Router selector is stored");
 
@@ -187,14 +188,12 @@ contract PotDispatcherTest is Test {
         assertEq(uint256(vm.load(address(pot), MARK)), 0);
     }
 
-    /// @notice A handler registered behind one Router survives a move to a Dispatcher whose Router
-    ///         declares its selector. When that Router passes up an exact decline for it, the
-    ///         handler does not run.
-    function test_aHandlerGoneStaleAcrossARouterSwitchDoesNotRun() public {
+    /// @notice A handler registered behind one venue survives an upgrade to a venue that declares
+    ///         its selector. When that Router passes up an exact decline for it, the handler does not
+    ///         run.
+    function test_aHandlerGoneStaleAcrossAnUpgradeDoesNotRun() public {
         _add(ForgingRouter.relay.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
-        Dispatcher onForging = new Dispatcher(address(new ForgingRouter()));
-        vm.prank(potOwner);
-        pot.setRouter(address(onForging));
+        _onVenue(address(new ForgingRouter()));
         uint256 kitchenBefore = address(kitchen).balance;
 
         (bool ok, bytes memory answer) = address(pot).call(abi.encodeCall(ForgingRouter.relay, (1)));
@@ -210,15 +209,8 @@ contract PotDispatcherTest is Test {
             .addHandler(ForgingRouter.relay.selector, engine, Program.build(Program.sstore(MARK, 8)), 1 ether, true);
     }
 
-    function test_missingRouterDeclineIsRefused() public {
-        StaticCaller incompatible = new StaticCaller();
-        vm.expectRevert(Dispatcher.RouterMissingDecline.selector);
-        new Dispatcher(address(incompatible));
-    }
-
     function test_dispatcherSelectorsCannotBeRegistered() public {
-        bytes4[3] memory selectors =
-            [Dispatcher.addHandler.selector, Dispatcher.handler.selector, bytes4(keccak256("swapRouter()"))];
+        bytes4[2] memory selectors = [Dispatcher.addHandler.selector, Dispatcher.handler.selector];
         bytes memory program = Program.build(Program.word(1));
         for (uint256 i; i < selectors.length; ++i) {
             vm.prank(potOwner);
@@ -227,9 +219,22 @@ contract PotDispatcherTest is Test {
         }
     }
 
-    function test_aDispatcherNeedsARouterWithCode() public {
-        vm.expectRevert(Dispatcher.RouterHasNoCode.selector);
-        new Dispatcher(makeAddr("nothing"));
+    /// @notice A Pot with no venue Router, such as an earlier-generation Pot that names this
+    ///         Dispatcher as its Router, fails closed on every path: nothing forwards to the zero
+    ///         address, nothing registers, and nothing adopts a venue on first call.
+    function test_anUnsetVenueFailsClosed() public {
+        vm.store(address(pot), VENUE_ROUTER_LOCATION, bytes32(0));
+        assertEq(pot.router(), address(0), "premise: unset");
+
+        (bool ok, bytes memory answer) = address(pot).call(abi.encodeWithSelector(HANDLE, uint256(1)));
+        assertFalse(ok);
+        assertEq(answer, abi.encodeWithSelector(Dispatcher.VenueRouterUnset.selector), "the fallback");
+
+        vm.startPrank(potOwner);
+        vm.expectRevert(Dispatcher.VenueRouterUnset.selector);
+        Dispatcher(payable(address(pot))).addHandler(HANDLE, engine, Program.build(Program.word(1)), 0, false);
+        vm.stopPrank();
+        assertEq(pot.router(), address(0), "still unset");
     }
 
     /// @notice No handler: `UnknownSelector(msg.sig)`, for short calldata too.
@@ -439,47 +444,43 @@ contract PotDispatcherTest is Test {
     // Selectors and the swap path
     // =========================================================================================
 
-    /// @notice The Dispatcher's own selectors are declared by neither the Router nor the Pot, so
-    ///         neither can shadow them, and they shadow nothing.
+    /// @notice The Dispatcher's registration selectors are declared by neither the Router nor the
+    ///         Pot, so neither can shadow them, and they shadow nothing. The upgrade selectors are
+    ///         the Pot's own on purpose: it answers them on a fixed Pot and hands them over here.
     function test_theDispatchersSelectorsAreItsOwn() public {
-        bytes4[3] memory own =
-            [Dispatcher.addHandler.selector, Dispatcher.handler.selector, bytes4(keccak256("swapRouter()"))];
-        Pot plain = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)))));
+        bytes4[2] memory own = [Dispatcher.addHandler.selector, Dispatcher.handler.selector];
+        Pot pinned = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)), true)));
         for (uint256 i; i < own.length; ++i) {
             (, bytes memory fromRouter) = address(router).call(abi.encodeWithSelector(own[i]));
             assertEq(fromRouter, abi.encodeWithSelector(Router.UnknownSelector.selector, own[i]), "not the Router's");
-            (, bytes memory fromPot) = address(plain).call(abi.encodeWithSelector(own[i]));
+            (, bytes memory fromPot) = address(pinned).call(abi.encodeWithSelector(own[i]));
             assertEq(fromPot, abi.encodeWithSelector(Router.UnknownSelector.selector, own[i]), "not the Pot's");
         }
-        assertEq(Dispatcher(payable(address(pot))).swapRouter(), address(router));
+        assertEq(pot.dispatcher(), address(dispatcher));
+        assertEq(pot.router(), address(router));
     }
 
-    /// @notice A cooked swap and its pool callback go through the Router behind the Dispatcher, and
-    ///         what that costs over the Router alone stays within a few thousand gas.
+    /// @notice A cooked swap and its pool callback go through the venue Router behind the
+    ///         Dispatcher, and what that costs over a Pot fixed to the Router alone stays within a few
+    ///         thousand gas.
     function test_aSwapThroughTheDispatcherAndWhatItCosts() public {
         (MockV3Pool pool, address tokenA, address tokenB) = _pool();
-        bytes memory program = Program.build(
-            Program.call(
-                address(pot), abi.encodeCall(IRouter.swapV3, (address(pool), tokenA, true, 1e18, 0, address(pot)))
-            )
-        );
+        Pot pinned = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)), true)));
         ERC20Mock(tokenA).mint(address(pot), 2e18);
+        ERC20Mock(tokenA).mint(address(pinned), 2e18);
 
+        // Each measured from the same state, so neither pays the other's cold pool and token slots.
         uint256 snapshot = vm.snapshotState();
-        vm.prank(potOwner);
-        pot.setRouter(address(router));
-        uint256 direct = _cookedGas(program);
+        uint256 direct = _cookedGas(pinned, _swapProgram(pinned, pool, tokenA));
         vm.revertToState(snapshot);
-
-        vm.prank(potOwner);
-        pot.setRouter(address(dispatcher));
-        uint256 through = _cookedGas(program);
+        uint256 through = _cookedGas(pot, _swapProgram(pot, pool, tokenA));
         assertEq(IERC20(tokenB).balanceOf(address(pot)), 1e18, "the swap paid out");
         assertEq(IERC20(tokenA).balanceOf(address(pool)), 1_000_001e18, "the callback paid the pool");
-        // Two calls cross the Dispatcher: the program's `swapV3` and the pool's callback.
-        console2.log("cook + swapV3, Router alone:", direct);
+        // Two calls cross the Dispatcher: the program's `swapV3` and the pool's callback. The first
+        // touches the Dispatcher's account and the venue slot cold; the second finds both warm.
+        console2.log("cook + swapV3, fixed Router:", direct);
         console2.log("cook + swapV3, Dispatcher  :", through);
-        assertLt(through - direct, 6000, "two extra delegatecall hops, no storage read");
+        assertLt(through - direct, 9000, "two extra delegatecall hops and a venue read per frame");
     }
 
     // =========================================================================================
@@ -504,11 +505,31 @@ contract PotDispatcherTest is Test {
         Dispatcher(payable(address(pot))).addHandler(selector, engine, program, feeCap, true);
     }
 
-    /// @dev Move the Pot behind a Dispatcher whose Router is a {SpoofRouter}.
+    /// @dev Move the Pot's venue to a {SpoofRouter}, the Kitchen's way.
     function _behindTheSpoof() internal {
-        Dispatcher onSpoof = new Dispatcher(address(new SpoofRouter()));
+        _onVenue(address(new SpoofRouter()));
+    }
+
+    /// @dev Publish `venue` as the Kitchen's Router and have the owner move to it.
+    function _onVenue(
+        address venue
+    ) internal {
+        kitchen.setRouter(venue);
         vm.prank(potOwner);
-        pot.setRouter(address(onSpoof));
+        pot.setRouter(venue);
+    }
+
+    function _swapProgram(
+        Pot target,
+        MockV3Pool pool,
+        address tokenIn
+    ) internal pure returns (bytes memory) {
+        return Program.build(
+            Program.call(
+                address(target),
+                abi.encodeCall(IRouter.swapV3, (address(pool), tokenIn, true, 1e18, 0, address(target)))
+            )
+        );
     }
 
     function _pool() internal returns (MockV3Pool pool, address tokenA, address tokenB) {
@@ -521,12 +542,13 @@ contract PotDispatcherTest is Test {
     }
 
     function _cookedGas(
+        Pot target,
         bytes memory program
     ) internal returns (uint256 used) {
         vm.deal(potOwner, 1 ether);
         vm.prank(potOwner);
         uint256 before = gasleft();
-        (bool ok,) = address(pot).call{ value: FEE }(abi.encodeCall(Pot.cook, (engine, program)));
+        (bool ok,) = address(target).call{ value: FEE }(abi.encodeCall(Pot.cook, (engine, program)));
         used = before - gasleft();
         assertTrue(ok, "the cooked swap ran");
     }

@@ -461,10 +461,13 @@ async function main() {
     : await loadCreation(targets, network.id, explorer.params.apikey);
   if (release.addresses.contracts?.dispatcher) {
     const dispatcher = release.addresses.contracts.dispatcher.address.toLowerCase();
-    const router = release.addresses.contracts.router.address;
-    const expected = `${contracts.Dispatcher.bytecode}${router.slice(2).padStart(64, "0")}`.toLowerCase();
-    if (creation.get(dispatcher)?.toLowerCase() !== expected) {
-      throw new Error("Dispatcher creation does not bind the released Router");
+    if (creation.get(dispatcher)?.toLowerCase() !== contracts.Dispatcher.bytecode.toLowerCase()) {
+      throw new Error("Dispatcher creation does not match the released bytecode");
+    }
+    const implementation = release.addresses.contracts.kitchenImplementation.address.toLowerCase();
+    const expected = `${contracts.Kitchen.bytecode}${dispatcher.slice(2).padStart(64, "0")}`.toLowerCase();
+    if (creation.get(implementation)?.toLowerCase() !== expected) {
+      throw new Error("Kitchen implementation creation does not bind the released Dispatcher");
     }
   }
   const prepared = targets.map(([name, address]) =>

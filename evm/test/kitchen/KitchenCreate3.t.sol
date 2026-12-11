@@ -44,7 +44,7 @@ contract KitchenCreate3Test is Test {
 
     function test_factoryUsesKitchenScopedCreate3ForEveryPotKind() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address owner = makeAddr("owner");
         bytes32 salt = keccak256("create3");
@@ -70,13 +70,16 @@ contract KitchenCreate3Test is Test {
             assertEq(pot.userSalt(), salt);
             assertEq(pot.gateSalt(), deploymentSalt);
             assertEq(pot.router(), router);
+            assertEq(
+                pot.dispatcher(), kind == 0 ? kitchen.dispatcher() : address(0), "a dynamic Pot runs the Dispatcher"
+            );
             assertEq(kind == 2 ? kitchen.deploySharedPot(salt) : kitchen.deployPot(owner, salt, fixedRouter), deployed);
         }
     }
 
     function test_factoryRefusesAnOccupiedAddressWithForeignCode() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address owner = makeAddr("owner");
         address occupied = kitchen.predictPot(owner, bytes32(0));
@@ -87,10 +90,10 @@ contract KitchenCreate3Test is Test {
 
     function test_constructorRefusesUnrelatedDeployer() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         vm.expectRevert(Pot.WrongDeployer.selector);
-        new Pot(address(kitchen), makeAddr("owner"), bytes32(0), false, router);
+        new Pot(address(kitchen), makeAddr("owner"), bytes32(0), false, router, router);
     }
 
     /// @dev The ownerless non-fixed check runs before the proxy authentication, so a direct
@@ -98,15 +101,15 @@ contract KitchenCreate3Test is Test {
     ///      swallows the child's revert data.
     function test_constructorRefusesOwnerlessPotWithAMutableRouter() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         vm.expectRevert(Pot.SharedRouterNotFixed.selector);
-        new Pot(address(kitchen), address(0), bytes32(0), false, router);
+        new Pot(address(kitchen), address(0), bytes32(0), false, router, router);
     }
 
     function test_constructorRefusesLaterChildrenOfTheCanonicalPotProxy() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address owner = makeAddr("owner");
         bytes32 salt = keccak256("later child");
@@ -137,7 +140,7 @@ contract KitchenCreate3Test is Test {
     /// @dev Unused metadata can leave execution intact without matching the Kitchen's Pot profile.
     function test_anUnusedMetadataByteChangeLeavesPotExecutionIntact() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address engine = address(new StubEngine());
         address pot = kitchen.deployPot(address(this), bytes32(0), true);
@@ -165,8 +168,8 @@ contract KitchenCreate3Test is Test {
     function test_fixedRouterOccupantIsNotReturnedAsCurrentProfileAfterRouterChange() public {
         address router = makeAddr("router");
         address nextRouter = makeAddr("nextRouter");
-        vm.etch(router, hex"00");
-        vm.etch(nextRouter, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
+        vm.etch(nextRouter, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address owner = makeAddr("owner");
         address existing = kitchen.deployPot(owner, bytes32(0), true);
@@ -182,7 +185,7 @@ contract KitchenCreate3Test is Test {
     ///      so one changed copy of any of them is another contract.
     function test_factoryRefusesAnOccupantWithAnyChangedImmutableCopy() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         Kitchen kitchen = KitchenFixture.deploy(router);
         address owner = makeAddr("owner");
         address pot = kitchen.deployPot(owner, bytes32(0), true);
@@ -223,7 +226,7 @@ contract KitchenCreate3LifecycleTest is Test {
 
     function setUp() public {
         address router = makeAddr("router");
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         kitchen = KitchenFixture.deploy(router);
         lifecycle = new PotLifecycle();
         destroyer = makeAddr("destroyer");

@@ -8,6 +8,7 @@ import { Kitchen } from "../../src/Kitchen.sol";
 import { KitchenProxy } from "../../src/KitchenProxy.sol";
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
+import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Program, StubEngine } from "../helpers/StubEngine.sol";
 import { KitchenV1, PotV1 } from "./fixtures/KitchenV1.sol";
 import { ERC1967Utils } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
@@ -44,7 +45,7 @@ contract KitchenRouterTest is Test {
     function setUp() public {
         routerA = address(new Router());
         routerB = address(new Router());
-        implementation = new Kitchen();
+        implementation = KitchenFixture.implementation();
         kitchen = Kitchen(payable(new KitchenProxy(address(implementation), operator, 1)));
         vm.startPrank(operator);
         kitchen.setExecutionFee(0);
@@ -95,7 +96,7 @@ contract KitchenRouterTest is Test {
 
     /// @notice THE PROPERTY: a Router switch is one owner call on the SAME implementation. It moves no
     ///         Pot address: Pots minted after it start on the new Router, a Pot minted before it
-    ///         keeps its own until its owner opts in, and both keep cooking.
+    ///         keeps its own until its owner adopts the new one, and both keep cooking.
     function test_setRouterMovesNewPotsOnlyOnTheSameImplementation() public {
         address engine = address(new StubEngine());
         bytes32 hashBefore = kitchen.potInitCodeHash();
@@ -134,7 +135,7 @@ contract KitchenRouterTest is Test {
         existing.setRouter(routerB);
         vm.prank(potOwner);
         existing.setRouter(routerB);
-        assertEq(existing.router(), routerB, "the owner opted in");
+        assertEq(existing.router(), routerB, "the owner moved it");
         assertTrue(_cooks(existing, engine));
     }
 
@@ -169,7 +170,7 @@ contract KitchenRouterTest is Test {
         assertEq(PotV1(payable(v1Pot)).router(), routerA, "premise: a generation-2 Pot on its immutable Router");
         assertEq(vm.load(address(live), ROUTER_SLOT), bytes32(0), "premise: generation 2 never wrote the word");
 
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.expectEmit(true, false, false, false, address(live));
         emit RouterSet(routerB);
         vm.prank(operator);
@@ -194,7 +195,7 @@ contract KitchenRouterTest is Test {
     ///         until the owner sets one.
     function test_anUpgradeWithoutSetRouterLeavesTheKitchenUnableToMint() public {
         Kitchen live = Kitchen(payable(new KitchenProxy(address(new KitchenV1(routerA)), operator, 1 gwei)));
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         live.upgradeToAndCall(address(next), "");
         assertEq(live.router(), address(0));
@@ -206,10 +207,10 @@ contract KitchenRouterTest is Test {
     }
 
     /// @notice The upgrade from the implementation every mainnet runs. A Pot it minted keeps its Router
-    ///         in its own storage, answers its own owner's `setRouter`, and keeps cooking. The proxy's
-    ///         fee and Router keep their offsets. Pots minted after the upgrade are new Pot code: a new
-    ///         hash, so new addresses for the same owner and salt. Shared Pots exist from the upgrade
-    ///         on. Which engine accepts which Pot code is each engine's to decide.
+    ///         in its own storage, answers its own owner's legacy `setRouter`, and keeps cooking. The
+    ///         proxy's fee and Router keep their offsets. Pots minted after the upgrade are new Pot
+    ///         code: a new hash, so new addresses for the same owner and salt. Shared Pots exist from
+    ///         the upgrade on. Which engine accepts which Pot code is each engine's to decide.
     function test_theUpgradeFromTheLiveImplementationLeavesItsPotsAsTheyWere() public {
         vm.etch(LIVE_IMPLEMENTATION, vm.ffi(_cat("fixtures/kitchen-evm-1.1.0-implementation.runtime.hex")));
         assertEq(keccak256(LIVE_IMPLEMENTATION.code), LIVE_IMPLEMENTATION_RUNTIME_KECCAK, "the live implementation");
@@ -223,14 +224,16 @@ contract KitchenRouterTest is Test {
         Pot oldPot = Pot(payable(live.deployPot(potOwner, salt)));
         assertEq(oldPot.router(), routerA, "premise: an old Pot on its own Router");
 
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         live.upgradeToAndCall(address(next), "");
 
         assertEq(live.router(), routerA, "the Kitchen's Router survives at its offset");
         assertEq(live.executionFee(), 0, "and the fee at its");
+        // Raw: this tree's `Pot.setRouter` is `pure`, so a typed call would be a STATICCALL.
         vm.prank(potOwner);
-        oldPot.setRouter(routerB);
+        (bool switched,) = address(oldPot).call(abi.encodeWithSelector(Pot.setRouter.selector, routerB));
+        assertTrue(switched, "the old Pot's setter");
         assertEq(oldPot.router(), routerB, "an old Pot still answers its owner");
         assertTrue(_cooks(oldPot, engine), "and keeps cooking");
 
@@ -255,12 +258,12 @@ contract KitchenRouterTest is Test {
         assertTrue(_cooksAs(shared, makeAddr("stranger"), engine), "a Shared Pot too, for anyone");
     }
 
-    /// @notice The implementation's bytecode depends on its own address (UUPS's `__self`) and the Pot
-    ///         creation code, and on nothing a Router rollout changes: two implementations, behind
-    ///         proxies on different Routers, carry the same code once each one's own address is
-    ///         blanked. Its constructor takes no argument at all.
+    /// @notice The implementation's bytecode depends on its own address (UUPS's `__self`), the Pot
+    ///         creation code and its Dispatcher, and on nothing a Router rollout changes: two
+    ///         implementations on the same Dispatcher, behind proxies on different Routers, carry
+    ///         the same code once each one's own address is blanked.
     function test_theImplementationBytecodeDoesNotDependOnTheRouter() public {
-        Kitchen other = new Kitchen();
+        Kitchen other = KitchenFixture.implementation(implementation.dispatcher());
         Kitchen otherProxy = Kitchen(payable(new KitchenProxy(address(other), operator, 1)));
         vm.prank(operator);
         otherProxy.setRouter(routerB);
