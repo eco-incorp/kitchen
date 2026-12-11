@@ -10,9 +10,10 @@ Dispatcher and hold no handlers.
 
 ## Installing
 
-Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`; a Router with no code is
-refused, `RouterHasNoCode`; incompatible fallback is refused with `RouterMissingDecline` or may run out of gas), then have the Pot's
-owner call `pot.setRouter(dispatcher)`. The Kitchen's default Router does not change, so this is
+Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`). The constructor rejects
+a Router with no code (`RouterHasNoCode`) or without the expected fallback (`RouterMissingDecline`).
+If the fallback exhausts the probe's gas, deployment can fail without a revert reason.
+Then have the Pot owner call `pot.setRouter(dispatcher)`. The Kitchen's default Router does not change, so this is
 opt-in, Pot by Pot. To leave, the owner calls `setRouter` with the Router again. The handlers stay in
 the Pot's storage, unrun, until it returns.
 
@@ -61,7 +62,8 @@ with value `min(selfbalance(), feeCap)`.
 - **The trailing word is the program's own length.** A compiled program cannot know where its own
   bytes end, so it reads the last 32 bytes of its calldata to find where the arguments start. It
   then decodes `(bytes32 caller, bytes32 value, bytes data)` from there, as flat parameters, not as
-  a tuple. `PotDispatcherEngine.t.sol` runs compiled programs that do exactly this on a real engine.
+  a tuple. `PotDispatcherEngine.t.sol` checks this with compiled programs on an engine built for the
+  test Pot profile, not a deployed engine.
 - **The fee is `cook`'s own.** `cook` charges the Kitchen's execution fee as it stands when the call
   arrives. `feeCap` is only the most one run may hand `cook`. The fee is paid out of
   `min(selfbalance(), feeCap)`, and the rest never leaves the Pot. When that is below the fee, the
@@ -175,8 +177,8 @@ From `evm`, `forge test --match-path 'test/kitchen/PotDispatcher*.t.sol'`:
 
 - `PotDispatcher.t.sol`: dispatch order, the exact-decline rule, the fee and its cap, static calls,
   the appended arguments, registration and its refusals, selectors, and the swap path's gas.
-- `PotDispatcherEngine.t.sol`: compiled programs on a real engine (see `EngineFixture.sol` for its
-  provenance).
+- `PotDispatcherEngine.t.sol`: compiled programs on an engine built for the test Pot profile, not a
+  deployed engine.
 - `PotDispatcherInFlight.t.sol`: the swap mark on every venue family, before and after a callback
   pays, under nesting, and after a reverted leg.
 - `PotDispatcherRollout.t.sol`: a 1.1.0 Pot opting in.

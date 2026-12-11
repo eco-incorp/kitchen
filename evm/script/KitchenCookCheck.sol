@@ -27,8 +27,8 @@ interface IInstalledPot {
 ///         Kitchen, reads each Pot's Router, and cooks `program` on `engine` in each.
 /// @dev Returns `abi.encode(kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter,
 ///      privateAnswer, sharedAnswer)` as its creation result. Each answer is the Pot's raw cook
-///      output. A failed mint or cook reverts with the callee's revert data. Send twice the
-///      Kitchen's execution fee.
+///      output. Send twice the execution fee, or three times the fee when `dispatcher` is nonzero
+///      and the probe also checks a handler on the dynamic Private Pot.
 contract KitchenCookCheck {
     constructor(
         IInstalledKitchen kitchen,

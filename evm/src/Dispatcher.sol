@@ -68,7 +68,9 @@ contract Dispatcher {
     error RouterSelector(bytes4 selector);
     /// @notice The constructor was given a Router with no code.
     error RouterHasNoCode();
+    /// @notice The Router did not return the exact decline for the constructor probe.
     error RouterMissingDecline();
+    /// @notice A registration named one of the Dispatcher's own selectors.
     error DispatcherSelector(bytes4 selector);
 
     // =============================================================================

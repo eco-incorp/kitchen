@@ -246,7 +246,7 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
   const { evmCompatibilityCook } = await import('../.github/scripts/evm-kitchen-deploy.mjs');
   const { predictPot } = await import('../.github/scripts/evm-kitchen-profile.mjs');
   const deployer = require('../.github/evm-deploy-identity.json').deployer.toLowerCase();
-  const target = { verificationPot: at('1'), kitchen: at('2'), router: at('4') };
+  const target = { verificationPot: at('1'), kitchen: at('2'), router: at('4'), dispatcher: at('5') };
   const probe = '0x6080';
   const nonce = 5n;
   const creator = getContractAddress({ from: deployer, nonce }).toLowerCase();
@@ -259,7 +259,7 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
   const calls = [];
   const blockHash = `0x${'ab'.repeat(32)}`;
   const salts = [];
-  const viewWith = (change, hash = blockHash) => ({
+  const viewWith = (change, hash = blockHash, checkHandler = false) => ({
     hash,
     nonce: async who => { assert.equal(who, deployer); return nonce; },
     call: async (tx, overrides) => {
@@ -268,10 +268,12 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
       if (tx.to === target.verificationPot) return answer;
       assert.equal(tx.to, undefined);
       assert.equal(tx.from, deployer);
-      assert.equal(tx.value, '0xe', 'two execution fees');
+      assert.equal(BigInt(tx.value), checkHandler ? 21n : 14n);
       assert.ok(tx.data.startsWith(probe));
-      const [kitchen, engine, program, salt] = decodeAbiParameters(
-        [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }], `0x${tx.data.slice(probe.length)}`);
+      const [kitchen, engine, program, salt, dispatcher] = decodeAbiParameters(
+        [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }],
+        `0x${tx.data.slice(probe.length)}`);
+      assert.equal(dispatcher.toLowerCase(), checkHandler ? target.dispatcher : zeroAddress);
       assert.deepEqual([kitchen.toLowerCase(), engine.toLowerCase(), program], [target.kitchen, evm.counterpart.address, '0xabcd']);
       salts.push([hash, salt]);
       return results(salt, change).toLowerCase();
@@ -287,6 +289,8 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
     ['sauce:installed-pair-probe', keccak256('0xabcd'), target.router, blockHash])));
   await evmCompatibilityCook(viewWith({}, `0x${'cd'.repeat(32)}`), target, rehearsal, evm.counterpart.address, 'abcd', true, probe);
   assert.notEqual(salts.at(-1)[1], salts.at(-2)[1]);
+  await evmCompatibilityCook(viewWith({}, blockHash, true), target, rehearsal, evm.counterpart.address,
+    'abcd', true, probe, true);
   await assert.rejects(evmCompatibilityCook(viewWith({}, null), target, rehearsal, evm.counterpart.address, 'abcd', true, probe),
     /pinned block hash/);
   // Rehearsal keeps the single fixed-Pot cook.
