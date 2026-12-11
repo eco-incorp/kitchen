@@ -43,8 +43,8 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
   and calldata of one to three bytes, reverted with empty data. It now reverts
   `UnknownSelector(bytes4)`, on every Pot that runs this Router, fixed and Shared ones included.
   Callers checked for reliance on the old empty revert or on `supportsInterface` reverting:
-  `sauce-sdk` (`0d7c571b`), the solver (`ad0fa9c43`) and eco-routes (`fb82fa7`). Eco-routes never
-  calls a Pot. The solver's empty-data checks are on `getCode`, not on revert data. The SDK's
+  `sauce-sdk` (`0d7c571b`), an internal caller, and eco-routes (`fb82fa7`). Eco-routes never
+  calls a Pot. That internal caller's empty-data checks are on `getCode`, not on revert data. The SDK's
   branch on empty revert data only to report "no reason" in diagnostics (`sdk/src/cli/rehearse.ts`,
   `dev-tools/src/testing/program.ts`). None decides what a Pot supports from it, and none calls
   `supportsInterface` on a Pot. Those diagnostics now
