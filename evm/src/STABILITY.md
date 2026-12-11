@@ -2,8 +2,9 @@
 
 ## Pending v1 exception: Pot Routers only the Kitchen approves
 
-Pots minted by an implementation built from this tree run only
-Routers the Kitchen approves. This breaks the Pot ABI and behavior of new Pots, and needs explicit
+On Pots minted by an implementation built from this tree, the Router moves only to the
+Kitchen's current Router, and every cook must end on the Router it started with or the Kitchen's
+current Router. This breaks the Pot ABI and behavior of new Pots, and needs explicit
 approval before release. It covers exactly these changes:
 
 - **Every new dynamic Private Pot runs the Kitchen's `Dispatcher`,** bound at mint in code and
