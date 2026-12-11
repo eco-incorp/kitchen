@@ -194,10 +194,11 @@ test('main deploys a maintenance patch only from its own protected line branch',
   const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const { dir, release, branchEndpoint, replies, request } = releaseFixture(t);
   const branch = 'releases/kitchen-evm/1.2.x', tip = 'c'.repeat(40);
-  const rules = `rules/branches/${branch}?per_page=100`, head = `git/ref/heads/${branch}`;
+  const rules = `rules/branches/${encodeURIComponent(branch)}?per_page=100`, head = `git/ref/heads/${branch}`;
   const line = `compare/${release.commit}...${tip}?per_page=1`;
-  const review = count => ({ type: 'pull_request', parameters: { required_approving_review_count: count } });
-  const protectedRules = [{ type: 'creation' }, { type: 'deletion' }, { type: 'non_fast_forward' }, review(1)];
+  const review = (count, ruleset_id = 1) => ({ type: 'pull_request', ruleset_id, parameters: { required_approving_review_count: count } });
+  const protectedRules = [{ type: 'creation', ruleset_id: 2 }, { type: 'deletion', ruleset_id: 1 },
+    { type: 'non_fast_forward', ruleset_id: 1 }, review(1)];
   // A maintenance tag is never on main: main's history diverges from it.
   replies[branchEndpoint] = { status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } };
   replies[rules] = protectedRules;
@@ -211,6 +212,7 @@ test('main deploys a maintenance patch only from its own protected line branch',
     [rules, protectedRules.filter(rule => rule.type !== 'creation')],
     [rules, protectedRules.filter(rule => rule.type !== 'non_fast_forward')],
     [rules, [...protectedRules.slice(0, 3), review(0)]],
+    [rules, [{ type: 'creation', ruleset_id: 1 }, ...protectedRules.slice(1)]],
     [rules, protectedRules.slice(0, 3)],
     [rules, [...protectedRules, ...Array.from({ length: 96 }, () => ({ type: 'required_signatures' }))]],
     [rules, {}],
@@ -310,4 +312,20 @@ test('the protected job cannot apply after reviewed Kitchen state or actions cha
   ]) {
     assert.notEqual(bind(state), bind(plan));
   }
+});
+
+test('a failed GitHub read reports the gh exit status and first stderr line', async (t) => {
+  const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const bin = mkdtempSync(join(tmpdir(), 'kitchen-fake-gh-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "HTTP 404: Not Found (fixture)" >&2\nexit 4\n', { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, GH_TOKEN: process.env.GH_TOKEN };
+  t.after(() => {
+    process.env.PATH = saved.PATH;
+    if (saved.GH_TOKEN === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = saved.GH_TOKEN;
+  });
+  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GH_TOKEN: 'fixture-token' });
+  assert.throws(() => prepareDeployRelease('kitchen-evm', '1.2.3', join(bin, 'out')),
+    /Could not read the canonical Kitchen release via GitHub \(gh exit 4: HTTP 404: Not Found \(fixture\)\)/);
 });

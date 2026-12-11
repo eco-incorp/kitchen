@@ -80,23 +80,27 @@ for (const [file, jobName, input, chainWriter] of workflows) {
   });
 }
 
-// A sparse checkout must ship every local module its listed scripts import, or the job dies before its first check.
-test('sparse checkouts ship the static import closure of every listed script', () => {
+// A sparse checkout must ship every script its job runs and every local module those scripts import, statically or
+// dynamically, or the job dies before its first check.
+test('sparse checkouts ship every script a job runs and its import closure', () => {
   const { readdirSync } = require('node:fs');
   const { dirname, normalize } = require('node:path');
   const imports = file => [...readFileSync(join(root, file), 'utf8')
-    .matchAll(/^\s*(?:import|export)\b[^'"]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s*['"](\.{1,2}\/[^'"]+)['"]/gm)]
-    .map(match => normalize(join(dirname(file), match[1] ?? match[2])));
+    .matchAll(/\b(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)]
+    .map(match => normalize(join(dirname(file), match[1])));
   let checked = 0;
   for (const name of readdirSync(join(root, '.github/workflows'))) {
     const { jobs } = load(readFileSync(join(root, '.github/workflows', name), 'utf8'));
-    for (const step of Object.values(jobs).flatMap(job => job.steps ?? [])) {
-      const listed = step.with?.['sparse-checkout']?.split('\n').map(line => line.trim()).filter(Boolean);
-      if (!listed) continue;
-      const pending = listed.filter(file => file.endsWith('.mjs'));
-      for (const file of pending) {
+    for (const [jobName, job] of Object.entries(jobs)) {
+      const sparse = (job.steps ?? []).filter(step => step.with?.['sparse-checkout']);
+      if (!sparse.length) continue;
+      assert.equal(sparse.length, 1, `${name}/${jobName}: one sparse checkout per job`);
+      const listed = sparse[0].with['sparse-checkout'].split('\n').map(line => line.trim()).filter(Boolean);
+      const runs = (job.steps ?? []).flatMap(step => [...(step.run ?? '').matchAll(/\.github\/scripts\/[\w.-]+\.mjs/g)].map(match => match[0]));
+      for (const file of [...runs, ...listed.filter(file => file.endsWith('.mjs'))]) {
+        assert.ok(listed.includes(file), `${name}/${jobName}: runs ${file}, missing from its sparse checkout`);
         for (const dependency of imports(file)) {
-          assert.ok(listed.includes(dependency), `${name}: ${file} imports ${dependency}, missing from its sparse checkout`);
+          assert.ok(listed.includes(dependency), `${name}/${jobName}: ${file} imports ${dependency}, missing from its sparse checkout`);
         }
         checked++;
       }

@@ -75,6 +75,14 @@ Protect `main`. Create the single `release-deploy` environment explicitly. Restr
 
 Each write job verifies a fresh dispatch, the current reviewer rule, and a GitHub-recorded approval for that run and `release-deploy`. If GitHub does not report valid approval or policy, the job stops. Release publishing, record-only recovery, and anonymous Blockscout submission also require approval; they need no chain signer. Redispatch for a fresh approval instead of using **Re-run failed jobs**.
 
+**Kitchen EVM maintenance lines.** A patch for an older EVM line is published from `releases/kitchen-evm/<major>.<minor>.x` (see the [release skill](../../.agents/skills/kitchen-release/SKILL.md#maintenance-patches)). Publishing and deploy read the line's branch rules and refuse it unless all of these hold:
+
+- **Restrict creations** comes from its own ruleset, separate from the review rules. Creating a line needs a bypass actor, and a bypass in the review ruleset would also skip review.
+- The ruleset with **Restrict deletions**, **Block force pushes** and **Require a pull request** (at least one approval) has no bypass actor set to *always*. The rules API does not report bypass lists, so the tooling cannot check this; the owner keeps it true.
+- Only rulesets count. Classic branch protection is not reported by the rules API, so a line protected that way is refused.
+
+The environment that approves publishing must allow `releases/kitchen-evm/*`. Dispatch one release publisher at a time: EVM and SVM share the `kitchen-release` concurrency group, and GitHub keeps one pending run per group, so a newly queued publisher cancels one already pending.
+
 | Secret | Scope | Used by |
 | --- | --- | --- |
 | `ALCHEMY_API_KEY` | Repository | Alchemy-backed RPC reads, including the `main`-only Router archive check; not needed for public Solana testnet |
