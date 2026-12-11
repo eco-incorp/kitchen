@@ -5,10 +5,19 @@ description: Use when planning, validating, or publishing a standalone Kitchen E
 
 # Kitchen releases
 
-1. Select `release-kitchen-evm.yml` or `release-kitchen-svm.yml` for the package. Use `main` and the owner-approved existing baseline tag for that package. If the baseline is absent, wrong for the package, below its released version floor, or not in `main` history, stop. Never synthesize or push a baseline tag.
+1. Select `release-kitchen-evm.yml` or `release-kitchen-svm.yml` for the package. Use `main` and the owner-approved existing baseline tag for that package, or, for an EVM patch, a [maintenance branch](#maintenance-patches). If the baseline is absent, wrong for the package, below its released version floor, or not in the dispatched branch's history, stop. Never synthesize or push a baseline tag.
 2. Keep `publish` off for preflight. Set `plan_only` to compute the version without building. Otherwise the preflight builds and validates the candidate, if any. Report the baseline, source commit, planned version, and checks performed. Preflight needs no write credentials and uploads nothing.
-3. After explicit authorization, dispatch with `publish: true` and `plan_only: false`. Approve only the intended source and baseline. The protected job rebuilds, tests and stages the exact manifest and artifacts in a draft. It rechecks `main`, the candidate tag, the approved baseline, and every package tag before promoting the draft. Confirm the GitHub Release asset digests, exact npm metadata, committed `LICENSE.md`, tarball integrity and `release-<version>` tag. The publisher does not move `latest`.
+3. After explicit authorization, dispatch with `publish: true` and `plan_only: false`. Approve only the intended source and baseline. The protected job rebuilds, tests and stages the exact manifest and artifacts in a draft. It rechecks the dispatched branch tip, the candidate tag, the approved baseline, and every package tag before promoting the draft. GitHub marks the release Latest only when no published version of the package is higher. Confirm the GitHub Release asset digests, the Latest readback, exact npm metadata, committed `LICENSE.md`, tarball integrity and `release-<version>` tag. The publisher does not move npm `latest`, and refuses a lower maintenance patch that npm `latest` points at.
 4. If publication fails after creating a tag, inspect the tag, GitHub Release and exact npm version before recovery. Do not delete or move the tag to retry. Report only what the readbacks confirmed.
+
+## Maintenance patches
+
+An EVM patch for an older line is released from the protected branch `releases/kitchen-evm/<major>.<minor>.x`, cut from that line's latest tag. The release workflow, planner and publisher accept only `main` or that exact branch shape; the publish approval accepts the branch only for the release publisher.
+
+- The baseline must be the latest tag of the branch's line, and the commits since it may only need a patch. A `feat` or breaking change fails the plan; ship it as a minor from `main`.
+- On any branch, a planned patch may not land below a published patch of its line. If `main` would plan `1.5.1` after `kitchen-evm-v1.5.2` shipped from a maintenance branch, the plan fails: release a minor from `main` instead.
+- A patch published after a higher version is not GitHub Latest, and npm `latest` stays where it is.
+- Deploy, verify and fee workflows still dispatch from `main`. They accept a maintenance release only when its tag commit is on its own line's branch, and that branch is protected against deletion and force-push and requires pull requests.
 
 ## Baseline releases
 

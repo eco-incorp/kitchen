@@ -33,11 +33,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - &require-main
-        name: Require main
+      - &require-source
+        name: Require main or a Kitchen EVM maintenance branch
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: test "$GITHUB_REF" = refs/heads/main && test "$DEFAULT_BRANCH" = main
+        run: |
+          test "$DEFAULT_BRANCH" = main
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" =~ ^refs/heads/releases/kitchen-evm/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.x$ ]]
       - &checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -93,7 +95,7 @@ jobs:
           cat "$STAGE/manifest.json"
 
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && inputs.publish && !inputs.plan_only && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && needs.preflight.outputs.version != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && inputs.publish && !inputs.plan_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main' && needs.preflight.outputs.version != '' }}
     needs: preflight
     runs-on: ubuntu-latest
     environment: release-deploy
@@ -107,13 +109,13 @@ jobs:
     env: *build-env
     defaults: *build-defaults
     steps:
-      - *require-main
+      - *require-source
       - *checkout
       - *setup-node
       - name: Verify protected publication approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+        run: node .github/scripts/kitchen-write-approval.mjs --release release-deploy
       - *check-tree
       - *install-planner
       - *plan

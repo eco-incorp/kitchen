@@ -45,6 +45,26 @@ export function sourceTagCommit(tag, read = (endpoint) => JSON.parse(gh(endpoint
   throw new Error('The Kitchen source tag must resolve to a commit through at most eight annotations');
 }
 
+// An EVM maintenance patch ships from `releases/kitchen-evm/<major>.<minor>.x` and is never merged into main; accept it only
+// from the protected branch of its own line. Any read failure leaves the tag unaccepted.
+function onMaintenanceLine(pkg, ver, commit, read) {
+  if (pkg !== 'kitchen-evm') return false;
+  const branch = `releases/${pkg}/${ver.split('.').slice(0, 2).join('.')}.x`;
+  try {
+    const rules = new Set(read(`rules/branches/${branch}`).map(rule => rule?.type));
+    const head = read(`git/ref/heads/${branch}`);
+    if (!['deletion', 'non_fast_forward', 'pull_request'].every(type => rules.has(type)) ||
+        head?.ref !== `refs/heads/${branch}` || head.object?.type !== 'commit' || !commitHash.test(head.object.sha ?? '')) {
+      return false;
+    }
+    if (head.object.sha === commit) return true;
+    const relation = read(`compare/${commit}...${head.object.sha}?per_page=1`);
+    return relation?.status === 'ahead' && relation.merge_base_commit?.sha === commit;
+  } catch {
+    return false;
+  }
+}
+
 function exactRelease(pkg, ver, request) {
   const tag = releaseTag(pkg, ver);
   const read = endpoint => JSON.parse(request(endpoint));
@@ -61,8 +81,8 @@ function exactRelease(pkg, ver, request) {
   }
   if (main.object.sha !== commit) {
     const relation = read(`compare/${commit}...${main.object.sha}?per_page=1`);
-    if (relation?.status !== 'ahead' || relation.merge_base_commit?.sha !== commit) {
-      throw new Error('Kitchen source tag is not on main');
+    if ((relation?.status !== 'ahead' || relation.merge_base_commit?.sha !== commit) && !onMaintenanceLine(pkg, ver, commit, read)) {
+      throw new Error('Kitchen source tag is not on main or its protected maintenance branch');
     }
   }
   return { id: release.id, commit, assets: release.assets, immutable: release.immutable === true };

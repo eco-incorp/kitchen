@@ -1,17 +1,28 @@
 import { pathToFileURL } from 'node:url';
 
+import { releaseSource } from './release-artifacts.mjs';
+
 const repo = 'eco-incorp/kitchen';
 
 const fail = reason => { throw new Error(`Kitchen write approval: ${reason}`); };
 const positiveId = id => Number.isSafeInteger(id) && id > 0;
 
-export async function requireWriteApproval(environment, env = process.env, request = fetch) {
+// Every write runs from main; only the release publisher (`--release`) may also run from its package maintenance branch.
+export async function requireWriteApproval(environment, env = process.env, request = fetch, { release = false } = {}) {
   const { GH_TOKEN: token, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: sha } = env;
-  if (env.GITHUB_REPOSITORY !== repo || env.GITHUB_REF !== 'refs/heads/main' ||
+  let branch = env.GITHUB_REF === 'refs/heads/main' ? 'main' : undefined;
+  if (release && !branch) {
+    try {
+      branch = releaseSource(env.GITHUB_REF, env.RELEASE_PACKAGE).branch;
+    } catch {
+      // Rejected below with the other dispatch checks.
+    }
+  }
+  if (env.GITHUB_REPOSITORY !== repo || !branch ||
       env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || attempt !== '1' || !/^[1-9]\d*$/.test(id ?? '') ||
       !positiveId(Number(id)) || !/^[a-f0-9]{40}$/.test(sha ?? '') || !token?.trim() ||
       !/^[a-z][a-z0-9-]*$/.test(environment ?? '')) {
-    fail('requires a fresh main-branch dispatch in the Kitchen repository');
+    fail('requires a fresh dispatch from main, or from the released package maintenance branch, in the Kitchen repository');
   }
 
   const read = path => request(`https://api.github.com/repos/${repo}/${path}`, {
@@ -26,7 +37,7 @@ export async function requireWriteApproval(environment, env = process.env, reque
     read(`actions/runs/${id}`), read(`environments/${environment}`), read(`actions/runs/${id}/approvals`),
   ]);
   if (run?.id !== Number(id) || run.run_attempt !== 1 || run.event !== 'workflow_dispatch' ||
-      run.head_branch !== 'main' || run.head_sha !== sha || !positiveId(run.actor?.id)) {
+      run.head_branch !== branch || run.head_sha !== sha || !positiveId(run.actor?.id)) {
     fail('GitHub run does not match the fresh dispatch');
   }
 
@@ -47,7 +58,8 @@ export async function requireWriteApproval(environment, env = process.env, reque
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await requireWriteApproval(process.argv[2]).catch(error => {
+  const release = process.argv[2] === '--release';
+  await requireWriteApproval(process.argv[release ? 3 : 2], process.env, fetch, { release }).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

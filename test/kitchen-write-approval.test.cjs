@@ -15,7 +15,7 @@ const policy = { id: 61, name: environment, protection_rules: [
 ] };
 const approval = { state: 'approved', user: { id: 101 }, environments: [{ id: policy.id, name: environment }] };
 
-async function fixture({ variables = env, rule = policy, reviews = [approval], job = run, badStatus } = {}) {
+async function fixture({ variables = env, rule = policy, reviews = [approval], job = run, badStatus, release } = {}) {
   const { requireWriteApproval } = await helper;
   return requireWriteApproval(environment, variables, async (url, opts) => {
     assert.equal(new URL(url).origin, 'https://api.github.com');
@@ -30,11 +30,27 @@ async function fixture({ variables = env, rule = policy, reviews = [approval], j
     };
     assert.ok(Object.hasOwn(resources, path));
     return Response.json(resources[path], { status: path === badStatus ? 403 : 200 });
-  });
+  }, { release });
 }
 
 test('a fresh dispatch with approved protection can write', async () => {
   await fixture();
+});
+
+test('only a release publisher may write from its package maintenance branch', async () => {
+  const branch = 'releases/kitchen-evm/1.5.x';
+  const variables = { ...env, GITHUB_REF: `refs/heads/${branch}`, RELEASE_PACKAGE: 'kitchen-evm' };
+  const job = { ...run, head_branch: branch };
+  await fixture({ variables, job, release: true });
+  await fixture({ release: true });
+  for (const options of [
+    { variables, job },
+    { variables, job: run, release: true },
+    { variables: { ...variables, RELEASE_PACKAGE: 'kitchen-svm' }, job, release: true },
+    { variables: { ...variables, GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.5' }, job, release: true },
+  ]) {
+    await assert.rejects(fixture(options), /Kitchen write approval/);
+  }
 });
 
 test('a configured reviewer can approve their own dispatch only when the policy permits it', async () => {

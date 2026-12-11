@@ -63,10 +63,10 @@ test('planning uses the approved reachable package baseline and never changes re
   git('update-ref', 'HEAD', next);
 
   const tag = (name, commit) => git('update-ref', `refs/tags/${name}`, commit);
-  const plan = (pkg, baseline, mode = 'plan') => {
+  const plan = (pkg, baseline, mode = 'plan', variables = {}) => {
     const before = git('show-ref');
     const result = spawnSync(process.execPath, [script, mode, baseline], {
-      cwd, env: { ...env, RELEASE_PACKAGE: pkg }, encoding: 'utf8',
+      cwd, env: { ...env, RELEASE_PACKAGE: pkg, ...variables }, encoding: 'utf8',
     });
     assert.equal(git('show-ref'), before);
     return result;
@@ -96,6 +96,32 @@ test('planning uses the approved reachable package baseline and never changes re
   const noRelease = plan('kitchen-svm', '1.1.0');
   assert.equal(noRelease.status, 0, noRelease.stderr);
   assert.equal(JSON.parse(noRelease.stdout).version, null);
+  const vars = { GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.5.x', DEFAULT_BRANCH: 'main',
+    GITHUB_REPOSITORY: 'eco-incorp/kitchen', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: next };
+  assert.equal(JSON.parse(plan('kitchen-evm', '1.5.0', 'plan', vars).stdout).version, '1.5.1');
+  assert.match(plan('kitchen-evm', '1.5.0', 'plan', {
+    ...vars, GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.6.x',
+  }).stderr, /not on the releases\/kitchen-evm\/1\.6\.x maintenance line/);
+  for (const ref of ['refs/heads/topic', 'refs/heads/releases/kitchen-svm/1.5.x', 'refs/heads/releases/kitchen-evm/1.5',
+    'refs/heads/releases/kitchen-evm/01.5.x', 'refs/tags/kitchen-evm-v1.5.0']) {
+    assert.match(plan('kitchen-evm', '1.5.0', 'plan', { ...vars, GITHUB_REF: ref }).stderr, /only from main or releases/);
+  }
+  assert.match(plan('kitchen-evm', '1.5.0', 'plan', {
+    ...vars, GITHUB_SHA: root,
+  }).stderr, /dispatch commit/);
+  tag('kitchen-evm-v1.5.2', unrelated);
+  assert.match(plan('kitchen-evm', '1.5.0', 'plan', vars).stderr, /latest tag on the maintenance line/);
+  // A patch from main that would land below a published maintenance patch fails; main must cut a minor.
+  reject('kitchen-evm', '1.5.0', /1\.5\.1 is not above kitchen-evm-v1\.5\.2/);
+  git('update-ref', '-d', 'refs/tags/kitchen-evm-v1.5.2');
+  git('update-index', '--add', '--cacheinfo', `100644,${blob},evm/src/Feature.sol`);
+  const feature = git('commit-tree', git('write-tree'), '-p', next, '-m', 'feat: Kitchen feature');
+  git('update-ref', 'HEAD', feature);
+  assert.match(plan('kitchen-evm', '1.5.0', 'plan', { ...vars, GITHUB_SHA: feature }).stderr,
+    /takes only patch releases.*need a minor release/);
+  assert.equal(JSON.parse(plan('kitchen-evm', '1.5.0', 'plan', { ...vars, GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: feature }).stdout).version, '1.6.0');
+  git('update-ref', 'HEAD', next);
   tag('kitchen-evm-v1.5.1', unrelated);
   reject('kitchen-evm', '1.5.0', /already exists/);
   tag('kitchen-evm-v1.6.0', next);
@@ -185,6 +211,7 @@ const releaseFixture = async (t, setup = {}) => {
   const commit = 'a'.repeat(40), baselineRef = 'b'.repeat(40), moved = 'd'.repeat(40);
   const pkg = 'kitchen-svm', version = '1.1.1', tag = `${pkg}-v${version}`, name = `@eco-incorp/${pkg}`;
   const baseline = `refs/tags/${pkg}-v1.1.0`, tagRef = `refs/tags/${tag}`;
+  const higher = `refs/tags/${pkg}-v1.2.0`, higherRef = 'e'.repeat(40);
   const registry = 'https://npm.pkg.github.com';
   const identity = { package: pkg, version, commit };
   const files = ['kitchen.so', 'kitchen-idl.json', 'addresses.json', 'manifest.json'];
@@ -258,16 +285,24 @@ const releaseFixture = async (t, setup = {}) => {
         assert.equal(args[1], `${commit}:LICENSE.md`);
         return license;
       }
-      return args[0] === 'rev-parse' ? commit : `${baselineRef} ${baseline}`;
+      if (args[0] === 'rev-parse') return commit;
+      return `${baselineRef} ${baseline}${setup.higherTag ? `\n${higherRef} ${higher}` : ''}`;
     }
     if (command === 'gh') {
       if (args[1]?.includes('/git/matching-refs/')) {
         const ref = (ref, sha) => ({ ref, object: { sha } });
-        return JSON.stringify([[ref(baseline, setup.baselineMoved || (uploaded && setup.baselineMovedAfterUpload) ? moved : baselineRef)],
+        return JSON.stringify([[ref(baseline, setup.baselineMoved || (uploaded && setup.baselineMovedAfterUpload) ? moved : baselineRef),
+          ...(setup.higherTag ? [ref(higher, higherRef)] : [])],
           [...(tagCreated || setup.collision ? [ref(tagRef, commit)] : []),
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
-      if (args[1]?.endsWith('/heads/main')) return setup.mainMoved || (uploaded && setup.mainMovedAfterUpload) ? moved : commit;
+      if (args[1]?.startsWith('repos/eco-incorp/kitchen/git/ref/heads/')) {
+        return setup.mainMoved || (uploaded && setup.mainMovedAfterUpload) ? moved : commit;
+      }
+      if (args[1] === 'repos/eco-incorp/kitchen/releases/latest') {
+        assert.ok(promoted);
+        return setup.latestTag ?? (setup.higherTag ? `${pkg}-v1.2.0` : tag);
+      }
       if (args[1] === `repos/eco-incorp/kitchen/git/ref/tags/${tag}`) {
         return setup.candidateMoved || (promoted && setup.candidateMovedAfterPromotion) ? moved : commit;
       }
@@ -317,7 +352,7 @@ const releaseFixture = async (t, setup = {}) => {
       if (args[0] === 'dist-tag') {
         assert.deepEqual(args.slice(0, 3), ['dist-tag', 'ls', name]);
         const readback = promoted ? setup.finalDistTag ?? setup.distTag : setup.distTag;
-        return `latest: 1.1.0\n${readback ?? `release-${version}: ${version}`}\n`;
+        return `latest: ${setup.npmLatest ?? '1.1.0'}\n${readback ?? `release-${version}: ${version}`}\n`;
       }
       if (args[0] === 'pack') {
         assert.equal(args[1], dist.tarball);
@@ -348,12 +383,34 @@ test('publisher checks opt-in, event, branch and job token before invoking child
     [{ PLAN_ONLY: 'true' }, /explicit publish/],
     [{ GITHUB_EVENT_NAME: 'push' }, /dispatch/],
     [{ DEFAULT_BRANCH: 'other' }, /main/],
+    [{ GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.1.x' }, /only from main or releases\/kitchen-svm/],
+    [{ GITHUB_REF: 'refs/heads/releases/kitchen-svm/1.x' }, /only from main or releases\/kitchen-svm/],
     [{ GH_TOKEN: ' ' }, /job-scoped GitHub token/],
   ]) {
     const fixture = await releaseFixture(t, { env });
     assert.throws(fixture.publish, problem);
     assert.deepEqual(fixture.calls, []);
   }
+});
+
+test('a maintenance patch below a published version is held to its branch tip and never becomes latest', async t => {
+  const branch = 'releases/kitchen-svm/1.1.x';
+  const patch = await releaseFixture(t, { env: { GITHUB_REF: `refs/heads/${branch}` }, higherTag: true });
+  patch.publish();
+  const edit = patch.writes().find(([, area, action]) => area === 'release' && action === 'edit');
+  assert.ok(edit.includes('--latest=false'));
+  const heads = patch.calls.filter(call => call[2]?.includes('/git/ref/heads/')).map(call => call[2]);
+  assert.deepEqual(new Set(heads), new Set([`repos/eco-incorp/kitchen/git/ref/heads/${branch}`]));
+  for (const [setup, problem] of [
+    [{ mainMoved: true }, error => /source moved on releases\/kitchen-svm\/1\.1\.x/.test(error.message)],
+    [{ latestTag: patch.tag }, error => /promotion attempted/.test(error.message) && /Latest/.test(error.cause?.message)],
+    [{ npmLatest: '1.1.1' }, error => /is published/.test(error.message) && /latest dist-tag/.test(error.cause?.message)],
+  ]) {
+    const fixture = await releaseFixture(t, { ...setup, env: { GITHUB_REF: `refs/heads/${branch}` }, higherTag: true });
+    assert.throws(fixture.publish, problem);
+  }
+  const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
+  assert.throws(main.publish, error => /Latest/.test(error.cause?.message));
 });
 
 test('publisher refuses wrong source, source tag or addresses digest before any external write', async t => {
@@ -470,6 +527,7 @@ test('publisher accepts only the exact mirror on both the existing and new paths
     assert.ok(createRelease.includes('--verify-tag'));
     assert.ok(createRelease.includes('--draft'));
     assert.deepEqual(publishRelease.slice(0, 4), ['gh', 'release', 'edit', tag]);
+    assert.ok(publishRelease.includes('--latest=true'));
     const reread = calls.slice(calls.indexOf(createRelease) + 1, calls.indexOf(publishRelease));
     assert.ok(reread.some(call => call[2]?.includes('/git/matching-refs/')));
     const afterPromotion = calls.slice(calls.indexOf(publishRelease) + 1);
