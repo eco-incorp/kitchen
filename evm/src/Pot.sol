@@ -102,6 +102,10 @@ contract Pot {
     error BadSignature();
     /// @notice {cookSigned} with a nonce already used, or cancelled through {invalidateNonces}.
     error NonceUsed();
+    /// @notice A cook left this dynamic Private Pot's Router slot on `router`, which is neither the
+    ///         Router it held when the cook began nor the Kitchen's current Router. The cook reverts,
+    ///         so its program cannot install a Router of its owner's own.
+    error UnapprovedRouter(address router);
 
     /// @notice A signed cook ran: its owner's `nonce`, submitted by `submitter`. The owner learns from
     ///         it when, and by whom, each signature was used.
@@ -167,11 +171,12 @@ contract Pot {
     ///
     ///      Namespaced, not slot 0, because this account's storage is shared. The engine's SSTORE
     ///      writes whatever key a cooked program supplies, and whatever {router} is executes here too.
-    ///      A cooked program CAN write this slot. On a Private Pot whose Router is not fixed, doing so
-    ///      moves {fallback} exactly as {upgradeRouter} would, without its code check or its event. That
-    ///      is no new power: every program {cook} runs there is one the owner chose, and {cook}
-    ///      already hands it this account's storage and funds. On a fixed Pot — every Shared Pot —
-    ///      the write changes nothing, since {fallback} never reads the slot. What the namespace buys
+    ///      A cooked program CAN write this slot, and on a Private Pot whose Router is not fixed the
+    ///      write moves {fallback} for the rest of that cook. A cook may not end that way: unless it
+    ///      leaves the slot as it found it or on the Kitchen's current Router, it reverts
+    ///      {UnapprovedRouter} (see {_cook}), so no program installs a Router the Kitchen has not
+    ///      approved. On a fixed Pot — every Shared Pot — the write changes nothing, since {fallback}
+    ///      never reads the slot. What the namespace buys
     ///      is that a program deriving its keys by hashing, as `docs/runtime/storage.md` requires,
     ///      reaches it only through a keccak preimage. CI keeps `forge inspect Pot storageLayout`
     ///      empty, so the Pot declares nothing at a sequential slot that a program's constant key
@@ -405,6 +410,10 @@ contract Pot {
     }
 
     /// @notice Adopt the Kitchen's current Router. Only the owner or the Pot itself may call.
+    /// @dev Follows whatever the Kitchen names when the call executes. An unchanged Router writes
+    ///      and emits nothing, even when a program wrote the Kitchen's Router into the slot directly:
+    ///      that cook announced it with {RouterSet} itself (see {_cook}). The Pot cannot go back to
+    ///      the Router it started on unless the Kitchen names that Router again.
     function upgradeRouter() external {
         if (_isRouterFixed()) {
             _refuse(RouterFixed.selector);
@@ -654,8 +663,22 @@ contract Pot {
     ///      the outer one. Answers whether the runtime succeeded, its output left as the return data
     ///      for {_answer}.
     ///
-    ///      Returns rather than halting, unlike {_answer}: the compiler copies a function that always
-    ///      halts into each of its callers, and this is the bulk of the door.
+    ///      ROUTER GUARD. The program runs with this Pot's storage, so it can write {PotStorage}
+    ///      directly. On a dynamic Private Pot a successful cook that leaves the Router slot changed
+    ///      must leave it on the Kitchen's current Router, or it reverts {UnapprovedRouter}: the only
+    ///      Router a dynamic Pot can move to, by {upgradeRouter} or by a raw write, is the one the
+    ///      Kitchen approves. Every path that runs a program as this Pot comes through here: {cook}
+    ///      and {cookSigned} directly, a Router flash continuation inside one of them, and {eval}
+    ///      only under a STATICCALL. An unchanged slot costs one more read of it and no Kitchen call.
+    ///      A changed and approved one is announced with {RouterSet}, so a raw write of the Kitchen's
+    ///      Router leaves indexers as current as {upgradeRouter} does. Within the cook the program
+    ///      may still point the slot anywhere, as it may delegatecall anything: that runs inside the
+    ///      cook it paid for, and only the slot it leaves behind outlives the cook.
+    ///
+    ///      Returns rather than halting on the common paths, unlike {_answer}: the compiler copies a
+    ///      function that always halts into each of its callers, and this is the bulk of the door.
+    ///      A changed slot halts here, returning the runtime's output itself, since the Kitchen call
+    ///      overwrites the return data {_answer} would bubble.
     function _cook(
         address impl,
         bytes calldata program,
@@ -670,7 +693,14 @@ contract Pot {
         _chargeFee(paid);
 
         bytes32 slot = ENGINE_SLOT;
+        bool guarded = !_isRouterFixed();
+        address k = kitchen;
+        uint256 routerSelector = uint32(IKitchenDeployer.router.selector);
+        uint256 unapproved = uint32(UnapprovedRouter.selector);
+        bytes32 routerSet = RouterSet.selector;
         assembly {
+            let before := 0
+            if guarded { before := sload(POT_STORAGE_LOCATION) }
             let previous := tload(slot)
             tstore(slot, impl)
 
@@ -679,6 +709,23 @@ contract Pot {
             ok := delegatecall(gas(), impl, 0, len, 0, 0)
 
             tstore(slot, previous)
+
+            if and(ok, guarded) {
+                let current := sload(POT_STORAGE_LOCATION)
+                if iszero(eq(current, before)) {
+                    let size := returndatasize()
+                    returndatacopy(0x40, 0, size)
+                    mstore(0, routerSelector)
+                    let answered := staticcall(gas(), k, 0x1c, 4, 0, 0x20)
+                    if iszero(and(and(answered, gt(returndatasize(), 0x1f)), eq(mload(0), current))) {
+                        mstore(0, unapproved)
+                        mstore(0x20, current)
+                        revert(0x1c, 0x24)
+                    }
+                    log2(0, 0, routerSet, current)
+                    return(0x40, size)
+                }
+            }
         }
     }
 

@@ -148,8 +148,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     receive() external payable { }
 
     /// @notice Deploy a Private Pot for `owner` at the given salt, or return a matching deployed Pot.
-    ///         Its Router starts as the Kitchen's {router}, and its owner moves it with
-    ///         {Pot.setRouter}.
+    ///         Its Router starts as the Kitchen's {router}, and its owner moves it only to a later
+    ///         Kitchen {router}, with {Pot.upgradeRouter}.
     /// @dev Reverts for an incompatible occupant or an exhausted CREATE3 identity.
     function deployPot(
         address owner,

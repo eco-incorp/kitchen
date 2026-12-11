@@ -301,9 +301,9 @@ contract SharedPotTest is Test {
         assertEq(pinned.router(), address(routerA));
     }
 
-    /// @notice THE PROPERTY: a cooked program writes the slot a movable Pot keeps its Router in, and
-    ///         on a movable Pot that moves the fallback. On a fixed Pot the write lands and nothing
-    ///         reads it.
+    /// @notice THE PROPERTY: a cooked program writes the slot a movable Pot keeps its Router in. On a
+    ///         fixed Pot the write lands and nothing reads it. On a movable Pot a cook may leave only
+    ///         the Kitchen's current Router there.
     function test_aCookedProgramWritingTheRouterSlotMovesNoFixedRouter() public {
         bytes memory program = Program.build(
             Program.sstore(POT_STORAGE_LOCATION, uint160(address(routerB))), Program.sload(POT_STORAGE_LOCATION)
@@ -321,9 +321,13 @@ contract SharedPotTest is Test {
             assertEq(_reached(pots[p]), bytes32("A"), "nor did the fallback");
         }
 
-        (bool moved,) = _cook(movable, potOwner, engine, program);
+        (bool moved, bytes memory reason) = _cook(movable, potOwner, engine, program);
+        assertFalse(moved, "the contrast: a movable Pot refuses a Router the Kitchen has not approved");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, address(routerB)));
+        kitchen.setRouter(address(routerB));
+        (moved,) = _cook(movable, potOwner, engine, program);
         assertTrue(moved);
-        assertEq(_reached(movable), bytes32("B"), "the contrast: on a movable Pot the same program moves it");
+        assertEq(_reached(movable), bytes32("B"), "and takes the one it has");
     }
 
     /// @notice Whatever slot anyone writes, with any code they name as the engine, a Shared Pot's

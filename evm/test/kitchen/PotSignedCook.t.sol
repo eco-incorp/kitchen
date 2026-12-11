@@ -194,6 +194,9 @@ contract PotSignedCookTest is Test {
         address submitter;
     }
 
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant POT_STORAGE_LOCATION = 0x5dcf1afeb37fe4804d4db2aa42e07f76a76c328b0f50beb6b52ea4daec1f5f00;
+
     uint256 internal ownerKey = 0xA11CE;
     address internal potOwner;
     address internal relayer = makeAddr("relayer");
@@ -226,6 +229,16 @@ contract PotSignedCookTest is Test {
 
         assertTrue(ok, "a stranger submits the owner's signed cook");
         assertEq(abi.decode(ret, (uint256)), 42, "and gets the engine's output, raw");
+    }
+
+    /// @notice A signed cook is a cook: it may not leave a Router the Kitchen has not approved.
+    function test_aSignedCookCannotLeaveAnUnapprovedRouter() public {
+        address own = makeAddr("own Router");
+        Cook memory c = _cook(Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own))));
+        (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertFalse(ok, "the signed cook reverted");
+        assertEq(ret, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(pot.router(), kitchen.router(), "nothing moved");
     }
 
     /// @notice The digest the Pot checks is `eth_signTypedData_v4`'s for the documented typed data, so

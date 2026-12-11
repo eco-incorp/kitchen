@@ -5,7 +5,7 @@ import { Kitchen } from "../../src/Kitchen.sol";
 import { KitchenProxy } from "../../src/KitchenProxy.sol";
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
-import { Program, StubEngine } from "../helpers/StubEngine.sol";
+import { Program, Step, StubEngine } from "../helpers/StubEngine.sol";
 import "forge-std/Test.sol";
 
 /// @dev Answers every call with a marker naming itself, so a test can tell which Router a Pot's
@@ -53,8 +53,10 @@ contract PotRouterTest is Test {
     MarkerRouter internal other;
     Kitchen internal kitchen;
     Pot internal pot;
+    address internal stub;
 
     function setUp() public {
+        stub = address(new StubEngine());
         router = new MarkerRouter("router");
         other = new MarkerRouter("other");
         Kitchen implementation = new Kitchen();
@@ -161,20 +163,56 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(other));
     }
 
-    /// @notice A cooked program runs in the Pot's storage, so it can write the Router slot directly
-    ///         — bypassing the code check and the event. Pinned because it is the documented edge of
-    ///         the trust model rather than a hole in it: every program a Private Pot cooks is its
-    ///         owner's. A Pot that cooks anyone's programs has a fixed Router, which this write
-    ///         cannot reach (`SharedPot.t.sol`).
-    function test_aCookedProgramCanWriteTheRouterSlotDirectly() public {
-        address engine = address(new StubEngine());
-        bytes memory program = Program.build(
-            Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))), Program.sload(POT_STORAGE_LOCATION)
-        );
+    /// @notice THE REGRESSION: a cooked program runs in the Pot's storage, so it can write the Router
+    ///         slot directly, but a cook may not end with a Router the Kitchen has not approved. The
+    ///         whole cook reverts, so the owner's own Router never outlives the cook that paid.
+    function test_aCookCannotLeaveAnUnapprovedRouterInTheSlot() public {
+        address own = address(new MarkerRouter("own"));
+        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
         vm.prank(potOwner);
-        (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, program)));
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
+        assertFalse(ok, "the cook reverted");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(pot.router(), address(router), "nothing moved");
+        assertEq(_reached(pot), bytes32("router"));
+    }
+
+    /// @notice A raw write of the Kitchen's current Router is an upgrade by another spelling: it
+    ///         stands, and the cook announces it as {Pot.upgradeRouter} would.
+    function test_aCookMayLeaveTheKitchensRouterInTheSlot() public {
+        _approve(address(other));
+        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))));
+        vm.expectEmit(true, false, false, false, address(pot));
+        emit RouterSet(address(other));
+        vm.prank(potOwner);
+        (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
         assertTrue(ok, "cook");
-        assertEq(pot.router(), address(other), "the program moved the fallback");
+        assertEq(pot.router(), address(other));
+    }
+
+    /// @notice Within the cook it paid for, a program may point the slot anywhere and reach that
+    ///         Router through the fallback, as it may delegatecall anything; leaving the slot as it
+    ///         found it, the cook stands and the Pot is where it was.
+    function test_aCookThatRestoresTheSlotStands() public {
+        address own = address(new MarkerRouter("own"));
+        Step[] memory steps = new Step[](3);
+        steps[0] = Program.sstore(POT_STORAGE_LOCATION, uint160(own));
+        steps[1] = Program.call(address(pot), abi.encodeWithSelector(bytes4(0x12345678)));
+        steps[2] = Program.sstore(POT_STORAGE_LOCATION, uint160(address(router)));
+        bytes memory program = abi.encode(steps);
+        vm.prank(potOwner);
+        (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
+        assertTrue(ok, "cook");
+        assertEq(pot.router(), address(router));
+        assertEq(_reached(pot), bytes32("router"), "nothing outlives the cook");
+    }
+
+    /// @notice An unchanged slot costs the cook no Kitchen call.
+    function test_anUnchangedSlotAsksTheKitchenNothing() public {
+        vm.expectCall(address(kitchen), abi.encodeCall(Kitchen.router, ()), 0);
+        vm.prank(potOwner);
+        (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (stub, Program.build(Program.word(1)))));
+        assertTrue(ok, "cook");
     }
 
     // =========================================================================

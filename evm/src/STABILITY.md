@@ -1,12 +1,32 @@
 # kitchen-evm v1 stability declaration
 
-## Unreleased: Kitchen-approved Pot Router upgrades
+## Pending v1 exception (patch release): Kitchen-approved Pot Router upgrades
 
-New dynamic Private Pots adopt the Kitchen's current Router via `upgradeRouter()` (owner or self).
-The old `setRouter(address)` selector reverts with `RouterUpgradeOnly()`; fixed Private and Shared
-Pots reject upgrades. Existing Pots retain their code. The new Pot profile requires a paired engine
-patch; the previously released engine cannot run these new Pots. Storage layout and CREATE3
-address derivation are unchanged.
+This change breaks the Pot ABI and behavior of new Pots, and ships in a patch release as a
+declared exception. The reason: a dynamic Private Pot's owner could point its fallback at a Router
+of their own, which then runs as the Pot outside any paid cook. Only Routers the Kitchen approves
+may now run behind a new Pot. The exception needs explicit approval before release, and covers
+exactly these changes, for Pots minted by an implementation built from this tree:
+
+- **`setRouter(address)` reverts** `RouterUpgradeOnly()` for every caller on every new Pot. A
+  client that calls it to move a Pot must call `upgradeRouter()` instead, which adopts the Kitchen's
+  current Router (owner or the Pot itself; `RouterFixed()` on fixed Private and Shared Pots;
+  `RouterHasNoCode()` for a Kitchen Router without code). An unchanged Router writes and emits
+  nothing.
+- **No owner-chosen Router, and no rollback.** A Pot can no longer return to the Router it started
+  on, or to any Router, unless the Kitchen names it again.
+- **A cook may not leave an unapproved Router behind.** A `cook` or `cookSigned` on a dynamic
+  Private Pot that ends with the Router slot changed, and not on the Kitchen's current Router,
+  reverts `UnapprovedRouter(router)`. One that ends on the Kitchen's Router stands and emits
+  `RouterSet`. A cook on a dynamic Pot reads the slot before and after: about 2,300 more gas when
+  the cook touches nothing else, about 350 when it also swaps. Only a changed slot calls the
+  Kitchen.
+- **Pot profile.** The Pot runtime changes, so the Pot profile changes and the previously released
+  engine refuses these Pots. A paired engine patch that pins the new profile must ship first.
+
+Already deployed Pots keep their code, their `setRouter` and their exposure: this change does not
+reach them. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
+unchanged.
 
 ## Unreleased: CREATE3 factory cutover
 

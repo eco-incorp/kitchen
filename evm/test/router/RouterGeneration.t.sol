@@ -384,13 +384,14 @@ contract RouterGenerationTest is Test {
     function _notDispatched(
         bytes4 constant_
     ) internal pure returns (bool) {
-        bytes4[16] memory others = [
+        bytes4[17] memory others = [
             Pot.NotOwner.selector,
             Pot.EmptyProgram.selector,
             Pot.EngineHasNoCode.selector,
             Pot.RouterHasNoCode.selector,
             Pot.RouterFixed.selector,
             Pot.RouterUpgradeOnly.selector,
+            Pot.UnapprovedRouter.selector,
             bytes4(keccak256("router()")),
             Pot.FeeNotPaid.selector,
             Pot.FeeTransferFailed.selector,
