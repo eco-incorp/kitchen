@@ -178,8 +178,8 @@ implementation which names it fails closed (`VenueRouterUnset`) and can still na
 **Engines.** A handler's engine must accept the Pot. The released 1.5.0 engine's gate holds the
 1.5.0 Pot profile. This tree's Pot has a new profile (see [EVM stability](../evm/src/STABILITY.md)),
 so a handler on a Pot from this tree needs an engine qualified for that profile.
-`PotDispatcherEngine.t.sol` runs a local engine fixture; it is skipped until that fixture is rebuilt
-from the next engine, since the fixture authenticates the previous Pot profile.
+`PotDispatcherEngine.t.sol` runs compiled programs on a local engine fixture bound to a test
+Kitchen; it is not a deployed engine.
 This feature ships with the next compatible engine release. The deploy gate runs the handler round
 trip on an installed pair with a matching reviewed engine profile. An explicit mismatch is recorded
 as skipped, with both profile hashes. A missing or malformed selected-engine pin fails preflight.
@@ -195,8 +195,8 @@ From `evm`, `forge test --match-path 'test/kitchen/PotDispatcher*.t.sol'`:
 - `PotDispatcher.t.sol`: dispatch order, the exact-decline rule, the fee and its cap, static calls,
   the appended arguments, registration and its refusals, an unset venue, selectors, and the swap
   path's gas.
-- `PotDispatcherEngine.t.sol`: compiled programs on an engine built for the test Pot profile, not a
-  deployed engine. Skipped until the fixture is rebuilt from the next engine.
+- `PotDispatcherEngine.t.sol`: compiled programs on a local engine fixture bound to a test Kitchen, not
+  a deployed engine.
 - `PotDispatcherInFlight.t.sol`: the swap mark on every venue family, before and after a callback
   pays, under nesting, and after a reverted leg.
 - `PotDispatcherRollout.t.sol`: a 1.1.0 Pot that names the Dispatcher fails closed.

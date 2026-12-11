@@ -35,7 +35,6 @@ contract PotDispatcherEngineTest is Test {
     address internal engine;
 
     function setUp() public {
-        vm.skip(true, "EngineFixture authenticates the previous Pot profile; rebuild it from the next engine");
         vm.etch(EngineFixture.FIXED_ROUTER, address(new Router()).code);
         Router router = Router(payable(EngineFixture.FIXED_ROUTER));
         address implementation = address(KitchenFixture.implementation());

@@ -231,8 +231,9 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
     ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it, and the
     ///      dynamic Private Pots whose owners then move to it with {Pot.setRouter}. Nothing moves a fixed
-    ///      one. A dynamic Private Pot can be minted only on a Router that declines unknown
-    ///      selectors exactly, as its {Dispatcher} requires.
+    ///      one. Refuses a Router that does not decline an unknown selector exactly
+    ///      ({Pot.RouterMissingDecline}): every dynamic Private Pot is minted on it, and its
+    ///      {Dispatcher} requires that decline.
     ///
     ///      Also the upgrade's call: `upgradeToAndCall(newImplementation, setRouter(router))` installs
     ///      an implementation and its Router in one transaction, which is how a proxy initialized
@@ -242,6 +243,11 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     ) external onlyOwner {
         if (newRouter.code.length == 0) {
             revert RouterHasNoCode();
+        }
+        // Every dynamic Private Pot is minted on this Router, and its Dispatcher needs the exact decline.
+        (bool answered, bytes memory answer) = newRouter.staticcall(hex"ffffffff");
+        if (answered || keccak256(answer) != keccak256(abi.encodeWithSelector(0xc2a825f5, bytes4(0xffffffff)))) {
+            revert Pot.RouterMissingDecline();
         }
         _kitchenStorage().router = newRouter;
         emit RouterSet(newRouter);

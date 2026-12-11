@@ -428,7 +428,14 @@ contract PotDispatcherTest is Test {
     /// @notice A Shared or a fixed-Router Pot whose Router were a Dispatcher still could not register:
     ///         their programs are other people's.
     function test_sharedAndFixedPotsCannotRegister() public {
-        Kitchen onDispatcher = KitchenFixture.deploy(address(dispatcher));
+        // The Kitchen refuses a Dispatcher as its Router (no exact decline); force one to reach the guard.
+        Kitchen onDispatcher = KitchenFixture.deploy(address(router));
+        vm.store(
+            address(onDispatcher),
+            bytes32(uint256(0x5384a20a2274531eff1a9d6e0fd4a21c7fd0f38287b942efdb9af2a20efe5a01)),
+            bytes32(uint256(uint160(address(dispatcher))))
+        );
+        assertEq(onDispatcher.router(), address(dispatcher), "premise: the Router slot");
         Pot shared = Pot(payable(onDispatcher.deploySharedPot(bytes32(0))));
         Pot fixed_ = Pot(payable(onDispatcher.deployPot(potOwner, bytes32(0), true)));
         bytes memory program = Program.build(Program.sstore(MARK, 7));

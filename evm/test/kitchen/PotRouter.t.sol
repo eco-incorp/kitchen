@@ -107,7 +107,14 @@ contract PotRouterTest is Test {
     function test_aDynamicPotIsNotMintedOnARouterThatDoesNotDecline() public {
         address answering = address(new AnsweringRouter());
         vm.prank(operator);
+        vm.expectRevert(Pot.RouterMissingDecline.selector);
         kitchen.setRouter(answering);
+        // Forced past the Kitchen's own check, the mint still refuses it.
+        vm.store(
+            address(kitchen),
+            bytes32(uint256(0x5384a20a2274531eff1a9d6e0fd4a21c7fd0f38287b942efdb9af2a20efe5a01)),
+            bytes32(uint256(uint160(answering)))
+        );
         vm.expectRevert(Kitchen.PotDeploymentFailed.selector);
         kitchen.deployPot(potOwner, bytes32(uint256(1)));
     }

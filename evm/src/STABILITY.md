@@ -15,8 +15,9 @@ release. It covers exactly these changes:
   itself moves the venue Router; an address with no code is refused (`RouterHasNoCode()`). Fixed
   and Shared Pots refuse it (`RouterFixed()`). The Dispatcher never moves.
 - **A Router without the exact decline** (`UnknownSelector(0xffffffff)` for the bare probe) cannot
-  be a dynamic Pot's venue at mint: minting a dynamic Pot on it fails. The deploy rehearsal mints a
-  dynamic Pot too, so such a Router stops a release before apply.
+  be a dynamic Pot's venue at mint: `Kitchen.setRouter` refuses it (`RouterMissingDecline()`), and
+  minting a dynamic Pot on it fails. The deploy rehearsal mints a dynamic Pot too, so such a Router
+  stops a release before apply.
 - **Identity.** The `Dispatcher` takes no constructor argument, so its content address does not
   depend on the Router. The Kitchen implementation takes the Dispatcher as its one constructor
   argument and exposes `dispatcher()`; its content address binds it, so the Dispatcher deploys
