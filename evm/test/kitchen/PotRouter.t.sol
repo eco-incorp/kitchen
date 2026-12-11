@@ -166,12 +166,12 @@ contract PotRouterTest is Test {
     /// @notice A cook that ends with neither its starting Router nor the Kitchen's reverts
     ///         `UnapprovedRouter`.
     function test_aCookEndingOnAnUnapprovedRouterReverts() public {
-        address own = address(new MarkerRouter("own"));
-        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
+        address unapproved = address(new MarkerRouter("unapproved"));
+        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved)));
         vm.prank(potOwner);
         (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
         assertFalse(ok, "the cook reverted");
-        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
         assertEq(pot.router(), address(router), "nothing moved");
         assertEq(_reached(pot), bytes32("router"));
     }
@@ -190,9 +190,9 @@ contract PotRouterTest is Test {
 
     /// @notice A cook that ends on the Router it started with stands, whatever it did before.
     function test_aCookEndingOnItsStartingRouterStands() public {
-        address own = address(new MarkerRouter("own"));
+        address unapproved = address(new MarkerRouter("unapproved"));
         Step[] memory steps = new Step[](3);
-        steps[0] = Program.sstore(POT_STORAGE_LOCATION, uint160(own));
+        steps[0] = Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved));
         steps[1] = Program.call(address(pot), abi.encodeWithSelector(bytes4(0x12345678)));
         steps[2] = Program.sstore(POT_STORAGE_LOCATION, uint160(address(router)));
         bytes memory program = abi.encode(steps);
@@ -206,13 +206,13 @@ contract PotRouterTest is Test {
     /// @notice A changed Router stands only on a Kitchen answer naming it with code; a reverting
     ///         Kitchen or a codeless answer reverts the cook.
     function test_aChangedRouterRevertsWhenTheKitchenCannotApprove() public {
-        address own = address(new MarkerRouter("own"));
-        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
+        address unapproved = address(new MarkerRouter("unapproved"));
+        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved)));
         vm.mockCallRevert(address(kitchen), abi.encodeCall(Kitchen.router, ()), "down");
         vm.prank(potOwner);
         (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
         assertFalse(ok, "a reverting Kitchen approves nothing");
-        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
         vm.clearMockedCalls();
 
         address codeless = makeAddr("codeless");
@@ -227,13 +227,13 @@ contract PotRouterTest is Test {
 
     /// @notice Each nested cook is held to the same rule as the cook around it.
     function test_aNestedCookIsHeldToTheRule() public {
-        address own = address(new MarkerRouter("own"));
-        bytes memory inner = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
+        address unapproved = address(new MarkerRouter("unapproved"));
+        bytes memory inner = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved)));
         bytes memory outer = Program.build(Program.call(address(pot), abi.encodeCall(Pot.cook, (stub, inner))));
         vm.prank(potOwner);
         (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (stub, outer)));
         assertFalse(ok, "the inner cook reverted, and the outer with it");
-        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
         assertEq(pot.router(), address(router));
     }
 

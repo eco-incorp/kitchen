@@ -233,11 +233,11 @@ contract PotSignedCookTest is Test {
 
     /// @notice A signed cook is held to the same Router rule as {Pot.cook}.
     function test_aSignedCookEndingOnAnUnapprovedRouterReverts() public {
-        address own = makeAddr("own Router");
-        Cook memory c = _cook(Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own))));
+        address unapproved = makeAddr("unapproved Router");
+        Cook memory c = _cook(Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved))));
         (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
         assertFalse(ok, "the signed cook reverted");
-        assertEq(ret, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, own));
+        assertEq(ret, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
         assertEq(pot.router(), kitchen.router(), "nothing moved");
     }
 
@@ -407,7 +407,7 @@ contract PotSignedCookTest is Test {
         bytes memory forHere = _sign(ownerKey, pot, c);
         vm.chainId(here + 1);
         _refused(relayer, pot, c, forHere, Pot.BadSignature.selector, "this chain's, on a fork");
-        _refused(relayer, pot, c, forOther, Pot.BadSignature.selector, "the fork's own, on the fork");
+        _refused(relayer, pot, c, forOther, Pot.BadSignature.selector, "the fork's unapproved, on the fork");
 
         vm.chainId(here);
         (bool ok,) = _submit(relayer, pot, c, forHere);
@@ -599,7 +599,7 @@ contract PotSignedCookTest is Test {
         assertTrue(ok, "a signed cook cancels another");
         _refused(relayer, pot, target, targetSignature, Pot.NonceUsed.selector, "cancelled");
 
-        // Built first: the program builder makes calls of its own, which a prank would go to.
+        // Built first: the program builder makes calls of its unapproved, which a prank would go to.
         bytes memory program = _calls(address(pot), abi.encodeCall(Pot.invalidateNonces, (4, 6)));
         vm.prank(potOwner);
         (ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, program)));
