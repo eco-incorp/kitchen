@@ -320,17 +320,17 @@ const releaseFixture = async (t, setup = {}) => {
           [...(tagCreated || setup.collision ? [ref(tagRef, commit)] : []),
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
-      if (args[1] === 'repos/eco-incorp/kitchen/releases') {
-        assert.deepEqual(args.slice(2), ['--paginate', '--jq',
-          'if type == "array" then .[] | {tag_name, draft, prerelease} else error("GitHub Releases page is not an array") end']);
+      if (args[2]?.startsWith('repos/eco-incorp/kitchen/releases?')) {
+        assert.equal(args[1], '--include');
         assert.ok(options.maxBuffer >= 64 * 1024 * 1024);
         if (setup.releasesFail) {
           throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: https://objects.example/x?X-Amz-Signature=fixture-secret\n' });
         }
-        if (setup.releasesOutput !== undefined) return setup.releasesOutput;
+        const page = Number(new URL(args[2], 'https://api.invalid/').searchParams.get('page'));
         const release = (name, state = {}) => ({ tag_name: name, draft: false, prerelease: false, ...state });
-        return [release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])]
-          .map(item => JSON.stringify(item)).join('\n');
+        const rows = [release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])];
+        const [status, body] = (setup.releasePages ?? [['200 OK', JSON.stringify(rows)]])[page - 1] ?? ['200 OK', '[]'];
+        return `HTTP/2.0 ${status}\nContent-Type: application/json\n\n${body}`;
       }
       if (args[1]?.startsWith('repos/eco-incorp/kitchen/rules/branches/')) {
         assert.equal(args[1], 'repos/eco-incorp/kitchen/rules/branches/releases%2Fkitchen-evm%2F1.5.x');
@@ -474,12 +474,29 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
   assert.throws(outage.publish, error => /^gh failed before any write \(exit 1, HTTP 502\); nothing was published$/.test(error.message)
     && !/Signature/.test(error.message));
   assert.deepEqual(outage.writes(), []);
-  // A listing that drops the baseline, or rows of the wrong shape, never reads as "nothing is higher".
-  for (const releasesOutput of ['', '{"tag_name":"kitchen-evm-v1.6.0"}', JSON.stringify({ tag_name: 'kitchen-evm-v1.6.0', draft: false, prerelease: false })]) {
-    const broken = await line({ releasesOutput });
-    assert.throws(broken.publish, /Invalid GitHub Release listing|lacks the published baseline/);
+  // Every page must be HTTP 200 with a JSON array, rows must be well formed, and the listing must hold the baseline:
+  // otherwise a missing higher release would let this patch take Latest.
+  const published = (tag, state = {}) => ({ tag_name: tag, draft: false, prerelease: false, ...state });
+  const full = JSON.stringify([published('kitchen-evm-v1.5.0'), ...Array.from({ length: 99 }, (_, i) => published(`kitchen-evm-v1.4.${i}`))]);
+  for (const [releasePages, problem] of [
+    [[['204 No Content', '']], /Invalid GitHub Releases page 1/],
+    [[['200 OK', full], ['204 No Content', '']], /Invalid GitHub Releases page 2/],
+    [[['200 OK', '{}']], /Invalid GitHub Releases page 1/],
+    [[['200 OK', full], ['200 OK', '{"message":"rate limited"}']], /Invalid GitHub Releases page 2/],
+    [[['200 OK', JSON.stringify([{ ...published('kitchen-evm-v1.5.0'), draft: 'false' }])]], /Invalid GitHub Release listing/],
+    [[['200 OK', JSON.stringify([{ tag_name: 'kitchen-evm-v1.5.0', draft: false }])]], /Invalid GitHub Release listing/],
+    [[['200 OK', '[]']], /lacks the published baseline/],
+    [[['200 OK', JSON.stringify([published('kitchen-evm-v1.5.0', { draft: true })])]], /lacks the published baseline/],
+  ]) {
+    const broken = await line({ releasePages });
+    assert.throws(broken.publish, problem);
     assert.deepEqual(broken.writes(), []);
   }
+  // A full first page continues to the next one, where a higher release keeps this patch from Latest.
+  const paged = await line({ higherTag: false, releasePages: [['200 OK', full], ['200 OK', JSON.stringify([published('kitchen-evm-v1.6.0')])]],
+    latestTag: 'kitchen-evm-v1.6.0' });
+  paged.publish();
+  assert.ok(paged.writes().find(([, area, action]) => area === 'release' && action === 'edit').includes('--latest=false'));
   assert.throws(main.publish, error => /Latest/.test(error.cause?.message));
 });
 
@@ -610,4 +627,18 @@ test('publisher accepts only the exact mirror on both the existing and new paths
     if (existing) assert.equal(mirror, undefined);
     else assert.ok(mirror.includes('release-1.1.1'));
   }
+});
+
+test('a job runs on main or its EVM maintenance line, and on a line handles only that line', async () => {
+  const { dispatchSource, requireSourceLine } = await import('../.github/scripts/release-artifacts.mjs');
+  for (const ref of [undefined, '', 'refs/pull/12/merge', 'refs/tags/kitchen-evm-v1.5.0', 'refs/heads/main']) {
+    assert.deepEqual(dispatchSource(ref, 'kitchen-evm'), { branch: 'main' });
+  }
+  const line = dispatchSource('refs/heads/releases/kitchen-evm/1.5.x', 'kitchen-evm');
+  assert.deepEqual(line, { branch: 'releases/kitchen-evm/1.5.x', line: '1.5' });
+  for (const ver of ['1.5.0', '1.5.1', '1.5.10']) requireSourceLine(line, ver);
+  for (const ver of ['1.6.0', '1.4.9', '2.5.0', '1.50.0']) assert.throws(() => requireSourceLine(line, ver), /not on the releases\/kitchen-evm\/1\.5\.x line/);
+  requireSourceLine({ branch: 'main' }, '1.5.1');
+  assert.throws(() => dispatchSource('refs/heads/releases/kitchen-evm/1.5.x', 'kitchen-svm'), /only from main$/);
+  assert.throws(() => dispatchSource('refs/heads/topic', 'kitchen-evm'), /only from main or releases/);
 });

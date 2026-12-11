@@ -61,6 +61,14 @@ export function childStatus(failure) {
   const http = /\bHTTP (\d{3})\b/.exec(String(failure?.stderr ?? ""))?.[1];
   return `exit ${failure?.status ?? "unknown"}${http ? `, HTTP ${http}` : ""}`;
 }
+// Downloads release assets without passing gh's output through: a failed signed-asset redirect prints its signed URL.
+export function ghDownload(args) {
+  try {
+    execFileSync("gh", ["release", "download", ...args], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+  } catch (error) {
+    throw new Error(`gh release download failed (${childStatus(error)})`);
+  }
+}
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);
   if (!allowed) throw new Error(`unknown package: ${pkg}`);
@@ -117,13 +125,10 @@ export function fetchRelease(pkg, ver, dir) {
   const files = FILES.get(pkg);
   if (!files) throw new Error(`unknown package: ${pkg}`);
   mkdirSync(dir, { recursive: true });
-  const download = ["release", "download", `${pkg}-v${ver}`, "--repo", KITCHEN_REPO, "--dir", dir];
-  execFileSync("gh", [...download,
-    ...["manifest.json", "addresses.json", ...files].flatMap((name) => ["--pattern", name])], { stdio: "inherit" });
+  const download = [`${pkg}-v${ver}`, "--repo", KITCHEN_REPO, "--dir", dir];
+  ghDownload([...download, ...["manifest.json", "addresses.json", ...files].flatMap((name) => ["--pattern", name])]);
   const manifest = json(join(dir, "manifest.json"));
-  if (pkg === "kitchen-evm" && manifest.potProfile) {
-    execFileSync("gh", [...download, "--pattern", "pot-profile.json"], { stdio: "inherit" });
-  }
+  if (pkg === "kitchen-evm" && manifest.potProfile) ghDownload([...download, "--pattern", "pot-profile.json"]);
   return validateRelease(dir, pkg, ver, files);
 }
 if (process.argv[1] && realpathSync(new URL(import.meta.url)) === realpathSync(process.argv[1])) {

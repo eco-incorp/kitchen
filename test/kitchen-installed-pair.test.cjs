@@ -588,3 +588,20 @@ test('the EVM receipt-only job installs the same pinned Foundry as apply before 
   assert.deepEqual(foundry(jobs.receipt.steps), foundry(jobs.apply.steps));
   assert.ok(jobs.receipt.steps.indexOf(foundry(jobs.receipt.steps)) < prepare(jobs.receipt.steps));
 });
+
+test('a pair already recorded from another branch is refused, and check-pr binds receipts to the event base branch', async t => {
+  const { checkPrOptions, installedPairReceipt, recordReceipt } = await library;
+  assert.deepEqual(checkPrOptions({ BASE_SHA: 'a', HEAD_SHA: 'b', BASE_REF: 'releases/kitchen-evm/1.5.x' }),
+    { baseSha: 'a', headSha: 'b', branch: 'releases/kitchen-evm/1.5.x' });
+  const dir = mkdtempSync(join(tmpdir(), 'kitchen-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const receipt = installedPairReceipt(evm.target, evm.kitchen, installed(evm));
+  const options = { dir, name: receipt.name, token: 'read-token' };
+  const main = github(receipt);
+  await recordReceipt({ ...options, runId: main.runId, request: main.request });
+  // A line cut from main inherits this recording; the same pair from the line's own run is refused, not reported as recorded.
+  const branch = `releases/kitchen-evm/${evm.kitchen.version.split('.').slice(0, 2).join('.')}.x`;
+  const line = github(receipt, { run: run => ({ ...run, head_branch: branch }) });
+  await assert.rejects(recordReceipt({ ...options, branch, runId: line.runId, request: line.request }),
+    new RegExp(`already recorded from refs/heads/main; it cannot be recorded again from refs/heads/${branch}`));
+});

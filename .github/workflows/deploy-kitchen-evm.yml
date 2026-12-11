@@ -215,9 +215,11 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          branch_option=''
+          [[ "$GITHUB_REF_NAME" == main ]] || branch_option=" --branch $GITHUB_REF_NAME"
           # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
-          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
-            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s%s`, by pull request into `%s`.\n' \
+            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" "$branch_option" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish and confirm the sanitized deployment record
         env:
           GH_TOKEN: ${{ github.token }}
@@ -289,6 +291,8 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          branch_option=''
+          [[ "$GITHUB_REF_NAME" == main ]] || branch_option=" --branch $GITHUB_REF_NAME"
           # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
-          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
-            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s%s`, by pull request into `%s`.\n' \
+            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" "$branch_option" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"

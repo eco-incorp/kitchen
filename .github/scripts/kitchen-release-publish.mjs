@@ -82,10 +82,19 @@ function publish(dir, notes, env, run) {
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
   // GitHub "Latest" is numeric: it goes to this release only if no published stable release of the package is higher.
   const { gt } = createRequire(import.meta.url)('semver');
-  // jq errors (and gh exits non-zero) on any page that is not an array, so a malformed page never reads as no releases.
-  const releases = gh('api', `${repo}/releases`, '--paginate', '--jq',
-    'if type == "array" then .[] | {tag_name, draft, prerelease} else error("GitHub Releases page is not an array") end')
-    .split('\n').filter(Boolean).map(line => parseJson(line, 'GitHub Release'));
+  // Read every page explicitly: each must be HTTP 200 with a JSON array, so an empty, 204 or malformed page fails closed
+  // instead of reading as "no higher release". A page shorter than the page size is the last.
+  const releases = [];
+  for (let page = 1; ; page++) {
+    if (page > 100) throw new Error('GitHub Releases listing exceeds 100 pages');
+    const response = gh('api', '--include', `${repo}/releases?per_page=100&page=${page}`);
+    const split = /\r?\n\r?\n/.exec(response);
+    const status = /^HTTP\/\S+ (\d{3})/.exec(response)?.[1];
+    const rows = split ? parseJson(response.slice(split.index + split[0].length), 'GitHub Releases page') : undefined;
+    if (status !== '200' || !Array.isArray(rows)) throw new Error(`Invalid GitHub Releases page ${page}`);
+    releases.push(...rows.map(({ tag_name, draft, prerelease } = {}) => ({ tag_name, draft, prerelease })));
+    if (rows.length < 100) break;
+  }
   if (releases.some(row => typeof row?.tag_name !== 'string' || typeof row.draft !== 'boolean' || typeof row.prerelease !== 'boolean')) {
     throw new Error('Invalid GitHub Release listing');
   }

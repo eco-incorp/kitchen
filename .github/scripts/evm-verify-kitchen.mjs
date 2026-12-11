@@ -4,7 +4,8 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { dispatchSource, fetchRelease, json, KITCHEN_REPO, requireSourceLine, validateRelease, version } from "./release-artifacts.mjs";
+import { dispatchSource, fetchRelease, ghDownload, json, KITCHEN_REPO, requireSourceLine, validateRelease, version } from "./release-artifacts.mjs";
+import { releaseSourceCommit } from "./kitchen-deploy-release.mjs";
 import { requireWriteApproval } from "./kitchen-write-approval.mjs";
 
 const api = "https://api.etherscan.io/v2/api";
@@ -429,9 +430,11 @@ async function main() {
   const recordName = `deployment-kitchen-${chain}.json`;
   if (prepareRelease) {
     if (!process.env.GH_TOKEN?.trim()) throw new Error("GH_TOKEN is required to read Kitchen release assets");
+    // The release must come from the dispatched branch, exactly as deploy requires.
+    const commit = releaseSourceCommit("kitchen-evm", releaseVersion);
     const release = fetchRelease("kitchen-evm", releaseVersion, dir);
-    execFileSync("gh", ["release", "download", `kitchen-evm-v${releaseVersion}`,
-      "--repo", KITCHEN_REPO, "--dir", dir, "--pattern", recordName], { stdio: "inherit" });
+    if (release.manifest.commit !== commit) throw new Error("Kitchen manifest commit is not the dispatched branch's source tag");
+    ghDownload([`kitchen-evm-v${releaseVersion}`, "--repo", KITCHEN_REPO, "--dir", dir, "--pattern", recordName]);
     recordTargets(dir, recordName, release, releaseVersion, chain, network.id, pot, true);
 
     return;
