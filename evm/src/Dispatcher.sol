@@ -41,8 +41,8 @@ interface IDispatchingPot {
 ///      must only answer certain callers checks the caller in its own program.
 ///
 ///      The venue Router is per Pot: the Kitchen's Router when the Pot was minted, and afterwards the
-///      Kitchen's Router whenever the Pot's owner calls {upgradeRouter}. Nothing else selects it, so
-///      a Pot's owner cannot run a Router the Kitchen has not approved. The Dispatcher's own
+///      Kitchen's Router whenever the Pot's owner calls {upgradeRouter}. A cook on the Pot must end on
+///      the venue it started with or the Kitchen's current Router ({Pot}). The Dispatcher's own
 ///      functions ({addHandler}, {handler}, {upgradeRouter}) are answered before the Router,
 ///      like the Pot's own functions are answered before the Dispatcher.
 contract Dispatcher {
