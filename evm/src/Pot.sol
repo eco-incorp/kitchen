@@ -31,9 +31,9 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///
 ///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. A program
 ///      runs with this account's storage, so a Router held there is one every cooked program can
-///      write. On a dynamic Private Pot a cook may leave only the Kitchen's current Router there
-///      ({_cook}), and storage keeps the Router upgradable to it. A Pot that runs anyone's programs
-///      gets no slot to write at all: its Router is code. A Private
+///      write. On a dynamic Private Pot a cook must leave the slot as it found it or on the
+///      Kitchen's current Router ({_cook}), and storage keeps the Router upgradable to it. A Pot that runs anyone's
+/// programs gets no slot to write at all: its Router is code. A Private
 ///      Pot may fix its Router too ({Kitchen.deployPot} with `routerFixed`), for an owner who cooks
 ///      programs others wrote.
 ///
@@ -102,9 +102,10 @@ contract Pot {
     error BadSignature();
     /// @notice {cookSigned} with a nonce already used, or cancelled through {invalidateNonces}.
     error NonceUsed();
-    /// @notice A cook left this dynamic Private Pot's Router slot on `router`, which is neither the
-    ///         Router it held when the cook began nor the Kitchen's current Router. The cook reverts,
-    ///         so its program cannot install a Router of its owner's own.
+    /// @notice A cook left this dynamic Private Pot's Router slot changed, and not holding exactly
+    ///         the Kitchen's current Router as a clean address with code. `router` is the address bits
+    ///         of the slot word, so a dirty word over the Kitchen's Router reports that Router. The
+    ///         cook reverts, so its program cannot install a Router of its owner's own.
     error UnapprovedRouter(address router);
 
     /// @notice A signed cook ran: its owner's `nonce`, submitted by `submitter`. The owner learns from
@@ -119,8 +120,9 @@ contract Pot {
     ///         emits the same event when ITS Router changes; the emitting address tells the two apart.
     ///         ADVISORY: a program may move the slot within a cook without an event, so a cook
     ///         that upgrades and then puts the slot back leaves this event naming a Router the Pot
-    ///         no longer runs, and an upgrade inside a cook that stands emits twice. Read {router} for the Router a
-    ///         Pot runs; the events are a history, not the state.
+    ///         no longer runs, and a cook that ends on a Router other than its start emits once more, at its end, for
+    ///         each cook frame that changed it (twice for one upgrade inside a cook, more when nested). Read {router}
+    /// for the Router a Pot runs; the events are a history, not the state.
     event RouterSet(address indexed router);
 
     /// @notice The only external address allowed to {cook} or {upgradeRouter} (besides the Pot itself,

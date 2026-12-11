@@ -74,7 +74,7 @@ library PotProfile {
         assembly { mstore(add(code, 745), 0) }
         values[6] = word(code, 679);
         assembly { mstore(add(code, 711), 0) }
-        if (keccak256(code) != 0x38f1d5bf76e7d3ccc6710dd2569352841140cd9356774b38c0d33d05a59219a1) {
+        if (keccak256(code) != 0x4e239824d40ba4f058a497abe401acf173384461657e146e0dbc57097cbd85ed) {
             return false;
         }
         if (

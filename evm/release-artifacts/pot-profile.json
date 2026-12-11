@@ -2,7 +2,7 @@
   "scheme": "create3",
   "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
   "runtimeSize": 3617,
-  "runtimeTemplateHash": "0x38f1d5bf76e7d3ccc6710dd2569352841140cd9356774b38c0d33d05a59219a1",
+  "runtimeTemplateHash": "0x4e239824d40ba4f058a497abe401acf173384461657e146e0dbc57097cbd85ed",
   "immutableReferences": {
     "owner": [
       {
@@ -91,5 +91,5 @@
       }
     ]
   },
-  "profileHash": "0x19a83c38500de44233e58156b09b2b3fbe7ad5a861dc4414523537457b00a28b"
+  "profileHash": "0x6bbf3a3706253fe92a331f2495411e55e0ebf63b5094ceba2c7e42c4e7cea320"
 }
