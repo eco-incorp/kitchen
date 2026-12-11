@@ -30,8 +30,9 @@ contract RouterGenerationTest is Test {
         0x063caec69943bcbb067ed90f4d6f0ba0daf7e29522b08a2d6aed57bf04e5dd94;
     bytes32 internal constant GENERATION_3_RUNTIME_KECCAK =
         0x0102f36ae22c6e12599edeb7e8fb225382036e0690fad525a6e203fdde96b996;
-    /// @dev How many selectors a Pot answers natively: the eleven functions in {Pot}'s ABI.
-    uint256 internal constant POT_SELECTORS = 11;
+    /// @dev How many selectors the scan counts as dispatched: the eleven functions in {Pot}'s ABI, less
+    ///      `router()`, whose PUSH4 also names the Kitchen call and is listed in {_notDispatched}.
+    uint256 internal constant POT_SELECTORS = 10;
 
     // =========================================================================
     //  The occupied generations hold Routers this tree no longer builds
@@ -381,12 +382,14 @@ contract RouterGenerationTest is Test {
     function _notDispatched(
         bytes4 constant_
     ) internal pure returns (bool) {
-        bytes4[14] memory others = [
+        bytes4[16] memory others = [
             Pot.NotOwner.selector,
             Pot.EmptyProgram.selector,
             Pot.EngineHasNoCode.selector,
             Pot.RouterHasNoCode.selector,
             Pot.RouterFixed.selector,
+            Pot.UnapprovedRouter.selector,
+            bytes4(keccak256("router()")),
             Pot.FeeNotPaid.selector,
             Pot.FeeTransferFailed.selector,
             Pot.NotInFlightEngine.selector,

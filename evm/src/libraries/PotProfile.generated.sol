@@ -12,57 +12,69 @@ library PotProfile {
         address currentRouter
     ) internal view returns (bool) {
         bytes memory code = pot.code;
-        if (code.length != 2886) {
+        if (code.length != 3524) {
             return false;
         }
         bytes32[7] memory values;
-        values[0] = word(code, 462);
-        assembly { mstore(add(code, 494), 0) }
-        if (word(code, 1080) != values[0]) {
+        values[0] = word(code, 443);
+        assembly { mstore(add(code, 475), 0) }
+        if (word(code, 1061) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 1112), 0) }
-        if (word(code, 1250) != values[0]) {
+        assembly { mstore(add(code, 1093), 0) }
+        if (word(code, 1235) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 1282), 0) }
-        if (word(code, 2020) != values[0]) {
+        assembly { mstore(add(code, 1267), 0) }
+        if (word(code, 2377) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2052), 0) }
-        if (word(code, 2619) != values[0]) {
+        assembly { mstore(add(code, 2409), 0) }
+        if (word(code, 3117) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2651), 0) }
-        if (word(code, 2676) != values[0]) {
+        assembly { mstore(add(code, 3149), 0) }
+        if (word(code, 3174) != values[0]) {
             return false;
         }
-        assembly { mstore(add(code, 2708), 0) }
+        assembly { mstore(add(code, 3206), 0) }
         values[1] = word(code, 219);
         assembly { mstore(add(code, 251), 0) }
-        values[2] = word(code, 1787);
-        assembly { mstore(add(code, 1819), 0) }
-        values[3] = word(code, 1397);
-        assembly { mstore(add(code, 1429), 0) }
-        if (word(code, 2322) != values[3]) {
+        values[2] = word(code, 1978);
+        assembly { mstore(add(code, 2010), 0) }
+        values[3] = word(code, 1382);
+        assembly { mstore(add(code, 1414), 0) }
+        if (word(code, 1563) != values[3]) {
             return false;
         }
-        assembly { mstore(add(code, 2354), 0) }
-        values[4] = word(code, 1468);
-        assembly { mstore(add(code, 1500), 0) }
-        if (word(code, 1840) != values[4]) {
+        assembly { mstore(add(code, 1595), 0) }
+        if (word(code, 2930) != values[3]) {
             return false;
         }
-        assembly { mstore(add(code, 1872), 0) }
-        if (word(code, 2729) != values[4]) {
+        assembly { mstore(add(code, 2962), 0) }
+        if (word(code, 3332) != values[3]) {
             return false;
         }
-        assembly { mstore(add(code, 2761), 0) }
-        values[5] = word(code, 690);
-        assembly { mstore(add(code, 722), 0) }
-        values[6] = word(code, 656);
-        assembly { mstore(add(code, 688), 0) }
-        if (keccak256(code) != 0x761ba8ace615fb48f72718b30fc576ea4424ed78e344984927dfb9cdfed320e2) {
+        assembly { mstore(add(code, 3364), 0) }
+        values[4] = word(code, 1449);
+        assembly { mstore(add(code, 1481), 0) }
+        if (word(code, 2031) != values[4]) {
+            return false;
+        }
+        assembly { mstore(add(code, 2063), 0) }
+        if (word(code, 2690) != values[4]) {
+            return false;
+        }
+        assembly { mstore(add(code, 2722), 0) }
+        if (word(code, 3227) != values[4]) {
+            return false;
+        }
+        assembly { mstore(add(code, 3259), 0) }
+        values[5] = word(code, 671);
+        assembly { mstore(add(code, 703), 0) }
+        values[6] = word(code, 637);
+        assembly { mstore(add(code, 669), 0) }
+        if (keccak256(code) != 0xb98ea8413e2b4937a9db46f90689a9b686fc964702a3f249cd3a85838f8eb9b7) {
             return false;
         }
         if (

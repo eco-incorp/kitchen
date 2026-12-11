@@ -6,7 +6,8 @@ pragma solidity ^0.8.19;
 /// @dev Current CREATE3 constructors receive identity explicitly through their proxy, so there is no
 ///      construction callback.
 interface IKitchenDeployer {
-    /// @notice Router selected for future construction. Deployed Pots retain their own Router.
+    /// @notice Router selected for future construction, and the only Router a deployed dynamic
+    ///         Private Pot of this release can be set to ({Pot.setRouter}). Fixed Pots retain theirs.
     function router() external view returns (address);
 
     /// @notice The flat fee, in wei, that {Pot.cook} must collect and remit to the Kitchen.

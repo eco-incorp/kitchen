@@ -164,6 +164,7 @@ contract KitchenSwapTest is Test {
         // First onto a Router that refuses everything: the swap must fail there, which is
         // what shows the fallback follows the setting rather than the Router it was minted with.
         MockRefusingRouter refusing = new MockRefusingRouter();
+        kitchen.setRouter(address(refusing));
         vm.prank(ownerEOA);
         pot.setRouter(address(refusing));
         (bool refused, bytes memory reason) = _cook(program);
@@ -175,8 +176,9 @@ contract KitchenSwapTest is Test {
         );
         assertEq(IERC20(tokenA).balanceOf(address(pot)), amountIn, "the refused swap moved nothing");
 
-        // Then onto a second Router the Kitchen never named.
+        // Then onto a second Router now approved by the Kitchen.
         Router next = new Router();
+        kitchen.setRouter(address(next));
         vm.prank(ownerEOA);
         pot.setRouter(address(next));
         assertEq(pot.router(), address(next), "the Pot runs the Router its owner chose");
@@ -193,7 +195,7 @@ contract KitchenSwapTest is Test {
         assertEq(IERC20(tokenA).balanceOf(address(pool)), 1_000_000e18 + amountIn, "the callback paid the pool");
 
         assertEq(address(pot), kitchen.predictPot(ownerEOA, bytes32(0)), "switching must not move the Pot");
-        assertEq(kitchen.router(), address(routerImpl), "the Kitchen's default is untouched");
+        assertEq(kitchen.router(), address(next), "the Pot follows the Kitchen default");
     }
 
     // =========================================================================

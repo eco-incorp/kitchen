@@ -1,5 +1,36 @@
 # kitchen-evm v1 stability declaration
 
+## Pending v1 patch: a Pot's Router can only be set to the Kitchen's current Router
+
+This change applies to Pots minted by an implementation built from this tree. Their functions and events
+are unchanged; the ABI adds the error `UnapprovedRouter(address)`.
+
+- **`setRouter(address)` keeps its signature and who may call it** (owner or the Pot itself; `RouterFixed()`
+  on fixed Private and Shared Pots; `RouterHasNoCode()` for an address without code). It now also
+  requires the address to be the Kitchen's current Router when the call executes, otherwise it reverts
+  `UnapprovedRouter(router)`. Setting the Kitchen's current Router stores it and emits `RouterSet`, as
+  before.
+- **A cook ends on an approved Router.** On a dynamic Private Pot, a `cook` or `cookSigned` must end
+  with the Router it started with or the Kitchen's current Router; otherwise it reverts
+  `UnapprovedRouter(router)`. A cook that ends on a new Router emits `RouterSet`. A cook on a
+  dynamic Pot reads the Router before and after: about 2,300 more gas when
+  the cook touches nothing else, about 350 when it also swaps. Only a changed Router calls the
+  Kitchen.
+- **Pot runtime.** The Pot runtime changes, so the previously released engine does not run these
+  Pots. New Pots need the paired engine patch release, which ships first.
+
+Already deployed Pots keep their code and their `setRouter`: this change does not reach them. A repeat
+deployment of an earlier Pot follows the Kitchen's existing compatibility behaviour for any release that
+changes Pot code. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
+unchanged.
+
+| Pot | `setRouter(address)` | `cook`, `cookSigned` | Engine |
+| --- | --- | --- | --- |
+| Earlier dynamic Private | Owner or the Pot sets any Router with code (unchanged) | Unchanged | The engine it runs today |
+| Earlier fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The engine it runs today |
+| New dynamic Private | Owner or the Pot sets the Kitchen's current Router; any other address with code reverts `UnapprovedRouter(router)` | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
+| New fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The paired engine patch release |
+
 ## Unreleased: CREATE3 factory cutover
 
 New EVM Pot creation and prediction use CREATE3 through the existing factory selectors.

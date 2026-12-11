@@ -5,7 +5,7 @@ import { Kitchen } from "../../src/Kitchen.sol";
 import { Pot } from "../../src/Pot.sol";
 import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Do, Program, StubEngine } from "../helpers/StubEngine.sol";
-import { MarkerRouter } from "./PotRouter.t.sol";
+import { Echo, MarkerRouter } from "./PotRouter.t.sol";
 import { ERC20Mock } from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "forge-std/Test.sol";
@@ -194,6 +194,9 @@ contract PotSignedCookTest is Test {
         address submitter;
     }
 
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant POT_STORAGE_LOCATION = 0x5dcf1afeb37fe4804d4db2aa42e07f76a76c328b0f50beb6b52ea4daec1f5f00;
+
     uint256 internal ownerKey = 0xA11CE;
     address internal potOwner;
     address internal relayer = makeAddr("relayer");
@@ -226,6 +229,36 @@ contract PotSignedCookTest is Test {
 
         assertTrue(ok, "a stranger submits the owner's signed cook");
         assertEq(abi.decode(ret, (uint256)), 42, "and gets the engine's output, raw");
+    }
+
+    /// @notice A signed cook is held to the same Router rule as {Pot.cook}.
+    function test_aSignedCookEndingOnAnUnapprovedRouterReverts() public {
+        address unapproved = makeAddr("unapproved Router");
+        Cook memory c = _cook(Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(unapproved))));
+        (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertFalse(ok, "the signed cook reverted");
+        assertEq(ret, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
+        assertEq(pot.router(), kitchen.router(), "nothing moved");
+    }
+
+    /// @notice A signed cook that ends on a new approved Router answers with the engine's complete
+    ///         raw output.
+    function test_aRouterChangingSignedCookAnswersWithTheRawOutput() public {
+        bytes memory payload = new bytes(100);
+        for (uint256 i; i < payload.length; ++i) {
+            payload[i] = bytes1(uint8(0xa0 + i));
+        }
+        address next = address(new MarkerRouter("B"));
+        kitchen.setRouter(next);
+        Cook memory c = _cook(
+            Program.build(
+                Program.sstore(POT_STORAGE_LOCATION, uint160(next)), Program.call(address(new Echo()), payload)
+            )
+        );
+        (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertTrue(ok, "the signed cook ran");
+        assertEq(ret, payload, "the complete raw output");
+        assertEq(pot.router(), next);
     }
 
     /// @notice The digest the Pot checks is `eth_signTypedData_v4`'s for the documented typed data, so
