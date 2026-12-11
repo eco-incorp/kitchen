@@ -289,8 +289,10 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
     ['sauce:installed-pair-probe', keccak256('0xabcd'), target.router, blockHash])));
   await evmCompatibilityCook(viewWith({}, `0x${'cd'.repeat(32)}`), target, rehearsal, evm.counterpart.address, 'abcd', true, probe);
   assert.notEqual(salts.at(-1)[1], salts.at(-2)[1]);
+  const probesBeforeHandlerCheck = salts.length;
   await evmCompatibilityCook(viewWith({}, blockHash, true), target, rehearsal, evm.counterpart.address,
     'abcd', true, probe, true);
+  assert.equal(salts.length, probesBeforeHandlerCheck + 1, 'handler check runs one creation probe');
   await assert.rejects(evmCompatibilityCook(viewWith({}, null), target, rehearsal, evm.counterpart.address, 'abcd', true, probe),
     /pinned block hash/);
   // Rehearsal keeps the single fixed-Pot cook.
