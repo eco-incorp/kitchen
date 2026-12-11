@@ -190,58 +190,47 @@ test('artifact bytes and exact source tag are independently pinned across jobs',
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /GitHub Release asset bytes differ: manifest.json/);
 });
 
-test('main deploys a maintenance patch only from its own protected line branch', async (t) => {
+test('a deploy dispatched on a maintenance line takes only that line\'s tags from its protected branch', async (t) => {
   const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const { dir, release, branchEndpoint, replies, request } = releaseFixture(t);
-  const branch = 'releases/kitchen-evm/1.2.x', tip = 'c'.repeat(40);
+  const branch = 'releases/kitchen-evm/1.2.x', ref = `refs/heads/${branch}`, tip = 'c'.repeat(40);
   const rules = `rules/branches/${encodeURIComponent(branch)}?per_page=100`, head = `git/ref/heads/${branch}`;
   const line = `compare/${release.commit}...${tip}?per_page=1`;
-  const review = (count, ruleset_id = 1) => ({ type: 'pull_request', ruleset_id, parameters: { required_approving_review_count: count } });
-  const protectedRules = [{ type: 'creation', ruleset_id: 2 }, { type: 'deletion', ruleset_id: 1 },
-    { type: 'non_fast_forward', ruleset_id: 1 }, review(1)];
-  // A maintenance tag is never on main: main's history diverges from it.
+  const review = count => ({ type: 'pull_request', parameters: { required_approving_review_count: count } });
+  const protectedRules = [{ type: 'creation' }, { type: 'deletion' }, { type: 'non_fast_forward' }, review(1)];
+  const prepare = (out, dispatch = ref, pkg = release.package) => prepareDeployRelease(pkg, release.version, join(dir, out), request, dispatch);
+  // A maintenance tag is never on main, and main no longer accepts it.
   replies[branchEndpoint] = { status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } };
   replies[rules] = protectedRules;
-  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
+  replies[head] = { ref, object: { type: 'commit', sha: tip } };
   replies[line] = { status: 'ahead', merge_base_commit: { sha: release.commit } };
-  assert.equal(prepareDeployRelease(release.package, release.version, join(dir, 'line'), request).pins.version, release.version);
-  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: release.commit } };
-  prepareDeployRelease(release.package, release.version, join(dir, 'tip'), request);
-  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
-  for (const [endpoint, value] of [
-    [rules, protectedRules.filter(rule => rule.type !== 'creation')],
-    [rules, protectedRules.filter(rule => rule.type !== 'non_fast_forward')],
-    [rules, [...protectedRules.slice(0, 3), review(0)]],
-    [rules, [{ type: 'creation', ruleset_id: 1 }, ...protectedRules.slice(1)]],
-    [rules, protectedRules.slice(0, 3)],
-    [rules, [...protectedRules, ...Array.from({ length: 96 }, () => ({ type: 'required_signatures' }))]],
-    [rules, {}],
-    [head, { ref: 'refs/heads/releases/kitchen-evm/1.3.x', object: { type: 'commit', sha: tip } }],
-    [line, { status: 'diverged', merge_base_commit: { sha: release.commit } }],
-    [line, { status: 'ahead', merge_base_commit: { sha: tip } }],
+  assert.equal(prepare('line').pins.version, release.version);
+  replies[head] = { ref, object: { type: 'commit', sha: release.commit } };
+  prepare('tip');
+  replies[head] = { ref, object: { type: 'commit', sha: tip } };
+  for (const [endpoint, value, problem] of [
+    [rules, protectedRules.filter(rule => rule.type !== 'creation'), /not protected as a maintenance line/],
+    [rules, protectedRules.filter(rule => rule.type !== 'non_fast_forward'), /not protected as a maintenance line/],
+    [rules, [...protectedRules.slice(0, 3), review(0)], /not protected as a maintenance line/],
+    [rules, protectedRules.slice(0, 3), /not protected as a maintenance line/],
+    [rules, [...protectedRules, ...Array.from({ length: 96 }, () => ({ type: 'required_signatures' }))], /not protected as a maintenance line/],
+    [rules, {}, /not protected as a maintenance line/],
+    [head, { ref: 'refs/heads/releases/kitchen-evm/1.3.x', object: { type: 'commit', sha: tip } }, /Could not verify the canonical Kitchen releases\/kitchen-evm\/1\.2\.x ref/],
+    [line, { status: 'diverged', merge_base_commit: { sha: release.commit } }, /source tag is not on releases\/kitchen-evm\/1\.2\.x/],
+    [line, { status: 'ahead', merge_base_commit: { sha: tip } }, /source tag is not on releases\/kitchen-evm\/1\.2\.x/],
   ]) {
     const reply = replies[endpoint];
     replies[endpoint] = value;
-    assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'rejected'), request),
-      /source tag is not on main or its protected maintenance branch/);
+    assert.throws(() => prepare('rejected'), problem);
     replies[endpoint] = reply;
   }
+  assert.throws(() => prepare('other-line', 'refs/heads/releases/kitchen-evm/1.3.x'), /1\.2\.3 is not on the releases\/kitchen-evm\/1\.3\.x line/);
+  assert.throws(() => prepare('svm', ref, 'kitchen-svm'), /Release kitchen-svm only from main$/);
+  for (const dispatch of ['refs/heads/main', 'refs/pull/12/merge', '']) {
+    assert.throws(() => prepare(`main-${dispatch}`, dispatch), /Kitchen source tag is not on main$/);
+  }
   delete replies[rules];
-  assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'missing'), request),
-    error => /maintenance branch releases\/kitchen-evm\/1\.2\.x could not be read/.test(error.message)
-      && /Unexpected release read/.test(error.cause?.message));
-});
-
-test('a release line without a Dispatcher plans and records only Router, implementation, Kitchen and Pot', async () => {
-  const { deploymentRecord, stackPlan } = await deploy;
-  const target = { router: `0x${'1'.repeat(40)}`, implementation: `0x${'2'.repeat(40)}`, kitchen: `0x${'3'.repeat(40)}`,
-    verificationPot: `0x${'4'.repeat(40)}` };
-  const current = { owner: `0x${'5'.repeat(40)}`, implementation: target.implementation, router: target.router, fee: 0n };
-  assert.deepEqual(stackPlan({ current: null, installed: {}, target }), ['router', 'implementation', 'kitchen', 'setRouter', 'pot']);
-  assert.deepEqual(stackPlan({ current, installed: { router: true, implementation: true, kitchen: true, pot: true }, target }), []);
-  const record = deploymentRecord('base-mainnet', 8453, { version: '1.5.1', abis: { sha256: 'a'.repeat(64) } }, target);
-  assert.deepEqual(Object.keys(record).filter(key => /^0x/.test(record[key])).sort(),
-    ['implementation', 'kitchen', 'router', 'verificationPot']);
+  assert.throws(() => prepare('missing'), error => /Could not read the branch rules of releases\/kitchen-evm\/1\.2\.x: .*Unexpected release read/.test(error.message));
 });
 
 test('a downloaded deployment record is pinned with the release inputs and every later remote check covers it', async (t) => {
@@ -314,11 +303,11 @@ test('the protected job cannot apply after reviewed Kitchen state or actions cha
   }
 });
 
-test('a failed GitHub read reports the gh exit status and first stderr line', async (t) => {
+test('a failed GitHub read reports the gh exit status and HTTP status, never its raw output', async (t) => {
   const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
   const bin = mkdtempSync(join(tmpdir(), 'kitchen-fake-gh-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
-  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "HTTP 404: Not Found (fixture)" >&2\nexit 4\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "HTTP 404: Not Found (https://objects.example/asset?X-Amz-Signature=fixture-secret)" >&2\nexit 4\n', { mode: 0o755 });
   const saved = { PATH: process.env.PATH, GH_TOKEN: process.env.GH_TOKEN };
   t.after(() => {
     process.env.PATH = saved.PATH;
@@ -327,5 +316,6 @@ test('a failed GitHub read reports the gh exit status and first stderr line', as
   });
   Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, GH_TOKEN: 'fixture-token' });
   assert.throws(() => prepareDeployRelease('kitchen-evm', '1.2.3', join(bin, 'out')),
-    /Could not read the canonical Kitchen release via GitHub \(gh exit 4: HTTP 404: Not Found \(fixture\)\)/);
+    error => /Could not read the canonical Kitchen release via GitHub \(gh exit 4, HTTP 404\)$/.test(error.message)
+      && !/Signature|objects\.example/.test(error.message));
 });

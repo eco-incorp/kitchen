@@ -62,7 +62,9 @@ function plan(baseline, notes = false) {
     if (next && tags().includes(`${prefix}${next}`)) throw new Error(`${prefix}${next} already exists`);
     // Versions on one line stay in publication order: a patch may not land below a published patch of its line.
     const above = next && rsort(published.filter(value => lineOf(value) === lineOf(next)))[0];
-    if (above && lt(next, above)) throw new Error(`${next} is not above ${prefix}${above}; release a minor from main`);
+    if (above && lt(next, above)) {
+      throw new Error(`${next} is not above ${prefix}${above}; ${source.line ? `remove or supersede that tag on ${source.branch}` : 'release a minor from main'}`);
+    }
     const commit = git('rev-parse', 'HEAD');
 
     if (notes) {

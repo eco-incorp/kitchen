@@ -5,7 +5,7 @@ description: Use when rehearsing, approving, or verifying a Kitchen EVM or Solan
 
 # Kitchen deployments
 
-1. Select `deploy-kitchen-evm.yml` or `deploy-kitchen-svm.yml` on `main`. Select the canonical network and exact published Kitchen and counterpart versions. Verify the canonical Kitchen release, source tag on `main`, manifest and artifact digests. Do not select `latest` or infer one version from the other.
+1. Select `deploy-kitchen-evm.yml` or `deploy-kitchen-svm.yml` on `main`, or for a Kitchen EVM maintenance patch `deploy-kitchen-evm.yml` on its own line `releases/kitchen-evm/<major>.<minor>.x`. Select the canonical network and exact published Kitchen and counterpart versions. Verify the canonical Kitchen release, source tag on the dispatched branch, manifest and artifact digests. Do not select `latest` or infer one version from the other.
 2. Leave `apply` off. Review the unsigned cook, CREATE3 cutover for EVM, and program identity, authority, capacity and fee plan for Solana. A dry run is not permission to write.
 3. Allow unpaired bootstrap or narrow repair only when the target satisfies the [documented state and absence checks](../../../docs/kitchen/deployment.md#unpaired-bootstrap-and-repair). Report it as unpaired; check compatibility after the counterpart is installed.
 4. With explicit authorization, enable `apply` and approve `release-deploy` for the exact plan. EVM chain writes require the sole issuance signer to own the Kitchen. Deploy, fee apply and activation share the writer lock. The job revalidates authority, state, artifacts and compatibility before signing. No release or CI step triggers this workflow.

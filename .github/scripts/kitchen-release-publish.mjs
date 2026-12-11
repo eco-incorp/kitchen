@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-import { assertReleaseManifest, KITCHEN_REPO, protectedLine, releaseSource, sha256, validateRelease } from './release-artifacts.mjs';
+import { assertReleaseManifest, childStatus, KITCHEN_REPO, protectedLine, releaseSource, sha256, validateRelease } from './release-artifacts.mjs';
 
 const packageFiles = new Map([
   ['kitchen-evm', ['abis.json', 'pot-profile.json']],
@@ -28,20 +28,19 @@ function parseJson(text, label) {
 
 // A failed read before the first write leaves nothing published; say so instead of pointing at a tag that does not exist.
 export function publishKitchen(dir, notes, env = process.env, run = execFileSync) {
-  let wrote = false;
+  let wrote = false, last;
   const tracked = (command, args, options) => {
     if ((command === 'gh' && (args[0] === 'release' || args.includes('POST'))) || (command === 'npm' && args[0] === 'publish')) {
       wrote = true;
     }
+    last = command;
     return run(command, args, options);
   };
   try {
     return publish(dir, notes, env, tracked);
   } catch (error) {
     if (wrote || (error.stdout === undefined && error.stderr === undefined)) throw error;
-    const detail = String(error.stderr ?? '').trim().split('\n')[0];
-    throw new Error(`A GitHub or registry read failed before any write; nothing was published${detail ? `: ${detail}` : ''}`,
-      { cause: error });
+    throw new Error(`${last} failed before any write (${childStatus(error)}); nothing was published`, { cause: error });
   }
 }
 
@@ -83,8 +82,17 @@ function publish(dir, notes, env, run) {
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
   // GitHub "Latest" is numeric: it goes to this release only if no published stable release of the package is higher.
   const { gt } = createRequire(import.meta.url)('semver');
-  const releases = gh('api', `${repo}/releases`, '--paginate', '--jq', '.[] | {tag_name, draft, prerelease}')
+  // jq errors (and gh exits non-zero) on any page that is not an array, so a malformed page never reads as no releases.
+  const releases = gh('api', `${repo}/releases`, '--paginate', '--jq',
+    'if type == "array" then .[] | {tag_name, draft, prerelease} else error("GitHub Releases page is not an array") end')
     .split('\n').filter(Boolean).map(line => parseJson(line, 'GitHub Release'));
+  if (releases.some(row => typeof row?.tag_name !== 'string' || typeof row.draft !== 'boolean' || typeof row.prerelease !== 'boolean')) {
+    throw new Error('Invalid GitHub Release listing');
+  }
+  // The baseline is a published release; a listing without it is incomplete, not proof that nothing is higher.
+  if (!releases.some(row => row.tag_name === `${pkg}-v${baseline}` && !row.draft && !row.prerelease)) {
+    throw new Error(`GitHub Releases listing lacks the published baseline ${pkg}-v${baseline}`);
+  }
   const latest = !releases.some(({ tag_name: name, draft, prerelease } = {}) => {
     const value = typeof name === 'string' && name.startsWith(`${pkg}-v`) ? name.slice(pkg.length + 2) : '';
     return draft === false && prerelease === false && stableVersion.test(value) && gt(value, version);

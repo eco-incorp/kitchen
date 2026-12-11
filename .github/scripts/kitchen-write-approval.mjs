@@ -6,19 +6,18 @@ const repo = 'eco-incorp/kitchen';
 const fail = reason => { throw new Error(`Kitchen write approval: ${reason}`); };
 const positiveId = id => Number.isSafeInteger(id) && id > 0;
 
-// Every write runs from main; only the release publisher (`--release`) may also run from its package maintenance branch.
-export async function requireWriteApproval(environment, env = process.env, request = fetch, { release = false } = {}) {
+// Every write runs from main. Kitchen EVM release, deploy and verification writers (`--evm-line`) may also run from a
+// maintenance branch `releases/kitchen-evm/<M>.<m>.x`; their scripts bind the release to that line.
+export async function requireWriteApproval(environment, env = process.env, request = fetch, { evmLine = false } = {}) {
   const { GH_TOKEN: token, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: sha } = env;
-  // The release publisher alone may also run from a Kitchen EVM maintenance branch (`releases/kitchen-evm/<M>.<m>.x`);
-  // the planner and publisher enforce the same shape.
   const line = /^refs\/heads\/(releases\/kitchen-evm\/(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.x)$/.exec(env.GITHUB_REF ?? '');
   const branch = env.GITHUB_REF === 'refs/heads/main' ? 'main'
-    : release && env.RELEASE_PACKAGE === 'kitchen-evm' && line ? line[1] : undefined;
+    : evmLine && line ? line[1] : undefined;
   if (env.GITHUB_REPOSITORY !== repo || !branch ||
       env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || attempt !== '1' || !/^[1-9]\d*$/.test(id ?? '') ||
       !positiveId(Number(id)) || !/^[a-f0-9]{40}$/.test(sha ?? '') || !token?.trim() ||
       !/^[a-z][a-z0-9-]*$/.test(environment ?? '')) {
-    fail('requires a fresh dispatch from main, or from the released package maintenance branch, in the Kitchen repository');
+    fail('requires a fresh dispatch from main, or from a Kitchen EVM maintenance branch for an EVM writer, in the Kitchen repository');
   }
 
   const read = path => request(`https://api.github.com/repos/${repo}/${path}`, {
@@ -54,8 +53,8 @@ export async function requireWriteApproval(environment, env = process.env, reque
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const release = process.argv[2] === '--release';
-  await requireWriteApproval(process.argv[release ? 3 : 2], process.env, fetch, { release }).catch(error => {
+  const evmLine = process.argv[2] === '--evm-line';
+  await requireWriteApproval(process.argv[evmLine ? 3 : 2], process.env, fetch, { evmLine }).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });
