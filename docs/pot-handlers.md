@@ -160,14 +160,11 @@ venue, a hook, a token, the flash program) can reach one.
 
 ## Rollout
 
-The order, so no client meets a call it cannot read:
+The order of the on-chain pieces:
 
-1. Clients (the SDK and any service that reads a Pot's Router or decodes its reverts) accept the
-   Dispatcher as a dynamic Pot's `dispatcher()`, read its Router with `router()` as before, and accept
-   `UnknownSelector` failure data, beside the bindings they already hold.
-2. Release the Router, the Dispatcher and a Kitchen implementation pinning that Dispatcher, in
+1. Release the Router, the Dispatcher and a Kitchen implementation pinning that Dispatcher, in
    `addresses.json`. The Router and the Dispatcher deploy first, then the implementation.
-3. Upgrade the Kitchen to the implementation and move its Router to the new Router (owner writes in
+2. Upgrade the Kitchen to the implementation and move its Router to the new Router (owner writes in
    the same deployment). Dynamic Private Pots minted from then on run the Dispatcher, and new Pots of
    every kind start on the new Router. The Kitchen's Router is never the Dispatcher.
 
