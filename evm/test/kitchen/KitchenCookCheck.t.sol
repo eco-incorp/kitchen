@@ -26,12 +26,34 @@ contract KitchenCookCheckTest is Test {
         engine = address(new StubEngine());
     }
 
+    /// @notice A release without a Dispatcher names none, and the probe never asks the Kitchen or a
+    ///         Pot for one, so an installed pair whose contracts have no `dispatcher()` still checks.
+    function test_aReleaseWithoutADispatcherIsNeverAskedForOne() public {
+        vm.expectCall(address(kitchen), abi.encodeWithSignature("dispatcher()"), 0);
+        address probe = _probe(Program.build(Program.read(Do.THIS)), 2 * FEE);
+        assertTrue(probe != address(0), "probe creation succeeded");
+    }
+
+    /// @notice A named Dispatcher must be the Kitchen's and the minted dynamic Pot's.
+    function test_aNamedDispatcherMustMatch() public {
+        assertTrue(_probe(Program.build(Program.read(Do.THIS)), 2 * FEE, kitchen.dispatcher()) != address(0), "match");
+        assertEq(_probe(Program.build(Program.read(Do.THIS)), 2 * FEE, makeAddr("other")), address(0), "mismatch");
+    }
+
     function _probe(
         bytes memory program,
         uint256 value
     ) private returns (address probe) {
+        return _probe(program, value, address(0));
+    }
+
+    function _probe(
+        bytes memory program,
+        uint256 value,
+        address dispatcher
+    ) private returns (address probe) {
         bytes memory initCode = abi.encodePacked(
-            type(KitchenCookCheck).creationCode, abi.encode(kitchen, engine, program, SALT, address(0))
+            type(KitchenCookCheck).creationCode, abi.encode(kitchen, engine, program, SALT, dispatcher, false)
         );
         assembly {
             probe := create(value, add(initCode, 0x20), mload(initCode))

@@ -23,25 +23,30 @@ interface IInstalledPot {
 /// @notice Deploy-time check of an installed Kitchen and execution engine. It runs only as the
 ///         creation code of an unsigned `eth_call` and is never deployed. Inside that one call it
 ///         mints a dynamic Private Pot it owns and the Shared Pot at `salt` through the installed
-///         Kitchen, checks the dynamic Pot runs the Kitchen's Dispatcher, reads each Pot's
+///         Kitchen, checks the dynamic Pot runs `dispatcher` when one is named, reads each Pot's
 ///         Router, and cooks `program` on `engine` in each.
 /// @dev Returns `abi.encode(kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter,
 ///      privateAnswer, sharedAnswer)` as its creation result, the Routers being each Pot's `router()`.
-///      Each answer is the Pot's raw cook output. Send twice the execution fee, or three times the
-///      fee when `dispatcher` is nonzero and the probe also checks a handler on the dynamic Private
-///      Pot, which it registers on the Dispatcher the Pot was minted on, never by moving the Pot.
+///      Each answer is the Pot's raw cook output. `dispatcher` is zero for a release without one, whose
+///      Kitchen and Pots have no `dispatcher()`. Send twice the execution fee, or three times the fee
+///      when `checkHandler` is set and the probe also checks a handler on the dynamic Private Pot,
+///      which it registers on the Dispatcher the Pot was minted on, never by moving the Pot.
 contract KitchenCookCheck {
     constructor(
         IInstalledKitchen kitchen,
         address engine,
         bytes memory program,
         bytes32 salt,
-        address dispatcher
+        address dispatcher,
+        bool checkHandler
     ) payable {
         uint256 fee = kitchen.executionFee();
         address privatePot = kitchen.deployPot(address(this), salt, false);
         address sharedPot = kitchen.deploySharedPot(salt);
-        require(IInstalledPot(privatePot).dispatcher() == kitchen.dispatcher(), "dynamic Pot not on the Dispatcher");
+        if (dispatcher != address(0)) {
+            require(kitchen.dispatcher() == dispatcher, "Kitchen Dispatcher mismatch");
+            require(IInstalledPot(privatePot).dispatcher() == dispatcher, "dynamic Pot not on the Dispatcher");
+        }
         bytes memory result = abi.encode(
             kitchen.router(),
             privatePot,
@@ -51,8 +56,7 @@ contract KitchenCookCheck {
             _cook(privatePot, engine, program, fee),
             _cook(sharedPot, engine, program, fee)
         );
-        if (dispatcher != address(0)) {
-            require(kitchen.dispatcher() == dispatcher, "Kitchen Dispatcher mismatch");
+        if (checkHandler) {
             _checkHandler(kitchen, privatePot, engine, fee);
         }
         assembly ("memory-safe") {

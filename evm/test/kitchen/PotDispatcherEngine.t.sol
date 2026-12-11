@@ -127,7 +127,7 @@ contract PotDispatcherEngineTest is Test {
     function test_installedPairProbeRunsAHandlerAndChargesItsFee() public {
         bytes memory init = abi.encodePacked(
             type(KitchenCookCheck).creationCode,
-            abi.encode(kitchen, engine, EngineFixture.WRITE, keccak256("installed-dispatcher"), pot.dispatcher())
+            abi.encode(kitchen, engine, EngineFixture.WRITE, keccak256("installed-dispatcher"), pot.dispatcher(), true)
         );
         uint256 beforeFee = address(kitchen).balance;
         uint256 value = 3 * FEE;

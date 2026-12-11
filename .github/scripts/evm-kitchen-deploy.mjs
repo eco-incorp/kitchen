@@ -31,7 +31,7 @@ const probeSaltType = [{ type: 'string' }, { type: 'bytes32' }, { type: 'address
 const probeBlockSaltType = [...probeSaltType, { type: 'bytes32' }];
 // Compiled from evm/script/KitchenCookCheck.sol; EVM CI requires this to equal a fresh build.
 const kitchenCookCheck = json(new URL('../../evm/script/KitchenCookCheck.json', import.meta.url)).bytecode;
-const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }];
+const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }, { type: 'bool' }];
 const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
   'eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas', 'eth_usingBigBlocks']);
@@ -451,8 +451,10 @@ export async function evmInstalledPotKinds(view, target, fee, counterpart, paylo
   const salt = keccak256(encodeAbiParameters(probeBlockSaltType,
     ['sauce:installed-pair-probe', keccak256(program), target.router, view.hash]));
   const creator = getContractAddress({ from: deployer, nonce: await view.nonce(deployer) }).toLowerCase();
-  const dispatcher = checkHandler ? address(target.dispatcher) : zeroAddress;
-  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt, dispatcher])]);
+  // A release without a Dispatcher has no `dispatcher()` to read; zero skips that binding check.
+  const dispatcher = target.dispatcher ? address(target.dispatcher) : zeroAddress;
+  if (checkHandler && dispatcher === zeroAddress) throw new Error('Handler check needs a Dispatcher');
+  const data = concatHex([probe, encodeAbiParameters(probeArgs, [target.kitchen, counterpart, program, salt, dispatcher, checkHandler])]);
   const [kitchenRouter, privatePot, privateRouter, sharedPot, sharedRouter, privateAnswer, sharedAnswer] =
     decodeAbiParameters(probeResult, await view.call({ from: deployer, value: toHex(fee * (checkHandler ? 3n : 2n)), data }));
   eq(address(kitchenRouter), target.router, 'Installed Kitchen Router');

@@ -30,7 +30,7 @@ release that names the Dispatcher as its Router fails closed (`VenueRouterUnset(
 
 ## Unreleased: Pot handlers through a Dispatcher
 
-A new `Dispatcher` contract is every new dynamic Private Pot's Router (see the entry above). It offers every call to the Router
+A new `Dispatcher` contract is what every new dynamic Private Pot's fallback runs (see the entry above). It offers every call to the Router
 first, then runs the sauce program the Pot's owner registered for the selector, through the Pot's own
 `cook` with the Kitchen's fee ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is
 claimed: the ABI changes are additive, and the failure-data change below is classed as compatible.

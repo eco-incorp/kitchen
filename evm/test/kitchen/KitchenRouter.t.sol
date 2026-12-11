@@ -230,7 +230,7 @@ contract KitchenRouterTest is Test {
 
         assertEq(live.router(), routerA, "the Kitchen's Router survives at its offset");
         assertEq(live.executionFee(), 0, "and the fee at its");
-        // Raw: this tree's `Pot.setRouter` is `pure`, so a typed call would be a STATICCALL.
+        // Raw: the old Pot's own setter, called by selector.
         vm.prank(potOwner);
         (bool switched,) = address(oldPot).call(abi.encodeWithSelector(Pot.setRouter.selector, routerB));
         assertTrue(switched, "the old Pot's setter");

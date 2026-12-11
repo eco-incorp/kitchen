@@ -191,7 +191,7 @@ contract PotDispatcherTest is Test {
     /// @notice A handler registered behind one venue survives an upgrade to a venue that declares
     ///         its selector. When that Router passes up an exact decline for it, the handler does not
     ///         run.
-    function test_aHandlerGoneStaleAcrossAnUpgradeDoesNotRun() public {
+    function test_aHandlerGoneStaleAcrossAVenueChangeDoesNotRun() public {
         _add(ForgingRouter.relay.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
         _onVenue(address(new ForgingRouter()));
         uint256 kitchenBefore = address(kitchen).balance;
@@ -445,8 +445,7 @@ contract PotDispatcherTest is Test {
     // =========================================================================================
 
     /// @notice The Dispatcher's registration selectors are declared by neither the Router nor the
-    ///         Pot, so neither can shadow them, and they shadow nothing. The upgrade selectors are
-    ///         the Pot's own on purpose: it answers them on a fixed Pot and hands them over here.
+    ///         Pot, so neither can shadow them, and they shadow nothing.
     function test_theDispatchersSelectorsAreItsOwn() public {
         bytes4[2] memory own = [Dispatcher.addHandler.selector, Dispatcher.handler.selector];
         Pot pinned = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)), true)));

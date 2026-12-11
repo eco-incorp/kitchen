@@ -168,7 +168,7 @@ contract Pot {
 
     /// @notice ERC-7201 namespace `sauce.storage.VenueRouter`: a dynamic Private Pot's venue Router,
     ///         the one its {Dispatcher} forwards to. A whole word of its own; the Dispatcher declares
-    ///         the same constant and is its only other reader and writer.
+    ///         the same constant and is its only other reader.
     /// @dev Written by the constructor and by {setRouter}, and read by every Dispatcher call. On
     ///      a fixed Pot nothing writes it and nothing reads it. Not the slot of earlier Pots'
     ///      `sauce.storage.Pot` namespace, so a Pot of an earlier generation that names the Dispatcher
@@ -389,7 +389,14 @@ contract Pot {
 
     /// @notice Move a dynamic Private Pot's venue Router: the Router its {Dispatcher} forwards to.
     ///         The owner, or the Pot itself; a fixed Pot refuses everyone ({RouterFixed}).
-    /// @dev Refuses an address with no code, `address(0)` included. The Dispatcher stays: it is code.
+    /// @dev {cook}'s gate on a Private Pot, deliberately the same one: the owner can already make
+    ///      this Pot delegatecall any engine with its storage and funds. The venue runs as the Pot,
+    ///      with its storage and funds, behind the Dispatcher. A venue must decline unknown selectors
+    ///      exactly, as the Kitchen's Router does: one that does not shadows every handler and makes
+    ///      `addHandler` refuse (`RouterSelector`), and one that answers every call answers handler
+    ///      selectors too. A venue that forwards arbitrary self-calls hands {cook} and this function to
+    ///      whoever calls it. Refuses an address with no code, `address(0)` included. The Dispatcher
+    ///      stays: it is code.
     function setRouter(
         address newRouter
     ) external {

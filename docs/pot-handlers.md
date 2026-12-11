@@ -22,9 +22,12 @@ Router as its venue, which must decline `0xffffffff` with the exact `UnknownSele
 The Pot's owner, or the Pot itself, moves the venue with `Pot.setRouter(address)`, which refuses
 an address with no code (`RouterHasNoCode`) and emits `RouterSet(router)`, as the Pot does at mint.
 The Dispatcher stays: it is code. A Kitchen Router change alone moves no Pot. Fixed and Shared Pots
-refuse `setRouter` (`RouterFixed`).
+refuse `setRouter` (`RouterFixed`). The venue runs as the Pot, with its storage and funds. It must
+decline unknown selectors exactly, as the Kitchen's Router does: a venue that does not shadows every
+handler and makes `addHandler` refuse (`RouterSelector`), and a venue that answers every call
+answers handler selectors too.
 
-A Pot with no venue Router fails closed: every call the Dispatcher answers reverts
+A Pot with no venue Router fails closed: the Dispatcher's fallback and `addHandler` revert
 `VenueRouterUnset`, and nothing adopts a venue on first call. That is what a Pot of an earlier
 generation meets if its owner names this Dispatcher with its own `setRouter`.
 
@@ -136,8 +139,8 @@ this way.
   sits there when it is called. `cook` refuses an address with no code (`EngineHasNoCode`).
 - **The Pot's self-call rule still holds.** No outside caller makes the Pot call itself with a
   selector of the caller's choosing. The Dispatcher's only state-changing self-call is `cook`, with
-  the registered program. A handler program that forwards arbitrary self-calls hands the Pot's own
-  functions to its callers.
+  the registered program. A handler program or a venue that forwards arbitrary self-calls hands the
+  Pot's own functions to its callers.
 
 ### Swaps in flight
 

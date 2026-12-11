@@ -66,8 +66,7 @@ contract PotDispatcherRolloutTest is Test {
         assertEq(answer, abi.encodeWithSelector(Router.UnauthorizedCallback.selector), "the way back: its old Router");
     }
 
-    /// @dev The 1.1.0 Pot's own setter. Called raw: this tree's `Pot.setRouter` is `pure`, and a
-    ///      typed call to it would be a STATICCALL.
+    /// @dev The 1.1.0 Pot's own setter, called raw by selector.
     function _setLegacyRouter(
         Pot pot,
         address newRouter

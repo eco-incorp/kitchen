@@ -270,15 +270,17 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
       assert.equal(tx.from, deployer);
       assert.equal(BigInt(tx.value), checkHandler ? 21n : 14n);
       assert.ok(tx.data.startsWith(probe));
-      const [kitchen, engine, program, salt, dispatcher] = decodeAbiParameters(
-        [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }],
+      const [kitchen, engine, program, salt, dispatcher, handler] = decodeAbiParameters(
+        [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }, { type: 'address' }, { type: 'bool' }],
         `0x${tx.data.slice(probe.length)}`);
-      assert.equal(dispatcher.toLowerCase(), checkHandler ? target.dispatcher : zeroAddress);
+      assert.equal(dispatcher.toLowerCase(), currentTarget.dispatcher ?? zeroAddress);
+      assert.equal(handler, checkHandler);
       assert.deepEqual([kitchen.toLowerCase(), engine.toLowerCase(), program], [target.kitchen, evm.counterpart.address, '0xabcd']);
       salts.push([hash, salt]);
       return results(salt, change).toLowerCase();
     },
   });
+  let currentTarget = target;
   const rehearsal = { fee: 7n };
   const cooked = await evmCompatibilityCook(viewWith({}), target, rehearsal, evm.counterpart.address, 'abcd', true, probe);
   assert.equal(cooked.toString('hex'), answer.slice(2));
@@ -295,6 +297,12 @@ test('the installed EVM pair is cooked through fixed Private, dynamic Private an
   assert.equal(salts.length, probesBeforeHandlerCheck + 1, 'handler check runs one creation probe');
   await assert.rejects(evmCompatibilityCook(viewWith({}, null), target, rehearsal, evm.counterpart.address, 'abcd', true, probe),
     /pinned block hash/);
+  // A release without a Dispatcher names none and checks no handler.
+  currentTarget = { ...target, dispatcher: undefined };
+  await evmCompatibilityCook(viewWith({}), currentTarget, rehearsal, evm.counterpart.address, 'abcd', true, probe);
+  await assert.rejects(evmCompatibilityCook(viewWith({}, blockHash, true), currentTarget, rehearsal, evm.counterpart.address,
+    'abcd', true, probe, true), /needs a Dispatcher/);
+  currentTarget = target;
   // Rehearsal keeps the single fixed-Pot cook.
   calls.length = 0;
   await evmCompatibilityCook(viewWith({}), target, { ...rehearsal, potInstalled: true, after: {} }, evm.counterpart.address, 'abcd', false, probe);
