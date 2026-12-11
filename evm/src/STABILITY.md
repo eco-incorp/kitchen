@@ -2,7 +2,8 @@
 
 ## Pending v1 patch: a Pot's Router can only be set to the Kitchen's current Router
 
-This change applies to Pots minted by an implementation built from this tree. Their ABI is unchanged.
+This change applies to Pots minted by an implementation built from this tree. Their functions and events
+are unchanged; the ABI adds the error `UnapprovedRouter(address)`.
 
 - **`setRouter(address)` keeps its signature and callers** (owner or the Pot itself; `RouterFixed()`
   on fixed Private and Shared Pots; `RouterHasNoCode()` for an address without code). It now also
@@ -27,11 +28,12 @@ unchanged.
 | --- | --- | --- | --- |
 | Earlier dynamic Private | Owner or the Pot sets any Router with code (unchanged) | Unchanged | The engine it runs today |
 | Earlier fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The engine it runs today |
-| New dynamic Private | Owner or the Pot sets the Kitchen's current Router; any other address reverts `UnapprovedRouter(router)` | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
+| New dynamic Private | Owner or the Pot sets the Kitchen's current Router; any other address with code reverts `UnapprovedRouter(router)` | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
 | New fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The paired engine patch release |
 
-A client that calls `setRouter` with the Kitchen's current Router keeps working on every Pot. On a new
-Pot, naming any other Router reverts.
+On a dynamic Private Pot, the owner or the Pot calling `setRouter` with the Kitchen's current Router
+keeps working, new Pots and earlier ones alike; fixed Private and Shared Pots still refuse it. On a new
+Pot, naming any other address with code reverts `UnapprovedRouter(router)`.
 
 ## Unreleased: CREATE3 factory cutover
 
