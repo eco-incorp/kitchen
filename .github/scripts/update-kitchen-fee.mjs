@@ -1,7 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   createPublicClient,
   createWalletClient,
@@ -15,8 +14,8 @@ import { dispatchSource, ghDownload, json, KITCHEN_REPO, requireSourceLine, vali
 import { rpcUrl } from "./chain-rpc.mjs";
 import { feeQuote, nativeFee } from "./kitchen-fee-quote.mjs";
 import { updateEvmFee } from "./evm-update-kitchen-fee.mjs";
+import { releaseTarget } from "./evm-kitchen-deploy.mjs";
 import { updateSvmFee } from "./svm-update-kitchen-fee.mjs";
-import { childEnvironment } from "./cast-deploy.mjs";
 import { checkedDeployRelease, prepareDeployRelease } from "./kitchen-deploy-release.mjs";
 import { releasedArtifact } from "./svm-kitchen-deploy.mjs";
 
@@ -59,7 +58,7 @@ async function main() {
   const packageName = `kitchen-${family}`;
   // Only Kitchen EVM runs on a maintenance line, and there only for that line's releases.
   requireSourceLine(dispatchSource(process.env.GITHUB_REF, packageName), releaseVersion);
-  const files = family === "svm" ? ["kitchen-idl.json"] : [];
+  const files = family === "svm" ? ["kitchen-idl.json"] : ["abis.json"];
   const authenticated = process.env.KITCHEN_AUTHENTICATED_RELEASE === "true" ||
     (family === "svm" && dryRun === "false");
   if (prepare) {
@@ -186,50 +185,20 @@ export function resolveFeeAuthority({
 
     return { idl, authority };
   } else {
-    let predicted;
+    // Deploy's own release derivation, from the release's authenticated abis.json and Pot profile: it rederives the
+    // content-addressed Router and implementation and the Kitchen proxy, and refuses an addresses.json that differs.
+    // The implementation and Router are what identify the installed release behind the version-independent proxy.
+    const dir = join(root, "kitchen-release");
+    const manifest = json(join(dir, "manifest.json"));
+    const scratch = mkdtempSync(join(tmpdir(), "kitchen-fee-"));
+    let target;
     try {
-      predicted = JSON.parse(
-        execFileSync(
-          process.execPath,
-          [
-            fileURLToPath(new URL("./evm-addresses.mjs", import.meta.url)),
-            "--package",
-            "kitchen-evm",
-            "--version",
-            releaseVersion,
-            "--commit",
-            addresses.commit,
-            "--identity",
-            join(root, ".github/evm-deploy-identity.json"),
-          ],
-          { env: childEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000 },
-        ),
-      );
-    } catch (error) {
-      const detail = error.stderr?.toString() ?? "";
-      for (const known of ["pre-release version has no encoding in 3 bytes", "deployer in the identity file is not an address"]) {
-        if (detail.includes(known)) throw new Error(`Kitchen address derivation failed: ${known}`);
-      }
-      throw new Error("Kitchen address derivation failed; verify the release version and configured identity");
+      target = releaseTarget({ manifest, addresses }, json(join(dir, "abis.json")).contracts, dir, scratch);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
-    const kitchen = addresses.contracts?.kitchen?.address;
-    if (
-      !kitchen ||
-      !isAddressEqual(kitchen, predicted.contracts.kitchen.address)
-    )
-      throw new Error(
-        "Kitchen address differs from configured CREATE3 identity",
-      );
-    // The selected release's implementation and Router identify the installed release behind the shared proxy.
-    const installed = {
-      implementation: addresses.contracts?.kitchenImplementation?.address,
-      router: addresses.contracts?.router?.address,
-    };
-    for (const key of ["implementation", "router"]) {
-      const derived = predicted.contracts[key === "implementation" ? "kitchenImplementation" : "router"]?.address;
-      if (!installed[key] || !derived || !isAddressEqual(installed[key], derived))
-        throw new Error(`Kitchen ${key} address differs from the selected release`);
-    }
+    const { kitchen } = target;
+    const installed = { implementation: target.implementation, router: target.router };
     if (!apply) return { kitchen, installed };
     const approved = env.APPROVED_EVM_FEE_OWNER;
     if ((approved || env.KITCHEN_AUTHENTICATED_RELEASE === "true") && !/^0x[0-9a-fA-F]{40}$/.test(approved ?? ""))
