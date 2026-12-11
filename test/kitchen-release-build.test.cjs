@@ -116,9 +116,13 @@ test('planning uses the approved reachable package baseline and never changes re
   // A patch from main that would land below a published maintenance patch fails; main must cut a minor.
   reject('kitchen-evm', '1.5.0', /1\.5\.1 is not above kitchen-evm-v1\.5\.2/);
   git('update-ref', '-d', 'refs/tags/kitchen-evm-v1.5.2');
-  // Prerelease tags bound the line too: no patch lands below kitchen-evm-v1.5.4-rc.1.
+  // Prerelease tags bound the line but never choose the baseline: 1.5.1 ships after 1.5.1-rc.1, never below 1.5.4-rc.1.
+  tag('kitchen-evm-v1.5.1-rc.1', unrelated);
+  assert.equal(JSON.parse(plan('kitchen-evm', '1.5.0', 'plan', vars).stdout).version, '1.5.1');
+  assert.equal(JSON.parse(plan('kitchen-evm', '1.5.0').stdout).version, '1.5.1');
+  git('update-ref', '-d', 'refs/tags/kitchen-evm-v1.5.1-rc.1');
   tag('kitchen-evm-v1.5.4-rc.1', unrelated);
-  assert.match(plan('kitchen-evm', '1.5.0', 'plan', vars).stderr, /latest tag on the maintenance line/);
+  assert.match(plan('kitchen-evm', '1.5.0', 'plan', vars).stderr, /1\.5\.1 is not above kitchen-evm-v1\.5\.4-rc\.1/);
   reject('kitchen-evm', '1.5.0', /1\.5\.1 is not above kitchen-evm-v1\.5\.4-rc\.1/);
   git('update-ref', '-d', 'refs/tags/kitchen-evm-v1.5.4-rc.1');
   git('update-index', '--add', '--cacheinfo', `100644,${blob},evm/src/Feature.sol`);
@@ -317,12 +321,18 @@ const releaseFixture = async (t, setup = {}) => {
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
       if (args[1] === 'repos/eco-incorp/kitchen/releases') {
+        assert.deepEqual(args.slice(2), ['--paginate', '--jq', '.[] | {tag_name, draft, prerelease}']);
+        assert.ok(options.maxBuffer >= 64 * 1024 * 1024);
+        if (setup.releasesFail) throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: fixture outage\n' });
         const release = (name, state = {}) => ({ tag_name: name, draft: false, prerelease: false, ...state });
-        return JSON.stringify([[release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])]]);
+        return [release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])]
+          .map(item => JSON.stringify(item)).join('\n');
       }
       if (args[1]?.startsWith('repos/eco-incorp/kitchen/rules/branches/')) {
-        return JSON.stringify([setup.rules ?? [{ type: 'creation' }, { type: 'deletion' }, { type: 'non_fast_forward' },
-          { type: 'pull_request', parameters: { required_approving_review_count: 1 } }]]);
+        assert.equal(args[1], 'repos/eco-incorp/kitchen/rules/branches/releases%2Fkitchen-evm%2F1.5.x');
+        return JSON.stringify([setup.rules ?? [{ type: 'creation', ruleset_id: 2 }, { type: 'deletion', ruleset_id: 1 },
+          { type: 'non_fast_forward', ruleset_id: 1 },
+          { type: 'pull_request', ruleset_id: 1, parameters: { required_approving_review_count: 1 } }]]);
       }
       if (args[1]?.startsWith('repos/eco-incorp/kitchen/git/ref/heads/')) {
         return setup.mainMoved || (uploaded && setup.mainMovedAfterUpload) ? moved : commit;
@@ -430,11 +440,14 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
   assert.ok(edit.includes('--latest=false'));
   const heads = patch.calls.filter(call => call[2]?.includes('/git/ref/heads/')).map(call => call[2]);
   assert.deepEqual(new Set(heads), new Set([`repos/eco-incorp/kitchen/git/ref/heads/${branch}`]));
+  const review = (count, ruleset_id = 1) => ({ type: 'pull_request', ruleset_id, parameters: { required_approving_review_count: count } });
+  const [creation, deletion, force] = [['creation', 2], ['deletion', 1], ['non_fast_forward', 1]].map(([type, ruleset_id]) => ({ type, ruleset_id }));
   for (const rules of [
-    [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
-    [{ type: 'creation' }, { type: 'deletion' }, { type: 'non_fast_forward' },
-      { type: 'pull_request', parameters: { required_approving_review_count: 0 } }],
-    [{ type: 'creation' }, { type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
+    [deletion, force, review(1)],
+    [creation, deletion, force, review(0)],
+    [creation, deletion, review(1)],
+    [{ ...creation, ruleset_id: 1 }, deletion, force, review(1)],
+    [creation, deletion, force, review(1), review(1, 2)],
   ]) {
     const unprotected = await line({ rules });
     assert.throws(unprotected.publish, /not protected as a maintenance line/);
@@ -455,6 +468,9 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
     assert.ok(fixture.writes().find(([, area, action]) => area === 'release' && action === 'edit').includes('--latest=true'));
   }
   const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
+  const outage = await line({ releasesFail: true });
+  assert.throws(outage.publish, /read failed before any write; nothing was published: HTTP 502: fixture outage/);
+  assert.deepEqual(outage.writes(), []);
   assert.throws(main.publish, error => /Latest/.test(error.cause?.message));
 });
 

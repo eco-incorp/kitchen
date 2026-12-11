@@ -38,12 +38,15 @@ export function releaseSource(ref, pkg) {
   throw new Error(`Release ${pkg} only from main${pkg === "kitchen-evm" ? " or releases/kitchen-evm/<major>.<minor>.x" : ""}`);
 }
 // A maintenance branch is trusted only while its rules forbid creating, deleting and force-pushing it and require a
-// pull request with at least one approval: otherwise a writer could point it at unreviewed code.
+// pull request with at least one approval: otherwise a writer could point it at unreviewed code. Creation must come from
+// a different ruleset than the pull request rule, because creating a line needs a bypass actor and that ruleset's bypass
+// would also skip review. Bypass lists are not readable here; the owner keeps the review ruleset free of them.
 export function protectedLine(rules) {
   if (!Array.isArray(rules)) throw new Error("Invalid branch rules");
   const types = new Set(rules.map((rule) => rule?.type));
-  return ["creation", "deletion", "non_fast_forward"].every((type) => types.has(type))
-    && rules.some((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
+  const reviews = rules.filter((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
+  return ["deletion", "non_fast_forward"].every((type) => types.has(type)) && reviews.length > 0
+    && rules.some((rule) => rule?.type === "creation" && reviews.every((review) => review.ruleset_id !== rule.ruleset_id));
 }
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);

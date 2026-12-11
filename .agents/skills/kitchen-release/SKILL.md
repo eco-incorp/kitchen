@@ -14,10 +14,10 @@ description: Use when planning, validating, or publishing a standalone Kitchen E
 
 An EVM patch for an older line is released from the protected branch `releases/kitchen-evm/<major>.<minor>.x`, cut from that line's latest tag. The release workflow, planner and publisher accept only `main` or that exact branch shape, for `kitchen-evm` only; the publish approval accepts the branch only for the release publisher.
 
-- The branch rules must restrict creation, deletion and force-push and require a pull request with at least one approval. The publisher reads them before creating any tag, and deploy reads them again; either refuses an unprotected line.
-- The baseline must be the latest tag of the branch's line, and the commits since it may only need a patch. A `feat` or breaking change fails the plan; ship it as a minor from `main`.
-- On any branch, a planned patch may not land below any tag of its line, prereleases included. If `main` would plan `1.5.1` after `kitchen-evm-v1.5.2` shipped from a maintenance branch, the plan fails: release a minor from `main` instead.
-- A release is GitHub Latest only if no published, non-prerelease GitHub Release of its package is higher; npm `latest` stays where it is. EVM and SVM publication share one concurrency group because Latest is repository-wide.
+- The branch rules must restrict creation, deletion and force-push and require a pull request with at least one approval, with **Restrict creations** in its own ruleset and no *always* bypass on the review ruleset ([owner setup](../../../docs/kitchen/deployment.md#owner-setup)). The publisher reads them before creating any tag, and deploy reads them again; either refuses an unprotected line, including one under classic branch protection only.
+- The baseline must be the latest stable tag of the branch's line, and the commits since it may only need a patch. A `feat` or breaking change fails the plan; ship it as a minor from `main`.
+- On any branch, a planned patch may not land below any tag of its line, prereleases included; only stable tags choose the baseline, so `1.5.1` still ships after `1.5.1-rc.1`. If `main` would plan `1.5.1` after `kitchen-evm-v1.5.2` shipped from a maintenance branch, the plan fails: release a minor from `main` instead.
+- A release is GitHub Latest only if no published, non-prerelease GitHub Release of its package is higher; npm `latest` stays where it is. EVM and SVM publication share one concurrency group because Latest is repository-wide: dispatch one publisher at a time, since a newly queued one cancels one already pending.
 - Deploy, verify and fee workflows still dispatch from `main`. They accept a maintenance release only when its tag commit is on its own line's protected branch.
 
 ## Baseline releases

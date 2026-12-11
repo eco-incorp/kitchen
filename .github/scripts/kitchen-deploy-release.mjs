@@ -24,7 +24,10 @@ function gh(endpoint, accept = 'application/vnd.github+json') {
     env: { ...childEnvironment(), GH_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024, timeout: 120_000,
   });
-  if (result.error || result.status !== 0) throw new Error('Could not read the canonical Kitchen release via GitHub');
+  if (result.error || result.status !== 0) {
+    const detail = result.error?.message ?? `gh exit ${result.status}: ${String(result.stderr ?? '').trim().split('\n')[0]}`;
+    throw new Error(`Could not read the canonical Kitchen release via GitHub (${detail})`);
+  }
   return result.stdout;
 }
 
@@ -52,10 +55,11 @@ function onMaintenanceLine(pkg, ver, commit, read) {
   const branch = `releases/${pkg}/${ver.split('.').slice(0, 2).join('.')}.x`;
   let rules, head;
   try {
-    rules = read(`rules/branches/${branch}?per_page=100`);
+    rules = read(`rules/branches/${encodeURIComponent(branch)}?per_page=100`);
     head = read(`git/ref/heads/${branch}`);
   } catch (error) {
-    throw new Error(`Kitchen source tag is not on main, and its maintenance branch ${branch} could not be read`, { cause: error });
+    throw new Error(`Kitchen source tag is not on main, and its maintenance branch ${branch} could not be read: ${error.message}`,
+      { cause: error });
   }
   // A full page could hide further rules; refuse rather than paginate past what the check has seen.
   if (!Array.isArray(rules) || rules.length >= 100 || !protectedLine(rules) || head?.ref !== `refs/heads/${branch}` ||

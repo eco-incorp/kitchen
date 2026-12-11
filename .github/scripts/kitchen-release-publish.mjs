@@ -26,7 +26,26 @@ function parseJson(text, label) {
   }
 }
 
+// A failed read before the first write leaves nothing published; say so instead of pointing at a tag that does not exist.
 export function publishKitchen(dir, notes, env = process.env, run = execFileSync) {
+  let wrote = false;
+  const tracked = (command, args, options) => {
+    if ((command === 'gh' && (args[0] === 'release' || args.includes('POST'))) || (command === 'npm' && args[0] === 'publish')) {
+      wrote = true;
+    }
+    return run(command, args, options);
+  };
+  try {
+    return publish(dir, notes, env, tracked);
+  } catch (error) {
+    if (wrote || (error.stdout === undefined && error.stderr === undefined)) throw error;
+    const detail = String(error.stderr ?? '').trim().split('\n')[0];
+    throw new Error(`A GitHub or registry read failed before any write; nothing was published${detail ? `: ${detail}` : ''}`,
+      { cause: error });
+  }
+}
+
+function publish(dir, notes, env, run) {
   const { RELEASE_PACKAGE: pkg, BASELINE: baseline, BASELINE_REF: baselineRef, VERSION: version, COMMIT: commit,
     GH_TOKEN: token } = env;
   if (env.PUBLISH !== 'true' || env.PLAN_ONLY !== 'false') throw new Error('Requires an explicit publish opt-in');
@@ -51,8 +70,10 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
   const baselineTag = `${prefix}${baseline}`;
   const tagRef = `refs/tags/${tag}`;
   const git = (...args) => local('git', args);
+  // Release listings grow with history; keep projected output and a large buffer so reads never truncate.
   const gh = (...args) => run('gh', args, {
     env: { ...childEnv, GH_TOKEN: token, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' }, encoding: 'utf8', stdio,
+    maxBuffer: 64 * 1024 * 1024,
   }).trim();
   const repo = `repos/${KITCHEN_REPO}`;
   const api = `${repo}/git`;
@@ -62,14 +83,15 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
   // GitHub "Latest" is numeric: it goes to this release only if no published stable release of the package is higher.
   const { gt } = createRequire(import.meta.url)('semver');
-  const releasePages = parseJson(gh('api', `${repo}/releases`, '--paginate', '--slurp'), 'GitHub Releases');
-  if (!Array.isArray(releasePages) || !releasePages.every(Array.isArray)) throw new Error('Invalid GitHub Releases response');
-  const latest = !releasePages.flat().some(({ tag_name: name, draft, prerelease } = {}) => {
+  const releases = gh('api', `${repo}/releases`, '--paginate', '--jq', '.[] | {tag_name, draft, prerelease}')
+    .split('\n').filter(Boolean).map(line => parseJson(line, 'GitHub Release'));
+  const latest = !releases.some(({ tag_name: name, draft, prerelease } = {}) => {
     const value = typeof name === 'string' && name.startsWith(`${pkg}-v`) ? name.slice(pkg.length + 2) : '';
     return draft === false && prerelease === false && stableVersion.test(value) && gt(value, version);
   });
   if (source.line) {
-    const rules = parseJson(gh('api', `${repo}/rules/branches/${source.branch}`, '--paginate', '--slurp'), 'branch rules');
+    const rules = parseJson(gh('api', `${repo}/rules/branches/${encodeURIComponent(source.branch)}`, '--paginate', '--slurp'),
+      'branch rules');
     if (!Array.isArray(rules) || !protectedLine(rules.flat())) {
       throw new Error(`${source.branch} is not protected as a maintenance line; nothing was published`);
     }
