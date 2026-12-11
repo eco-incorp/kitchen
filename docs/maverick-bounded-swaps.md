@@ -35,7 +35,8 @@ reinterpret `sqrtPriceLimitX96` or `poolKey`, which remain unused for Maverick.
 A Pot reaches this entrypoint when its `router()` is a generation-3 Router: Pots
 minted after the Kitchen's `setRouter` start on it, and a Pot minted earlier
 reaches it once its owner calls the Pot's own `setRouter` with the generation-3
-Router.
+Router, on Pot releases that still have that setter. Later Pots reach it only when it is the
+Kitchen's Router, through `upgradeRouter`.
 
 ## Bounded quotes
 

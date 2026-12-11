@@ -1,23 +1,29 @@
 # kitchen-evm v1 stability declaration
 
-## Pending v1 exception: Pots bound to the Kitchen's Dispatcher
+## Pending v1 exception: Pot Routers only the Kitchen approves
 
-Dynamic Private Pots minted by an implementation built from this tree run the Kitchen's
-`Dispatcher`. This breaks the Pot ABI and behavior of new Pots, and needs explicit approval before
-release. It covers exactly these changes:
+On Pots minted by an implementation built from this tree, the Router moves only to the
+Kitchen's current Router, and every cook must end on the Router it started with or the Kitchen's
+current Router. This breaks the Pot ABI and behavior of new Pots, and needs explicit
+approval before release. It covers exactly these changes:
 
 - **Every new dynamic Private Pot runs the Kitchen's `Dispatcher`,** bound at mint in code and
   named by the new `dispatcher()`. `router()` names the Router the Pot swaps through: on a dynamic
   Pot its venue Router, the Kitchen's Router at mint, kept under the ERC-7201 namespace
   `sauce.storage.VenueRouter`; on Fixed Private and Shared Pots the Kitchen's Router, bound
   directly as before. `dispatcher()` is zero on a fixed Pot.
-- **`setRouter(address)` moves the venue.** On a new dynamic Private Pot the owner or the Pot
-  itself moves the venue Router; an address with no code is refused (`RouterHasNoCode()`). Fixed
-  and Shared Pots refuse it (`RouterFixed()`). The Dispatcher never moves.
+- **`setRouter(address)` reverts** `RouterUpgradeOnly()` for every caller on every new Pot.
+  `upgradeRouter()` (owner or the Pot itself, never while a swap or flash leg is in flight) moves
+  the venue to the Kitchen's current Router. Fixed and Shared Pots refuse it (`RouterFixed()`).
+  There is no owner-chosen Router and no rollback.
+- **A cook ends on an approved venue.** On a dynamic Private Pot, a `cook`, `cookSigned` or handler
+  run must end with the venue it started with or the Kitchen's current Router; otherwise it reverts
+  `UnapprovedRouter(router)`. One that ends on a new venue emits `RouterSet`, as `upgradeRouter()` and the constructor do.
 - **A Router without the exact decline** (`UnknownSelector(0xffffffff)` for the bare probe) cannot
-  be a dynamic Pot's venue at mint: `Kitchen.setRouter` refuses it (`RouterMissingDecline()`), and
-  minting a dynamic Pot on it fails. The deploy rehearsal mints a dynamic Pot too, so such a Router
-  stops a release before apply.
+  be a dynamic Pot's venue: `Kitchen.setRouter` refuses it, minting a dynamic Pot on it fails,
+  `upgradeRouter` refuses it, and a cook that ends on it reverts `RouterMissingDecline()` (about 400
+  gas, only on a cook that ends on a new venue). The deploy rehearsal mints a dynamic Pot too, so
+  such a Router stops a release before apply.
 - **Identity.** The `Dispatcher` takes no constructor argument, so its content address does not
   depend on the Router. The Kitchen implementation takes the Dispatcher as its one constructor
   argument and exposes `dispatcher()`; its content address binds it, so the Dispatcher deploys
@@ -36,7 +42,7 @@ first, then runs the sauce program the Pot's owner registered for the selector, 
 `cook` with the Kitchen's fee ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is
 claimed: the ABI changes are additive, and the failure-data change below is classed as compatible.
 
-- **Additive:** the `Dispatcher` contract and ABI (`addHandler`, `handler`, a payable
+- **Additive:** the `Dispatcher` contract and ABI (`addHandler`, `handler`, `upgradeRouter`, a payable
   `fallback`, its events and errors), shipped in `abis.json`. On `Router`, a payable `fallback` and
   the `UnknownSelector(bytes4)` error. No `Router` or `IRouter` function changes.
 - **Failure data:** through this Router, a selector that neither the Pot nor the Router declares,

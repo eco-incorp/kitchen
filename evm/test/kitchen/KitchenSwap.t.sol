@@ -194,13 +194,13 @@ contract KitchenSwapTest is Test {
         assertEq(address(pot), kitchen.predictPot(ownerEOA, bytes32(0)), "upgrading must not move the Pot");
     }
 
-    /// @dev The Kitchen publishes `newRouter`; the Pot's owner moves to it.
+    /// @dev The Kitchen publishes `newRouter`; the Pot's owner adopts it.
     function _adopt(
         address newRouter
     ) private {
         kitchen.setRouter(newRouter);
         vm.prank(ownerEOA);
-        pot.setRouter(newRouter);
+        pot.upgradeRouter();
     }
 
     // =========================================================================

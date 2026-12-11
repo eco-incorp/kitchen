@@ -136,7 +136,7 @@ the Pot's storage, and a cooked program can write any of it. So a program you co
 and leave a signature of yours that has not expired — public in the calldata that spent it — to run again
 for whoever resubmits it. Cancel what you no longer want with `invalidateNonces`, sign short deadlines, and
 treat a program you did not write as able to do this. The exposure is your own, and an owner who signs nothing
-carries none of it. Fixing the Router answers a different question — whether `setRouter` may run. Pot kind enters address derivation, so changing it requires a new Pot.
+carries none of it. Fixing the Router answers a different question — whether `upgradeRouter` may run. Pot kind enters address derivation, so changing it requires a new Pot.
 
 ## Cost
 
