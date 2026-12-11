@@ -16,9 +16,9 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          is through {cook}, which is where the flat execution fee is charged. The engine's gate
 ///          authenticates this Pot's compiled runtime and immutable identity, then re-derives its
 ///          CREATE3 address. At the engine's own address it only relays EVAL back to {eval}.
-///        - {router} — the {Router} swap surface this Pot was minted with, unless its owner has
-///          since adopted the Kitchen's Router through {upgradeRouter}. The {fallback} delegatecalls into it. The
-///          names are the Kitchen's own, and mean the same thing one level down: the Kitchen's
+///        - {router} — the {Router} swap surface this Pot was minted with, unless it has since
+///          adopted the Kitchen's Router, through {upgradeRouter} or a cook that left it there. The {fallback}
+/// delegatecalls into it. The names are the Kitchen's own, and mean the same thing one level down: the Kitchen's
 ///          Router is the one its new Pots start on, a Pot's is the one it runs.
 ///
 ///      ONE BYTECODE, TWO SETTINGS. Every Pot is this contract, and two immutables set what kind:
@@ -27,14 +27,13 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          fee is charged all the same.
 ///        - `fixedRouter`: where the {fallback} goes. Nonzero FIXES the Router: the fallback runs
 ///          that address and nothing else, and {upgradeRouter} refuses. Zero keeps it in {PotStorage},
-///          where the owner moves it.
+///          where it moves only to the Kitchen's current Router.
 ///
 ///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. A program
 ///      runs with this account's storage, so a Router held there is one every cooked program can
-///      rewrite, and every later swap self-call and pool callback would then run that program's
-///      choice with this Pot's funds. On a Private Pot every program is one the owner chose, so that
-///      is the owner's own risk to take, and storage keeps the Router upgradable. A Pot that runs
-///      anyone's programs cannot let any of them choose its Router, so its Router is code. A Private
+///      write. On a dynamic Private Pot a cook may leave only the Kitchen's current Router there
+///      ({_cook}), and storage keeps the Router upgradable to it. A Pot that runs anyone's programs
+///      gets no slot to write at all: its Router is code. A Private
 ///      Pot may fix its Router too ({Kitchen.deployPot} with `routerFixed`), for an owner who cooks
 ///      programs others wrote.
 ///
@@ -75,8 +74,8 @@ contract Pot {
     /// @notice The Kitchen had no Router when this Pot was being minted: a fresh proxy before its
     ///         first `setRouter`, or an upgrade that did not pass one.
     error RouterUnset();
-    /// @notice {upgradeRouter} on a Pot whose Router is fixed: nothing moves it. Also {cookSigned} on such a
-    ///         Pot, every Shared Pot included, which takes no signed cooks.
+    /// @notice {upgradeRouter} on a Pot whose Router is fixed: nothing moves it. Every Shared Pot
+    ///         is one.
     error RouterFixed();
 
     /// @notice The legacy setter cannot select a Router.
@@ -118,8 +117,9 @@ contract Pot {
     ///         starts on, by {upgradeRouter} when it moves the Router, and by a cook that ends with the
     ///         Router changed (see {_cook}). A fixed Pot emits it once, at construction. The Kitchen
     ///         emits the same event when ITS Router changes; the emitting address tells the two apart.
-    ///         ADVISORY: a cook that upgrades and then moves the slot again emits for each step, and a
-    ///         program may move the slot within a cook without an event. Read {router} for the Router a
+    ///         ADVISORY: a program may move the slot within a cook without an event, so a cook
+    ///         that upgrades and then puts the slot back leaves this event naming a Router the Pot
+    ///         no longer runs, and an upgrade inside a cook that stands emits twice. Read {router} for the Router a
     ///         Pot runs; the events are a history, not the state.
     event RouterSet(address indexed router);
 
@@ -334,9 +334,9 @@ contract Pot {
     ///      A PRIVATE POT TAKES THEM WHETHER OR NOT ITS ROUTER IS FIXED. The nonce bitmap lives in
     ///      this account's storage and a cooked program can write any of it, so a program the owner
     ///      cooks can clear a spent bit and leave an unexpired signature — public in the calldata
-    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own,
-    ///      as {upgradeRouter}'s is, and an owner who signs nothing carries none of it. Fixing the Router
-    ///      answers a different question, and keying this on it would be permanent: `routerFixed` is
+    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own, and an owner who
+    /// signs nothing carries none of it. Fixing the Router answers a different question, and keying this on it would be
+    /// permanent: `routerFixed` is
     ///      in the CREATE3 proxy salt, so there is no re-minting at the same address without it.
     ///
     ///      As with {cook}, CALLERS MUST USE A RAW CALL AND NOT ABI-DECODE THE RESULT.
@@ -433,8 +433,9 @@ contract Pot {
         emit RouterSet(newRouter);
     }
 
-    /// @notice Where {fallback} delegatecalls: the Router this Pot was minted with, unless its owner
-    ///         has since adopted the Kitchen's Router through {upgradeRouter}. A fixed Pot's never moves.
+    /// @notice Where {fallback} delegatecalls: the Router this Pot was minted with, unless it has
+    ///         since adopted the Kitchen's Router, through {upgradeRouter} or a cook that left it there. A fixed Pot's
+    /// never moves.
     function router() external view returns (address) {
         address fixed_ = fixedRouter;
         return fixed_ != address(0) ? fixed_ : _potStorage().router;
@@ -724,7 +725,7 @@ contract Pot {
                     let ok_ := and(and(answered, gt(returndatasize(), 0x1f)), eq(mload(0), current))
                     if iszero(and(and(ok_, iszero(shr(160, current))), gt(extcodesize(current), 0))) {
                         mstore(0, unapproved)
-                        mstore(0x20, current)
+                        mstore(0x20, and(current, 0xffffffffffffffffffffffffffffffffffffffff))
                         revert(0x1c, 0x24)
                     }
                     log2(0, 0, routerSet, current)

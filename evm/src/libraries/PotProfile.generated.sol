@@ -12,7 +12,7 @@ library PotProfile {
         address currentRouter
     ) internal view returns (bool) {
         bytes memory code = pot.code;
-        if (code.length != 3608) {
+        if (code.length != 3617) {
             return false;
         }
         bytes32[7] memory values;
@@ -52,10 +52,10 @@ library PotProfile {
             return false;
         }
         assembly { mstore(add(code, 3173), 0) }
-        if (word(code, 3416) != values[3]) {
+        if (word(code, 3425) != values[3]) {
             return false;
         }
-        assembly { mstore(add(code, 3448), 0) }
+        assembly { mstore(add(code, 3457), 0) }
         values[4] = word(code, 1740);
         assembly { mstore(add(code, 1772), 0) }
         if (word(code, 1974) != values[4]) {
@@ -66,15 +66,15 @@ library PotProfile {
             return false;
         }
         assembly { mstore(add(code, 2933), 0) }
-        if (word(code, 3311) != values[4]) {
+        if (word(code, 3320) != values[4]) {
             return false;
         }
-        assembly { mstore(add(code, 3343), 0) }
+        assembly { mstore(add(code, 3352), 0) }
         values[5] = word(code, 713);
         assembly { mstore(add(code, 745), 0) }
         values[6] = word(code, 679);
         assembly { mstore(add(code, 711), 0) }
-        if (keccak256(code) != 0x5612c2f7bfa38553a58011e260e022470122cdd50f70b832292b604ac1b0c9b9) {
+        if (keccak256(code) != 0x38f1d5bf76e7d3ccc6710dd2569352841140cd9356774b38c0d33d05a59219a1) {
             return false;
         }
         if (

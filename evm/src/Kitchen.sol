@@ -26,7 +26,8 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 ///      CREATE3 proxy salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. A dynamic Private Pot adopts it only through {Pot.upgradeRouter}.
+///      Pot addresses or Routers. A dynamic Private Pot adopts it only through {Pot.upgradeRouter}, or by
+///      a cook that leaves it in the Pot's Router slot.
 ///      Fixed Pots keep their original Router in code and use an engine qualified for that Router.
 ///      A different current fixed-Router profile requires an explicitly selected fresh salt.
 ///
@@ -214,7 +215,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
     ///      mints Pots on anything, and this reaches Pots minted after it, and the dynamic Private Pots
-    ///      whose owners then call {Pot.upgradeRouter}. Nothing moves a fixed Pot.
+    ///      whose owners then adopt it, by {Pot.upgradeRouter} or a cook that writes it. Nothing
+    ///      moves a fixed Pot.
     ///
     ///      Also the upgrade's call: `upgradeToAndCall(newImplementation, setRouter(router))` installs
     ///      an implementation and its Router in one transaction, which is how a proxy initialized

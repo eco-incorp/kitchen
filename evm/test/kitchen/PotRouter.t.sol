@@ -255,6 +255,17 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router), "router() is the state; RouterSet is history");
     }
 
+    /// @notice A dirty slot word is refused, and the refusal names its address bits only.
+    function test_aDirtySlotWordIsRefusedWithACleanAddress() public {
+        _approve(address(other));
+        uint256 dirty = (uint256(1) << 160) | uint160(address(other));
+        bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, dirty));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
+        assertFalse(ok, "a dirty word is not the Kitchen's Router");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, address(other)));
+    }
+
     /// @notice An unchanged slot costs the cook no Kitchen call.
     function test_anUnchangedSlotAsksTheKitchenNothing() public {
         vm.expectCall(address(kitchen), abi.encodeCall(Kitchen.router, ()), 0);

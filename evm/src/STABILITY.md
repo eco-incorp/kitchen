@@ -20,7 +20,8 @@ exactly these changes, for Pots minted by an implementation built from this tree
   reverts `UnapprovedRouter(router)`. One that ends on the Kitchen's Router stands and emits
   `RouterSet`. A cook on a dynamic Pot reads the slot before and after: about 2,300 more gas when
   the cook touches nothing else, about 350 when it also swaps. Only a changed slot calls the
-  Kitchen. The Pot runtime grows by 298 bytes, about 59600 more gas to mint any Pot.
+  Kitchen. This guard adds 307 bytes to the Pot runtime (about 61,400 more gas to mint any Pot);
+  the whole change adds 731 bytes over 1.5.0 (about 146,200 gas).
 - **Pot profile.** The Pot runtime changes, so the Pot profile changes and the previously released
   engine refuses these Pots. A paired engine patch that pins the new profile must ship first.
 
