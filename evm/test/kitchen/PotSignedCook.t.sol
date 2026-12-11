@@ -716,7 +716,7 @@ contract PotSignedCookTest is Test {
     //  Pots that take none
     // =========================================================================
 
-    /// @notice Fixing the Router settles whether {Pot.upgradeRouter} may run, not whether anyone signed.
+    /// @notice Fixing the Router settles whether {Pot.setRouter} may run, not whether anyone signed.
     ///         A fixed Private Pot has an owner, so it takes that owner's signed cooks — and it has to
     ///         take them here or never: `routerFixed` is in the CREATE2 salt, so an owner refused one
     ///         cannot re-mint without it at the same address.

@@ -1,43 +1,37 @@
 # kitchen-evm v1 stability declaration
 
-## Pending v1 exception (patch release): Kitchen-approved Pot Router upgrades
+## Pending v1 patch: a Pot's Router can only be set to the Kitchen's current Router
 
-This change breaks the Pot ABI and behavior of new Pots, and ships in a patch release as a
-declared exception. A new Pot runs only Routers the Kitchen approves. The exception needs explicit approval before release, and covers
-exactly these changes, for Pots minted by an implementation built from this tree:
+This change applies to Pots minted by an implementation built from this tree. Their ABI is unchanged.
 
-- **`setRouter(address)` reverts** `RouterUpgradeOnly()` for every caller on every new Pot. A
-  client that calls it to move a Pot must call `upgradeRouter()` instead, which adopts the Kitchen's
-  current Router (owner or the Pot itself; `RouterFixed()` on fixed Private and Shared Pots;
-  `RouterHasNoCode()` for a Kitchen Router without code). An unchanged Router writes and emits
-  nothing.
-- **No owner-chosen Router, and no rollback.** A Pot can no longer return to the Router it started
-  on, or to any Router, unless the Kitchen names it again.
+- **`setRouter(address)` keeps its signature and callers** (owner or the Pot itself; `RouterFixed()`
+  on fixed Private and Shared Pots; `RouterHasNoCode()` for an address without code). It now also
+  requires the address to be the Kitchen's current Router when the call executes, otherwise it reverts
+  `UnapprovedRouter(router)`. Setting the Kitchen's current Router stores it and emits `RouterSet`, as
+  before.
 - **A cook ends on an approved Router.** On a dynamic Private Pot, a `cook` or `cookSigned` must end
   with the Router it started with or the Kitchen's current Router; otherwise it reverts
   `UnapprovedRouter(router)`. A cook that ends on a new Router emits `RouterSet`. A cook on a
   dynamic Pot reads the Router before and after: about 2,300 more gas when
   the cook touches nothing else, about 350 when it also swaps. Only a changed Router calls the
-  Kitchen. This check adds 307 bytes to the Pot runtime (about 61,400 more gas to mint any Pot);
-  the whole change adds 731 bytes over 1.5.0 (about 146,200 gas).
+  Kitchen.
 - **Pot runtime.** The Pot runtime changes, so the previously released engine does not run these
   Pots. New Pots need the paired engine patch release, which ships first.
 
-Already deployed Pots keep their code, and their `setRouter`: this change does not
-reach them. A repeat deployment of an earlier Pot follows the Kitchen's existing compatibility
-behaviour for any release that changes Pot code. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
+Already deployed Pots keep their code and their `setRouter`: this change does not reach them. A repeat
+deployment of an earlier Pot follows the Kitchen's existing compatibility behaviour for any release that
+changes Pot code. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
 unchanged.
 
-| Pot | `setRouter(address)` | `upgradeRouter()` | `cook`, `cookSigned` | Engine |
-| --- | --- | --- | --- | --- |
-| Earlier dynamic Private | Owner or the Pot moves it to any Router with code (unchanged) | Not a Pot function | Unchanged | The engine it runs today |
-| Earlier fixed Private, Shared | `RouterFixed()` (unchanged) | Not a Pot function | Unchanged | The engine it runs today |
-| New dynamic Private | `RouterUpgradeOnly()` | Owner or the Pot adopts `Kitchen.router()`; no-op when unchanged | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
-| New fixed Private, Shared | `RouterUpgradeOnly()` | `RouterFixed()` | Unchanged | The paired engine patch release |
+| Pot | `setRouter(address)` | `cook`, `cookSigned` | Engine |
+| --- | --- | --- | --- |
+| Earlier dynamic Private | Owner or the Pot sets any Router with code (unchanged) | Unchanged | The engine it runs today |
+| Earlier fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The engine it runs today |
+| New dynamic Private | Owner or the Pot sets the Kitchen's current Router; any other address reverts `UnapprovedRouter(router)` | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
+| New fixed Private, Shared | `RouterFixed()` (unchanged) | Unchanged | The paired engine patch release |
 
-Clients that send `setRouter` to move a Pot keep working for earlier Pots and must send
-`upgradeRouter()` for new dynamic Pots; a call batch that starts with `setRouter` on a new Pot
-reverts. That migration ships with the paired release.
+A client that calls `setRouter` with the Kitchen's current Router keeps working on every Pot. On a new
+Pot, naming any other Router reverts.
 
 ## Unreleased: CREATE3 factory cutover
 

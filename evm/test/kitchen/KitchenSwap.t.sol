@@ -33,7 +33,7 @@ import "forge-std/Test.sol";
 ///
 ///      Coverage:
 ///        - test_cook_v12Program_swapV3            FULL swap-through-cook (priority path).
-///        - ..._throughASwitchedRouter             the same after the owner's upgradeRouter.
+///        - ..._throughASwitchedRouter             the same after the owner's setRouter.
 ///        - test_cook_rawBlob_runsThroughRuntime   raw-program delegatecall mechanics (no swap).
 ///        - test_swapV3_external_revertsOnlySelf   direct external swapV3 reverts (onlySelf).
 ///        - test_cook_generation3ShapedSwap_*      a generation-3 program fails loudly on generation 4.
@@ -166,7 +166,7 @@ contract KitchenSwapTest is Test {
         MockRefusingRouter refusing = new MockRefusingRouter();
         kitchen.setRouter(address(refusing));
         vm.prank(ownerEOA);
-        pot.upgradeRouter();
+        pot.setRouter(address(refusing));
         (bool refused, bytes memory reason) = _cook(program);
         assertFalse(refused, "the swap reached the Router the owner set");
         assertEq(
@@ -180,7 +180,7 @@ contract KitchenSwapTest is Test {
         Router next = new Router();
         kitchen.setRouter(address(next));
         vm.prank(ownerEOA);
-        pot.upgradeRouter();
+        pot.setRouter(address(next));
         assertEq(pot.router(), address(next), "the Pot runs the Router its owner chose");
 
         uint256 potOutBefore = IERC20(tokenB).balanceOf(address(pot));

@@ -34,8 +34,8 @@ Its selector and `SwapParams` layout are unchanged. The new selector does not
 reinterpret `sqrtPriceLimitX96` or `poolKey`, which remain unused for Maverick.
 A Pot reaches this entrypoint when its `router()` is a generation-3 Router: Pots
 minted after the Kitchen's `setRouter` start on it, and a Pot minted earlier
-reaches it once its owner adopts the Kitchen-approved Router. On newly minted Pots,
-use `upgradeRouter()` rather than the legacy setter.
+reaches it once its owner sets it with `setRouter`. On newly minted Pots, a Pot's Router can only be
+set to the Kitchen's current Router.
 
 ## Bounded quotes
 

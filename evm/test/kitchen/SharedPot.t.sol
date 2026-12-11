@@ -272,16 +272,17 @@ contract SharedPotTest is Test {
     //  Nothing moves a fixed Router
     // =========================================================================
 
-    /// @notice `upgradeRouter` is refused on a fixed Pot whoever calls it: a stranger, the owner, the
-    ///         Kitchen and its owner, the Router itself.
-    function test_upgradeRouterIsRefusedOnAFixedPot() public {
+    /// @notice `setRouter` is refused on a fixed Pot whoever calls it, even naming the Kitchen's own
+    ///         Router: a stranger, the owner, the Kitchen and its owner, the Router itself.
+    function test_setRouterIsRefusedOnAFixedPot() public {
         Pot[2] memory pots = [shared, pinned];
         address[5] memory callers = [stranger, potOwner, address(this), address(kitchen), address(routerA)];
+        address current = kitchen.router();
         for (uint256 p; p < pots.length; ++p) {
             for (uint256 i; i < callers.length; ++i) {
                 vm.prank(callers[i]);
                 vm.expectRevert(Pot.RouterFixed.selector);
-                pots[p].upgradeRouter();
+                pots[p].setRouter(current);
             }
             assertEq(pots[p].router(), address(routerA), "nothing moved");
         }

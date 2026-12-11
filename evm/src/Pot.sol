@@ -16,8 +16,8 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          is through {cook}, which is where the flat execution fee is charged. The engine's gate
 ///          authenticates this Pot's compiled runtime and immutable identity, then re-derives its
 ///          CREATE3 address. At the engine's own address it only relays EVAL back to {eval}.
-///        - {router} — the {Router} swap surface this Pot was minted with, unless it has since
-///          adopted the Kitchen's Router (see {upgradeRouter}). The {fallback}
+///        - {router} — the {Router} swap surface this Pot was minted with, unless its owner has
+///          since set the Kitchen's current Router through {setRouter}. The {fallback}
 /// delegatecalls into it. The names are the Kitchen's own, and mean the same thing one level down: the Kitchen's
 ///          Router is the one its new Pots start on, a Pot's is the one it runs.
 ///
@@ -26,11 +26,11 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///        - {owner}: who may {cook}. Zero makes the Pot SHARED: anyone may cook it, and the Kitchen's
 ///          fee is charged all the same.
 ///        - `fixedRouter`: where the {fallback} goes. Nonzero FIXES the Router: the fallback runs
-///          that address and nothing else, and {upgradeRouter} refuses. Zero keeps it in {PotStorage},
+///          that address and nothing else, and {setRouter} refuses. Zero keeps it in {PotStorage},
 ///          where it moves only to the Kitchen's current Router.
 ///
 ///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. On a
-///      dynamic Private Pot the Router is storage, upgradable to the Kitchen's current Router, and a
+///      dynamic Private Pot the Router is storage, settable only to the Kitchen's current Router, and a
 ///      cook must end with the Router it started with or the Kitchen's current Router ({_cook}). A
 ///      Pot that runs anyone's programs keeps its Router in code. A Private
 ///      Pot may fix its Router too ({Kitchen.deployPot} with `routerFixed`), for an owner who cooks
@@ -59,26 +59,24 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///
 ///      The Router is not an address input. Existing fixed Pots retain theirs; a new engine profile
 ///      authenticates its release's fixed Router independently. A dynamic Private Pot's Router lives
-///      in storage and moves only to the Kitchen's current Router ({upgradeRouter}). A Kitchen Router
-///      change reaches future construction, and a deployed dynamic Pot only when its owner adopts it.
+///      in storage and can only be set to the Kitchen's current Router ({setRouter}). A Kitchen Router
+///      change reaches future construction, and a deployed dynamic Pot only when its owner sets it.
 contract Pot {
     error NotOwner();
     error EmptyProgram();
     error EngineHasNoCode();
     error WrongDeployer();
-    /// @notice {upgradeRouter} found a Kitchen Router with no code. A delegatecall to one succeeds and returns
+    /// @notice {setRouter} named an address with no code. A delegatecall to one succeeds and returns
     ///         nothing, so every swap self-call and pool callback would look like it ran. The
     ///         Kitchen's `setRouter` refuses with the same error.
     error RouterHasNoCode();
     /// @notice The Kitchen had no Router when this Pot was being minted: a fresh proxy before its
     ///         first `setRouter`, or an upgrade that did not pass one.
     error RouterUnset();
-    /// @notice {upgradeRouter} on a Pot whose Router is fixed: nothing moves it. Every Shared Pot
+    /// @notice {setRouter} on a Pot whose Router is fixed: nothing moves it. Every Shared Pot
     ///         is one.
     error RouterFixed();
 
-    /// @notice The legacy setter cannot select a Router.
-    error RouterUpgradeOnly();
     /// @notice The Kitchen asked for a Pot with no owner and a Router in storage: one anyone could
     ///         cook, and so one any program could re-route. No Kitchen implementation can mint it.
     error SharedRouterNotFixed();
@@ -101,9 +99,10 @@ contract Pot {
     error BadSignature();
     /// @notice {cookSigned} with a nonce already used, or cancelled through {invalidateNonces}.
     error NonceUsed();
-    /// @notice A cook on a dynamic Private Pot ended with neither the Router it started with nor the
-    ///         Kitchen's current Router, as a clean address with code. `router` is the low 160 bits of
-    ///         the Router word the cook ended with.
+    /// @notice {setRouter} named a Router other than the Kitchen's current one; or a cook on a dynamic
+    ///         Private Pot ended with neither the Router it started with nor the Kitchen's current Router,
+    ///         as a clean address with code, and `router` is the low 160 bits of the Router word it
+    ///         ended with.
     error UnapprovedRouter(address router);
 
     /// @notice A signed cook ran: its owner's `nonce`, submitted by `submitter`. The owner learns from
@@ -113,14 +112,14 @@ contract Pot {
     event NoncesInvalidated(uint256 indexed word, uint256 mask);
 
     /// @notice {fallback} now delegatecalls `router`. Emitted at construction with the Router the Pot
-    ///         starts on, by {upgradeRouter} when it moves the Router, and by a cook that ends with the
+    ///         starts on, on every {setRouter}, and by a cook that ends with the
     ///         Router changed (see {_cook}). A fixed Pot emits it once, at construction. The Kitchen
     ///         emits the same event when ITS Router changes; the emitting address tells the two apart.
     ///         ADVISORY: events are a history, not the state, and may repeat or lag the Router a
     ///         Pot runs. Read {router} for that.
     event RouterSet(address indexed router);
 
-    /// @notice The only external address allowed to {cook} or {upgradeRouter} (besides the Pot itself,
+    /// @notice The only external address allowed to {cook} or {setRouter} (besides the Pot itself,
     ///         for the VM's self-calls), and the one whose signature a {cookSigned} carries; or zero
     ///         for a Shared Pot, which anyone may cook. Sourced from the Kitchen at construction.
     address public immutable owner;
@@ -165,7 +164,7 @@ contract Pot {
     bytes32 private constant COOK_NONCES_LOCATION = 0x08184ababcb38dd115581f50f6ee2ae87aeba9473b07b25b94798bbfbf936b00;
 
     /// @notice ERC-7201 namespaced storage for the Pot's one mutable setting.
-    /// @dev `router` is written by the constructor and by {upgradeRouter}, and read by every {fallback}
+    /// @dev `router` is written by the constructor and by {setRouter}, and read by every {fallback}
     ///      call, on a Pot whose Router is not fixed. On a fixed Pot nothing writes it and nothing
     ///      reads it.
     ///
@@ -398,35 +397,27 @@ contract Pot {
         emit NoncesInvalidated(word, mask);
     }
 
-    /// @notice The legacy setter is disabled; use {upgradeRouter}.
+    /// @notice Point {fallback} at `newRouter`, which must be the Kitchen's current Router when the call
+    ///         executes. Only the owner or the Pot itself may call; a fixed Pot refuses.
     function setRouter(
-        address
-    ) external pure {
-        revert RouterUpgradeOnly();
-    }
-
-    /// @notice Adopt the Kitchen's current Router. Only the owner or the Pot itself may call.
-    /// @dev Follows whatever the Kitchen names when the call executes. An unchanged Router writes
-    ///      and emits nothing. The Pot cannot go back to the Router it started on unless the Kitchen
-    ///      names that Router again.
-    function upgradeRouter() external {
+        address newRouter
+    ) external {
         if (_isRouterFixed()) {
             _refuse(RouterFixed.selector);
         }
         _requireOwnerOrSelf();
-        address newRouter = IKitchenDeployer(kitchen).router();
         if (newRouter.code.length == 0) {
             _refuse(RouterHasNoCode.selector);
         }
-        if (newRouter == _potStorage().router) {
-            return;
+        if (newRouter != IKitchenDeployer(kitchen).router()) {
+            revert UnapprovedRouter(newRouter);
         }
         _storeRouter(newRouter);
         emit RouterSet(newRouter);
     }
 
-    /// @notice Where {fallback} delegatecalls: the Router this Pot was minted with, unless it has
-    ///         since adopted the Kitchen's Router (see {upgradeRouter}). A fixed Pot's
+    /// @notice Where {fallback} delegatecalls: the Router this Pot was minted with, unless its owner
+    ///         has since set the Kitchen's current Router (see {setRouter}). A fixed Pot's
     /// never moves.
     function router() external view returns (address) {
         address fixed_ = fixedRouter;
@@ -511,17 +502,17 @@ contract Pot {
     }
 
     /// @dev Whether {fallback} reads its Router out of code rather than storage, which is what makes
-    ///      {upgradeRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot may be either, and
+    ///      {setRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot may be either, and
     ///      a Shared one is always fixed ({SharedRouterNotFixed}). Nothing may read one for the other.
     function _isRouterFixed() private view returns (bool) {
         return fixedRouter != address(0);
     }
 
-    /// @dev {upgradeRouter}'s gate, and {cook}'s on a Private Pot. There must BE an owner: `msg.sender` is
+    /// @dev {setRouter}'s gate, and {cook}'s on a Private Pot. There must BE an owner: `msg.sender` is
     ///      never `address(0)`, so on a Shared Pot the later tests already refuse every caller but the
     ///      Pot itself — which any cooked program reaches with a call to its own address. Without
     ///      {_hasOwner} such a program could {invalidateNonces} on a Pot that spends none, emitting a
-    ///      cancellation no owner authorised. {upgradeRouter}'s path is unchanged: a Shared Pot's Router is
+    ///      cancellation no owner authorised. {setRouter}'s path is unchanged: a Shared Pot's Router is
     ///      fixed by construction, so {RouterFixed} refuses there before this runs.
     ///
     ///      The call costs 32 bytes of runtime — a second call site is one too many for the optimizer

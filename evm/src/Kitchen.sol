@@ -26,7 +26,7 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 ///      CREATE3 proxy salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. A dynamic Private Pot adopts it only through {Pot.upgradeRouter}.
+///      Pot addresses or Routers. A dynamic Private Pot's Router can only be set to it, through {Pot.setRouter}.
 ///      Fixed Pots keep their original Router in code and use an engine qualified for that Router.
 ///      A different current fixed-Router profile requires an explicitly selected fresh salt.
 ///
@@ -148,8 +148,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     receive() external payable { }
 
     /// @notice Deploy a Private Pot for `owner` at the given salt, or return a matching deployed Pot.
-    ///         Its Router starts as the Kitchen's {router}, and its owner moves it only to a later
-    ///         Kitchen {router}, with {Pot.upgradeRouter}.
+    ///         Its Router starts as the Kitchen's {router}, and its owner can only set it to the
+    ///         Kitchen's current {router}, with {Pot.setRouter}.
     /// @dev Reverts for an incompatible occupant or an exhausted CREATE3 identity.
     function deployPot(
         address owner,
@@ -214,7 +214,7 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
     ///      mints Pots on anything, and this reaches Pots minted after it, and the dynamic Private Pots
-    ///      whose owners then adopt it, through {Pot.upgradeRouter}. Nothing
+    ///      whose owners then set it, through {Pot.setRouter}. Nothing
     ///      moves a fixed Pot.
     ///
     ///      Also the upgrade's call: `upgradeToAndCall(newImplementation, setRouter(router))` installs
