@@ -40,12 +40,17 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     if (receipt) {
       assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
       assert.match(receipt.if, /github\.ref == 'refs\/heads\/main'.*inputs\.receipt_only == true$/);
-      const approval = receipt.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs release-deploy'));
+      const approval = receipt.steps.findIndex(step => /kitchen-write-approval\.mjs (?:--evm-line )?release-deploy/.test(step.run ?? ''));
       const firstSecret = receipt.steps.findIndex(step => /secrets\./.test(JSON.stringify(step)));
       assert.ok(approval !== -1 && firstSecret > approval, 'receipt approval precedes any provider key');
     }
     assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
+    // Only Kitchen EVM release, deploy and verification writers also run on a maintenance line.
+    const evmLine = /-kitchen-evm$/.test(file) || file === 'update-kitchen-fee';
+    assert.equal(writer.if.includes("startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')"), evmLine);
+    assert.doesNotMatch(writer.if, /releases\/kitchen-svm/);
+    if (evmLine && writer.if.includes('github.workflow_ref')) assert.match(writer.if, /github\.workflow_ref == format\('eco-incorp\/kitchen\/\.github\/workflows\/[\w-]+\.yml@\{0\}', github\.ref\)/);
     assert.match(writer.if, new RegExp(`\\binputs\\.${input}\\b`));
     assert.ok(writer.needs, 'write depends on successful read-only preflight');
     if (file !== 'verify-kitchen-evm') {
@@ -56,6 +61,7 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signing or publishing');
       assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
       assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
+      assert.equal(writer.steps[approval].run.includes(' --evm-line '), evmLine);
     }
     if (chainWriter) assert.deepEqual(writer.concurrency, {
       group: 'kitchen-production-writes', 'cancel-in-progress': false,
@@ -79,3 +85,32 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     }
   });
 }
+
+// A sparse checkout must ship every script its job runs and every local module those scripts import, statically or
+// dynamically, or the job dies before its first check.
+test('sparse checkouts ship every script a job runs and its import closure', () => {
+  const { readdirSync } = require('node:fs');
+  const { dirname, normalize } = require('node:path');
+  const imports = file => [...readFileSync(join(root, file), 'utf8')
+    .matchAll(/\b(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)]
+    .map(match => normalize(join(dirname(file), match[1])));
+  let checked = 0;
+  for (const name of readdirSync(join(root, '.github/workflows'))) {
+    const { jobs } = load(readFileSync(join(root, '.github/workflows', name), 'utf8'));
+    for (const [jobName, job] of Object.entries(jobs)) {
+      const sparse = (job.steps ?? []).filter(step => step.with?.['sparse-checkout']);
+      if (!sparse.length) continue;
+      assert.equal(sparse.length, 1, `${name}/${jobName}: one sparse checkout per job`);
+      const listed = sparse[0].with['sparse-checkout'].split('\n').map(line => line.trim()).filter(Boolean);
+      const runs = (job.steps ?? []).flatMap(step => [...(step.run ?? '').matchAll(/\.github\/scripts\/[\w.-]+\.mjs/g)].map(match => match[0]));
+      for (const file of [...runs, ...listed.filter(file => file.endsWith('.mjs'))]) {
+        assert.ok(listed.includes(file), `${name}/${jobName}: runs ${file}, missing from its sparse checkout`);
+        for (const dependency of imports(file)) {
+          assert.ok(listed.includes(dependency), `${name}/${jobName}: ${file} imports ${dependency}, missing from its sparse checkout`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 0);
+});
