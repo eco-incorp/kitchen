@@ -22,13 +22,10 @@ exactly these changes, for Pots minted by an implementation built from this tree
   the whole change adds 731 bytes over 1.5.0 (about 146,200 gas).
 - **Pot runtime.** The Pot runtime changes, so the previously released engine does not run these
   Pots. New Pots need the paired engine patch release, which ships first.
-- **Repeat deployment of an earlier Pot.** After the Kitchen proxy is upgraded to this
-  implementation, `deployPot` or `deploySharedPot` for an owner and salt whose Pot an earlier
-  implementation minted reverts `OccupiedPotMismatch()`. `predictPot` and `predictSharedPot` still
-  answer that Pot's address. Callers check for code at the predicted address before deploying.
 
 Already deployed Pots keep their code, and their `setRouter`: this change does not
-reach them. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
+reach them. A repeat deployment of an earlier Pot follows the Kitchen's existing compatibility
+behaviour for any release that changes Pot code. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
 unchanged.
 
 | Pot | `setRouter(address)` | `upgradeRouter()` | `cook`, `cookSigned` | Engine |
