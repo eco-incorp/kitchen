@@ -12,6 +12,7 @@ const topLevel = new Set([
   'package.json', 'package-lock.json',
   'evm/FEES.md', 'evm/foundry.lock', 'evm/foundry.toml', 'evm/remappings.txt',
   'evm/release-artifacts/pot-profile.json',
+  'openspec/specs/signed-cook/spec.md',
   'svm/Anchor.toml', 'svm/Cargo.lock', 'svm/Cargo.toml', 'svm/rust-toolchain.toml', 'svm/rustfmt.toml',
   'svm/programs/kitchen-sbf-features/Cargo.toml', 'svm/programs/kitchen-sbf-features/src/lib.rs',
 ]);
