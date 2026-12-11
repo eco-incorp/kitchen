@@ -21,8 +21,8 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          delegatecalls the Kitchen's Router of its mint directly. A dynamic Private Pot's
 ///          {fallback} delegatecalls the Kitchen's {Dispatcher}, fixed at mint ({dispatcher}), which
 ///          forwards to the Pot's venue Router ({router}):
-///          the Kitchen's Router at mint, and afterwards whatever Router the owner names with
-///          {setRouter}.
+///          the Kitchen's Router at mint, and afterwards the Kitchen's Router whenever the owner
+///          calls {upgradeRouter}. No owner names a Router of their own.
 ///
 ///      ONE BYTECODE, TWO SETTINGS. Every Pot is this contract, and its immutables set what kind:
 ///
@@ -30,12 +30,14 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///          fee is charged all the same.
 ///        - `fixedRouter` or `dispatcher`, exactly one of them nonzero: where the {fallback} goes.
 ///          `fixedRouter` FIXES the Router: the fallback runs that address and nothing else, and
-///          {setRouter} refuses. `dispatcher` keeps the venue Router in storage, where the owner
-///          moves it with {setRouter}.
+///          {upgradeRouter} refuses. `dispatcher` keeps the venue Router in storage, where it
+///          stays, or moves only to the Kitchen's current Router.
 ///
 ///      A Shared Pot always has a fixed Router; the constructor refuses one that does not. On a
-///      dynamic Private Pot the venue Router is storage. A Pot that runs anyone's programs keeps its
-///      Router in code. A Private
+///      dynamic Private Pot the venue Router is storage, upgradable to the Kitchen's current Router,
+///      and every cook, nested ones included, must end with the venue it started with or the
+///      Kitchen's current Router ({_cook}). A Pot that runs anyone's programs keeps its Router in
+///      code. A Private
 ///      Pot may fix its Router too ({Kitchen.deployPot} with `routerFixed`), for an owner who cooks
 ///      programs others wrote.
 ///
@@ -63,25 +65,29 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///
 ///      Neither Router nor Dispatcher is an address input. Existing Pots keep their bindings: a
 ///      Kitchen Router change reaches future construction, and a dynamic Private Pot's venue only
-///      when its owner calls {setRouter}.
+///      when its owner calls {upgradeRouter}.
 contract Pot {
     error NotOwner();
     error EmptyProgram();
     error EngineHasNoCode();
     error WrongDeployer();
-    /// @notice {setRouter} was given an address with no code: delegating to it would succeed
-    ///         having run nothing.
-    error RouterHasNoCode();
-    /// @notice The Kitchen's Router did not decline an unknown selector exactly when a dynamic
-    ///         Private Pot was being minted on it, so its {Dispatcher} could not tell a handler's
-    ///         selector from the Router's.
+    /// @notice The legacy `setRouter(address)` selector, which every Pot of this generation refuses.
+    ///         {upgradeRouter} adopts the Kitchen's Router instead.
+    error RouterUpgradeOnly();
+    /// @notice A Router about to become a dynamic Private Pot's venue, at mint or at the end of a
+    ///         cook, did not decline an unknown selector exactly, so its {Dispatcher} could not tell a
+    ///         handler's selector from the Router's.
     error RouterMissingDecline();
     /// @notice The Kitchen had no Router when this Pot was being minted: a fresh proxy before its
     ///         first `setRouter`, or an upgrade that did not pass one.
     error RouterUnset();
-    /// @notice {setRouter} on a Pot whose Router is fixed, every Shared Pot included: nothing
+    /// @notice {upgradeRouter} on a Pot whose Router is fixed, every Shared Pot included: nothing
     ///         moves it.
     error RouterFixed();
+    /// @notice A cook on a dynamic Private Pot ended with neither the venue it started with nor the
+    ///         Kitchen's current Router, as a clean address with code. `router` is the low 160 bits of
+    ///         the venue word the cook ended with.
+    error UnapprovedRouter(address router);
     /// @notice The Kitchen asked for a Pot with no owner and a Router in storage: a Shared Pot's
     ///         Router must be fixed. No Kitchen implementation can mint it.
     error SharedRouterNotFixed();
@@ -112,13 +118,14 @@ contract Pot {
     event NoncesInvalidated(uint256 indexed word, uint256 mask);
 
     /// @notice The Pot now swaps through `router`. Emitted at construction with the Router the Pot
-    ///         starts on, and by {setRouter} when it moves a dynamic Pot's Router. A fixed Pot emits it once, at
-    /// construction. The Kitchen emits the same event when ITS Router changes; the emitting address tells
+    ///         starts on, by {upgradeRouter} when it moves a dynamic Pot's Router, and by a cook that
+    ///         ends with the Router changed (see {_cook}). A fixed Pot emits it once, at construction.
+    ///         The Kitchen emits the same event when ITS Router changes; the emitting address tells
     ///         the two apart. ADVISORY: events are a history, not the state, and may repeat or lag the
     ///         Router a Pot runs. Read {router} for that.
     event RouterSet(address indexed router);
 
-    /// @notice The only external address allowed to {cook} or {setRouter} (besides the Pot
+    /// @notice The only external address allowed to {cook} or {upgradeRouter} (besides the Pot
     ///         itself, for the VM's self-calls), and the one whose signature a {cookSigned} carries;
     ///         or zero for a Shared Pot, which anyone may cook. Sourced from the Kitchen at
     ///         construction.
@@ -168,16 +175,18 @@ contract Pot {
 
     /// @notice ERC-7201 namespace `sauce.storage.VenueRouter`: a dynamic Private Pot's venue Router,
     ///         the one its {Dispatcher} forwards to. A whole word of its own; the Dispatcher declares
-    ///         the same constant and is its only other reader.
-    /// @dev Written by the constructor and by {setRouter}, and read by every Dispatcher call. On
+    ///         the same constant and is its only other reader and writer.
+    /// @dev Written by the constructor and by {upgradeRouter}, and read by every Dispatcher call. On
     ///      a fixed Pot nothing writes it and nothing reads it. Not the slot of earlier Pots'
     ///      `sauce.storage.Pot` namespace, so a Pot of an earlier generation that names the Dispatcher
     ///      as its Router reads it as unset and fails closed, unless a program of its own has already
     ///      written that slot.
     ///
     ///      Namespaced, not slot 0, because this account's storage is shared. The engine's SSTORE
-    ///      writes whatever key a cooked program supplies. On a fixed Pot — every Shared Pot —
-    ///      nothing reads the slot. What the namespace buys is that a program deriving its
+    ///      writes whatever key a cooked program supplies. On a dynamic Private Pot a cook must end
+    ///      with the venue it started with or the Kitchen's current Router; otherwise it reverts
+    ///      {UnapprovedRouter} (see {_cook}). On a fixed Pot — every Shared Pot — nothing reads the
+    ///      slot. What the namespace buys is that a program deriving its
     ///      keys by hashing, as `docs/runtime/storage.md` requires, reaches it only through a keccak
     ///      preimage. CI keeps `forge inspect Pot storageLayout` empty, so the Pot declares nothing
     ///      at a sequential slot that a program's constant key could hit.
@@ -387,30 +396,25 @@ contract Pot {
         emit NoncesInvalidated(word, mask);
     }
 
-    /// @notice Move a dynamic Private Pot's venue Router: the Router its {Dispatcher} forwards to.
-    ///         The owner, or the Pot itself; a fixed Pot refuses everyone ({RouterFixed}).
-    /// @dev {cook}'s gate on a Private Pot, deliberately the same one: the owner can already make
-    ///      this Pot delegatecall any engine with its storage and funds. The venue runs as the Pot,
-    ///      with its storage and funds, behind the Dispatcher. A venue must decline unknown selectors
-    ///      exactly, as the Kitchen's Router does: one that does not shadows every handler and makes
-    ///      `addHandler` refuse (`RouterSelector`), and one that answers every call answers handler
-    ///      selectors too. A venue that forwards arbitrary self-calls hands {cook} and this function to
-    ///      whoever calls it. Refuses an address with no code, `address(0)` included. The Dispatcher
-    ///      stays: it is code.
+    /// @notice The legacy Router setter, refused on every Pot of this generation
+    ///         ({RouterUpgradeOnly}). Declared so the selector never falls through to a Router or
+    ///         handler, and so an old client learns why.
     function setRouter(
-        address newRouter
-    ) external {
-        if (_isRouterFixed()) {
-            _refuse(RouterFixed.selector);
-        }
-        _requireOwnerOrSelf();
-        if (newRouter.code.length == 0) {
-            _refuse(RouterHasNoCode.selector);
-        }
-        assembly {
-            sstore(VENUE_ROUTER_LOCATION, newRouter)
-        }
-        emit RouterSet(newRouter);
+        address
+    ) external pure {
+        _refuse(RouterUpgradeOnly.selector);
+    }
+
+    /// @notice Move this Pot's venue Router to the Kitchen's current Router. The owner, or the Pot
+    ///         itself, on a dynamic Private Pot only; a fixed Pot refuses everyone ({RouterFixed}).
+    /// @dev The {Dispatcher} runs it, by delegatecall, as for any call it answers: it checks the
+    ///      caller and that no swap or flash leg is in flight, reads the Kitchen's Router once,
+    ///      refuses one with no code or without the exact decline, and does nothing when the venue
+    ///      is already that Router. The owner chooses whether and when to follow the Kitchen, never
+    ///      which Router: governance may republish an earlier one. This form follows whatever the
+    ///      Kitchen names when it executes.
+    function upgradeRouter() external {
+        _upgradeRouter();
     }
 
     /// @notice The Router this Pot swaps through: a fixed Pot's Router, or the venue Router a
@@ -503,11 +507,21 @@ contract Pot {
     }
 
     /// @dev Whether {fallback} runs a Router fixed in code rather than the {Dispatcher}, which is
-    ///      what makes {setRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot
+    ///      what makes {upgradeRouter} refuse. A SEPARATE QUESTION from {_hasOwner}: a Private Pot
     ///      may be either, and a Shared one is always fixed ({SharedRouterNotFixed}). Nothing may read
     ///      one for the other.
     function _isRouterFixed() private view returns (bool) {
         return fixedRouter != address(0);
+    }
+
+    /// @dev {upgradeRouter}: refuse a fixed Pot here, so it answers {RouterFixed} rather than
+    ///      its Router's decline, and hand a dynamic one to its {Dispatcher} with the calldata
+    ///      unchanged.
+    function _upgradeRouter() private {
+        if (_isRouterFixed()) {
+            _refuse(RouterFixed.selector);
+        }
+        _delegateToRouter();
     }
 
     /// @dev {invalidateNonces}'s gate, and {cook}'s on a Private Pot. There must BE an owner:
@@ -646,8 +660,17 @@ contract Pot {
     ///      the outer one. Answers whether the runtime succeeded, its output left as the return data
     ///      for {_answer}.
     ///
-    ///      Returns rather than halting, unlike {_answer}: the compiler copies a function that always
-    ///      halts into each of its callers, and this is the bulk of the door.
+    ///      VENUE RULE. On a dynamic Private Pot a successful cook must end with the venue it started
+    ///      with ({VENUE_ROUTER_LOCATION}) or the Kitchen's current Router, as a clean address with
+    ///      code; otherwise it reverts {UnapprovedRouter}. A new venue must also decline an unknown
+    ///      selector exactly, or the cook reverts {RouterMissingDecline}. {cook}, {cookSigned} and
+    ///      handler cooks all come through here. An unchanged venue costs one more read and no
+    ///      Kitchen call; a changed one is checked and announced with {RouterSet}.
+    ///
+    ///      Returns rather than halting on the common paths, unlike {_answer}: the compiler copies a
+    ///      function that always halts into each of its callers, and this is the bulk of the door.
+    ///      A changed slot halts here, returning the runtime's output itself, since the Kitchen call
+    ///      overwrites the return data {_answer} would bubble.
     function _cook(
         address impl,
         bytes calldata program,
@@ -662,7 +685,15 @@ contract Pot {
         _chargeFee(paid);
 
         bytes32 slot = ENGINE_SLOT;
+        bool guarded = !_isRouterFixed();
+        address k = kitchen;
+        uint256 routerSelector = uint32(IKitchenDeployer.router.selector);
+        uint256 unapproved = uint32(UnapprovedRouter.selector);
+        uint256 missingDecline = uint32(RouterMissingDecline.selector);
+        bytes32 upgraded = RouterSet.selector;
         assembly {
+            let before := 0
+            if guarded { before := sload(VENUE_ROUTER_LOCATION) }
             let previous := tload(slot)
             tstore(slot, impl)
 
@@ -671,6 +702,37 @@ contract Pot {
             ok := delegatecall(gas(), impl, 0, len, 0, 0)
 
             tstore(slot, previous)
+
+            if and(ok, guarded) {
+                let current := sload(VENUE_ROUTER_LOCATION)
+                if iszero(eq(current, before)) {
+                    let size := returndatasize()
+                    returndatacopy(0x40, 0, size)
+                    mstore(0, routerSelector)
+                    let answered := staticcall(gas(), k, 0x1c, 4, 0, 0x20)
+                    // Only a clean address word with code, equal to the Kitchen's answer, is accepted.
+                    let ok_ := and(and(answered, gt(returndatasize(), 0x1f)), eq(mload(0), current))
+                    if iszero(and(and(ok_, iszero(shr(160, current))), gt(extcodesize(current), 0))) {
+                        mstore(0, unapproved)
+                        mstore(0x20, and(current, 0xffffffffffffffffffffffffffffffffffffffff))
+                        revert(0x1c, 0x24)
+                    }
+                    // And it must decline an unknown selector exactly, as mint and {upgradeRouter} require.
+                    mstore(0, shl(224, 0xffffffff))
+                    let answeredProbe := staticcall(gas(), current, 0, 4, 0, 0)
+                    let declined := 0
+                    if and(iszero(answeredProbe), eq(returndatasize(), 36)) {
+                        returndatacopy(0, 0, 36)
+                        declined := and(eq(shr(224, mload(0)), 0xc2a825f5), eq(mload(4), shl(224, 0xffffffff)))
+                    }
+                    if iszero(declined) {
+                        mstore(0, missingDecline)
+                        revert(0x1c, 4)
+                    }
+                    log2(0, 0, upgraded, current)
+                    return(0x40, size)
+                }
+            }
         }
     }
 

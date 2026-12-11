@@ -141,6 +141,31 @@ contract PotDispatcherInFlightTest is Test {
         _assertRefusedInTheLeg(amountInUsed, amountOut);
     }
 
+    /// @notice The owner cannot move the venue while a leg's venue is still to return: the
+    ///         Router running the leg would no longer be the one its callback reaches. Once the leg
+    ///         returns, the same upgrade goes through.
+    function test_anUpgradeIsRefusedWhileALegIsInFlight() public {
+        address next = address(new Router());
+        kitchen.setRouter(next);
+        MockV3Pool pool = _v3Pool();
+        pool.setBeforeCallback(address(this), abi.encodeCall(this.upgradeMidLeg, ()));
+
+        _swapV3(pool);
+
+        assertFalse(midLegOk, "refused while the venue is to return");
+        assertEq(midLegAnswer, abi.encodeWithSelector(Dispatcher.SwapInFlight.selector));
+        pot.upgradeRouter();
+        assertEq(pot.router(), next, "and allowed once it returned");
+    }
+
+    bool internal midLegOk;
+    bytes internal midLegAnswer;
+
+    /// @dev The Pot's owner, called by the pool mid-leg.
+    function upgradeMidLeg() external {
+        (midLegOk, midLegAnswer) = address(pot).call(abi.encodeWithSignature("upgradeRouter()"));
+    }
+
     // =========================================================================================
     // Nesting and reverts
     // =========================================================================================

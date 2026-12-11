@@ -19,16 +19,25 @@ and `Pot.dispatcher()` names it for good. The Router its swaps and callbacks run
 `sauce.storage.VenueRouter` and read with `Pot.router()`, as on every Pot. The Pot is minted on the Kitchen's
 Router as its venue, which must decline `0xffffffff` with the exact `UnknownSelector` error.
 
-The Pot's owner, or the Pot itself, moves the venue with `Pot.setRouter(address)`, which refuses
-an address with no code (`RouterHasNoCode`) and emits `RouterSet(router)`, as the Pot does at mint.
-The Dispatcher stays: it is code. A Kitchen Router change alone moves no Pot. Fixed and Shared Pots
-refuse `setRouter` (`RouterFixed`). The venue runs as the Pot, with its storage and funds. It must
-decline unknown selectors exactly, as the Kitchen's Router does. Shadowing is per selector: for each
-selector the venue does not decline exactly, it shadows that selector's handler and `addHandler`
-refuses it (`RouterSelector`); a venue that answers every call shadows every handler.
+The venue moves only to the Kitchen's current Router, and only when the Pot's owner, or the Pot
+itself, calls `upgradeRouter()`, which follows whatever Router the Kitchen names when it runs.
 
-A Pot with no venue Router fails closed: the Dispatcher's fallback, and `addHandler` registering or
-replacing a handler, revert `VenueRouterUnset`, and nothing adopts a venue on first call. That is what a Pot of an earlier
+It refuses while a swap or flash leg is in flight (`SwapInFlight`), and refuses a Kitchen Router
+with no code (`RouterHasNoCode`) or without the exact decline (`RouterMissingDecline`). When the venue
+is already that Router it writes and emits nothing; otherwise the Pot emits `RouterSet(router)`,
+as it does at mint. A Kitchen Router
+change alone moves no Pot. There is no owner-chosen Router and no rollback: the Kitchen may publish
+an earlier Router again, and each owner may follow it. Fixed and Shared Pots refuse it
+(`RouterFixed`). The legacy `setRouter(address)` selector reverts `RouterUpgradeOnly` on every Pot
+of this generation.
+
+On a dynamic Private Pot, a cook must end with the venue it started with or the Kitchen's current
+Router; otherwise it reverts `UnapprovedRouter(router)`. A new venue must also decline an unknown
+selector exactly, or the cook reverts `RouterMissingDecline()`. This costs every cook on a dynamic
+Pot two reads of the venue, and a Kitchen call and decline check only when it changed.
+
+A Pot with no venue Router fails closed: the Dispatcher's fallback, `upgradeRouter`, and
+`addHandler` registering or replacing a handler, revert `VenueRouterUnset`, and nothing adopts a venue on first call. That is what a Pot of an earlier
 generation meets if its owner names this Dispatcher with its own `setRouter`.
 
 The Dispatcher's ABI ships in `abis.json`. Its functions are called on the Pot.
@@ -39,7 +48,8 @@ One to three calldata bytes are zero-padded on the right to form the selector. F
 `0x00` can reach a handler registered for `0x00000000`.
 
 Empty calldata never reaches the Dispatcher: the Pot's `receive` takes it as a plain transfer. The
-Pot's own functions answer first, then the Dispatcher's own (`addHandler`, `handler`).
+Pot's own functions answer first, then the Dispatcher's own (`addHandler`, `handler`, and the
+`upgradeRouter` the Pot hands over).
 Every other call reaches the Dispatcher's `fallback`:
 
 1. **The venue Router first.** The Dispatcher reads the Pot's venue Router once, and delegatecalls
@@ -54,7 +64,7 @@ Every other call reaches the Dispatcher's `fallback`:
 4. **No handler:** `UnknownSelector(msg.sig)`.
 
 A handler can never take over a selector the Pot or the Router declares. `addHandler` refuses a
-selector the Router declares (`RouterSelector`). Handlers survive a venue change, so before running one
+selector the Router declares (`RouterSelector`). Handlers survive `upgradeRouter`, so before running one
 the Dispatcher asks the current venue Router again, and for a selector that Router declares it answers
 `UnknownSelector(msg.sig)` and runs nothing. A venue whose revert happens to read
 `UnknownSelector(msg.sig)` under a swap therefore never reaches a handler, whichever Router the
@@ -92,7 +102,7 @@ with value `min(selfbalance(), feeCap)`.
 zero cap. Under STATICCALL the handler halts and can consume the forwarded gas. ERC-165
 `supportsInterface` and ERC-1271 `isValidSignature` cannot be implemented by these handlers.
 
-Mint checks that the venue Router declines `0xffffffff` with the exact
+Mint and `upgradeRouter` check that the venue Router declines `0xffffffff` with the exact
 `UnknownSelector` error. Registration refuses the Dispatcher's own selectors (`DispatcherSelector`); the Pot's own selectors always
 shadow handlers, even if an owner registers one.
 
@@ -139,8 +149,11 @@ this way.
   sits there when it is called. `cook` refuses an address with no code (`EngineHasNoCode`).
 - **The Pot's self-call rule still holds.** No outside caller makes the Pot call itself with a
   selector of the caller's choosing. The Dispatcher's only state-changing self-call is `cook`, with
-  the registered program. A handler program or a venue that forwards arbitrary self-calls hands the
-  Pot's own functions to its callers.
+  the registered program. A handler program that forwards arbitrary self-calls hands the Pot's own
+  functions to its callers.
+- **The owner selects no Router.** A Pot's venue is the Kitchen's Router at mint or at an
+  `upgradeRouter`, never an address the owner supplies. A program the owner cooks can still write the
+  venue slot, as it can any of the Pot's storage.
 
 ### Swaps in flight
 
@@ -197,4 +210,5 @@ From `evm`, `forge test --match-path 'test/kitchen/PotDispatcher*.t.sol'`:
 - `PotDispatcherInFlight.t.sol`: the swap mark on every venue family, before and after a callback
   pays, under nesting, and after a reverted leg.
 - `PotDispatcherRollout.t.sol`: a 1.1.0 Pot that names the Dispatcher fails closed.
-- `PotRouter.t.sol`: minting on the Dispatcher, and `setRouter` and its refusals.
+- `PotRouter.t.sol`: minting on the Dispatcher, `upgradeRouter` and its refusals, and the legacy
+  setter.

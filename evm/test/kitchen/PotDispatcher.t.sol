@@ -151,7 +151,7 @@ contract PotDispatcherTest is Test {
 
     /// @notice A venue that reverts exactly `UnknownSelector(msg.sig)` under a swap forges a decline,
     ///         and the Router bubbles it. A handler for `swapV3`, registered behind a Router that
-    ///         does not declare it and carried over a venue change, still does not run: the
+    ///         does not declare it and carried over by `upgradeRouter`, still does not run: the
     ///         forged decline comes back as is, and no fee is paid.
     function test_aForgedDeclineFromAVenueRunsNoHandler() public {
         _behindTheSpoof();
@@ -191,7 +191,7 @@ contract PotDispatcherTest is Test {
     /// @notice A handler registered behind one venue survives an upgrade to a venue that declares
     ///         its selector. When that Router passes up an exact decline for it, the handler does not
     ///         run.
-    function test_aHandlerGoneStaleAcrossAVenueChangeDoesNotRun() public {
+    function test_aHandlerGoneStaleAcrossAnUpgradeDoesNotRun() public {
         _add(ForgingRouter.relay.selector, Program.build(Program.sstore(MARK, 7)), 1 ether);
         _onVenue(address(new ForgingRouter()));
         uint256 kitchenBefore = address(kitchen).balance;
@@ -209,8 +209,21 @@ contract PotDispatcherTest is Test {
             .addHandler(ForgingRouter.relay.selector, engine, Program.build(Program.sstore(MARK, 8)), 1 ether, true);
     }
 
+    function test_missingRouterDeclineIsRefused() public {
+        // Forced past `Kitchen.setRouter`'s own decline check, to reach the upgrade's.
+        vm.store(
+            address(kitchen),
+            bytes32(uint256(0x5384a20a2274531eff1a9d6e0fd4a21c7fd0f38287b942efdb9af2a20efe5a01)),
+            bytes32(uint256(uint160(address(new StaticCaller()))))
+        );
+        vm.prank(potOwner);
+        vm.expectRevert(Dispatcher.RouterMissingDecline.selector);
+        pot.upgradeRouter();
+    }
+
     function test_dispatcherSelectorsCannotBeRegistered() public {
-        bytes4[2] memory selectors = [Dispatcher.addHandler.selector, Dispatcher.handler.selector];
+        bytes4[3] memory selectors =
+            [Dispatcher.addHandler.selector, Dispatcher.handler.selector, bytes4(keccak256("upgradeRouter()"))];
         bytes memory program = Program.build(Program.word(1));
         for (uint256 i; i < selectors.length; ++i) {
             vm.prank(potOwner);
@@ -233,6 +246,8 @@ contract PotDispatcherTest is Test {
         vm.startPrank(potOwner);
         vm.expectRevert(Dispatcher.VenueRouterUnset.selector);
         Dispatcher(payable(address(pot))).addHandler(HANDLE, engine, Program.build(Program.word(1)), 0, false);
+        vm.expectRevert(Dispatcher.VenueRouterUnset.selector);
+        pot.upgradeRouter();
         vm.stopPrank();
         assertEq(pot.router(), address(0), "still unset");
     }
@@ -452,7 +467,8 @@ contract PotDispatcherTest is Test {
     // =========================================================================================
 
     /// @notice The Dispatcher's registration selectors are declared by neither the Router nor the
-    ///         Pot, so neither can shadow them, and they shadow nothing.
+    ///         Pot, so neither can shadow them, and they shadow nothing. The upgrade selectors are
+    ///         the Pot's own on purpose: it answers them on a fixed Pot and hands them over here.
     function test_theDispatchersSelectorsAreItsOwn() public {
         bytes4[2] memory own = [Dispatcher.addHandler.selector, Dispatcher.handler.selector];
         Pot pinned = Pot(payable(kitchen.deployPot(potOwner, bytes32(uint256(1)), true)));
@@ -490,6 +506,33 @@ contract PotDispatcherTest is Test {
     }
 
     // =========================================================================================
+    // The Router rule on handler runs
+    // =========================================================================================
+
+    /// @notice A handler run is a cook: one that ends with neither its starting venue nor the
+    ///         Kitchen's Router reverts `UnapprovedRouter`, and the venue stays.
+    function test_aHandlerEndingOnAnUnapprovedVenueReverts() public {
+        address unapproved = address(new Router());
+        _add(HANDLE, Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(unapproved))), 1 ether);
+        vm.prank(stranger);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeWithSelector(HANDLE, uint256(1)));
+        assertFalse(ok, "the handler run reverted");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
+        assertEq(pot.router(), address(router), "the venue stayed");
+    }
+
+    /// @notice A handler run that ends on the Kitchen's current Router stands.
+    function test_aHandlerEndingOnTheKitchensRouterStands() public {
+        address next = address(new Router());
+        kitchen.setRouter(next);
+        _add(HANDLE, Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(next))), 1 ether);
+        vm.prank(stranger);
+        (bool ok,) = address(pot).call(abi.encodeWithSelector(HANDLE, uint256(1)));
+        assertTrue(ok, "the handler run stood");
+        assertEq(pot.router(), next);
+    }
+
+    // =========================================================================================
     // Helpers
     // =========================================================================================
 
@@ -516,13 +559,13 @@ contract PotDispatcherTest is Test {
         _onVenue(address(new SpoofRouter()));
     }
 
-    /// @dev Publish `venue` as the Kitchen's Router and have the owner move to it.
+    /// @dev Publish `venue` as the Kitchen's Router and have the owner adopt it.
     function _onVenue(
         address venue
     ) internal {
         kitchen.setRouter(venue);
         vm.prank(potOwner);
-        pot.setRouter(venue);
+        pot.upgradeRouter();
     }
 
     function _swapProgram(
