@@ -231,8 +231,8 @@ contract PotSignedCookTest is Test {
         assertEq(abi.decode(ret, (uint256)), 42, "and gets the engine's output, raw");
     }
 
-    /// @notice A signed cook is a cook: it may not leave a Router the Kitchen has not approved.
-    function test_aSignedCookCannotLeaveAnUnapprovedRouter() public {
+    /// @notice A signed cook is held to the same Router rule as {Pot.cook}.
+    function test_aSignedCookEndingOnAnUnapprovedRouterReverts() public {
         address own = makeAddr("own Router");
         Cook memory c = _cook(Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own))));
         (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));

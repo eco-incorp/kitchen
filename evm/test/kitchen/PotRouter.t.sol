@@ -145,7 +145,7 @@ contract PotRouterTest is Test {
         assertEq(vm.getRecordedLogs().length, 0);
     }
 
-    function test_ownerCannotInstallAnUnapprovedRouterThroughTheLegacySelector() public {
+    function test_theLegacySelectorRevertsForTheOwner() public {
         vm.prank(potOwner);
         vm.expectRevert(Pot.RouterUpgradeOnly.selector);
         pot.setRouter(address(other));
@@ -159,14 +159,13 @@ contract PotRouterTest is Test {
         address engine = address(new SwitchingEngine());
         vm.prank(potOwner);
         (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, hex"01")));
-        assertTrue(ok, "a cooked program switched its own Pot");
+        assertTrue(ok, "the Pot upgraded itself");
         assertEq(pot.router(), address(other));
     }
 
-    /// @notice THE REGRESSION: a cooked program runs in the Pot's storage, so it can write the Router
-    ///         slot directly, but a cook may not end with a Router the Kitchen has not approved. The
-    ///         whole cook reverts, so the owner's own Router never outlives the cook that paid.
-    function test_aCookCannotLeaveAnUnapprovedRouterInTheSlot() public {
+    /// @notice A cook that ends with neither its starting Router nor the Kitchen's reverts
+    ///         `UnapprovedRouter`.
+    function test_aCookEndingOnAnUnapprovedRouterReverts() public {
         address own = address(new MarkerRouter("own"));
         bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
         vm.prank(potOwner);
@@ -177,9 +176,8 @@ contract PotRouterTest is Test {
         assertEq(_reached(pot), bytes32("router"));
     }
 
-    /// @notice A raw write of the Kitchen's current Router is an upgrade by another spelling: it
-    ///         stands, and the cook announces it as {Pot.upgradeRouter} would.
-    function test_aCookMayLeaveTheKitchensRouterInTheSlot() public {
+    /// @notice A cook that ends on the Kitchen's current Router stands and emits `RouterSet`.
+    function test_aCookEndingOnTheKitchensRouterStands() public {
         _approve(address(other));
         bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))));
         vm.expectEmit(true, false, false, false, address(pot));
@@ -190,10 +188,8 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(other));
     }
 
-    /// @notice Within the cook it paid for, a program may point the slot anywhere and reach that
-    ///         Router through the fallback, as it may delegatecall anything; leaving the slot as it
-    ///         found it, the cook stands and the Pot is where it was.
-    function test_aCookThatRestoresTheSlotStands() public {
+    /// @notice A cook that ends on the Router it started with stands, whatever it did before.
+    function test_aCookEndingOnItsStartingRouterStands() public {
         address own = address(new MarkerRouter("own"));
         Step[] memory steps = new Step[](3);
         steps[0] = Program.sstore(POT_STORAGE_LOCATION, uint160(own));
@@ -204,12 +200,12 @@ contract PotRouterTest is Test {
         (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
         assertTrue(ok, "cook");
         assertEq(pot.router(), address(router));
-        assertEq(_reached(pot), bytes32("router"), "nothing outlives the cook");
+        assertEq(_reached(pot), bytes32("router"), "the Pot runs its starting Router");
     }
 
-    /// @notice The guard fails closed: a Kitchen that reverts, or names a Router without code,
-    ///         approves nothing.
-    function test_aChangedSlotFailsClosedWhenTheKitchenCannotApprove() public {
+    /// @notice A changed Router stands only on a Kitchen answer naming it with code; a reverting
+    ///         Kitchen or a codeless answer reverts the cook.
+    function test_aChangedRouterRevertsWhenTheKitchenCannotApprove() public {
         address own = address(new MarkerRouter("own"));
         bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
         vm.mockCallRevert(address(kitchen), abi.encodeCall(Kitchen.router, ()), "down");
@@ -229,9 +225,8 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router));
     }
 
-    /// @notice A nested cook is guarded by itself, and the outer cook by what it leaves: an inner
-    ///         cook may hand the outer one a moved slot only if the outer one puts it back.
-    function test_aNestedCookCannotSmuggleARouterOut() public {
+    /// @notice Each nested cook is held to the same rule as the cook around it.
+    function test_aNestedCookIsHeldToTheRule() public {
         address own = address(new MarkerRouter("own"));
         bytes memory inner = Program.build(Program.sstore(POT_STORAGE_LOCATION, uint160(own)));
         bytes memory outer = Program.build(Program.call(address(pot), abi.encodeCall(Pot.cook, (stub, inner))));
@@ -242,8 +237,8 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router));
     }
 
-    /// @notice An upgrade inside a cook that the program then moves away again ends wherever the
-    ///         slot is left: here back on the starting Router, which the guard accepts as unchanged.
+    /// @notice A cook that upgrades and then ends on its starting Router stands, and {Pot.router}
+    ///         names the Router the Pot runs.
     function test_anUpgradeUndoneInTheSameCookLeavesTheStartingRouter() public {
         _approve(address(other));
         Step[] memory steps = new Step[](2);
@@ -255,8 +250,9 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router), "router() is the state; RouterSet is history");
     }
 
-    /// @notice A dirty slot word is refused, and the refusal names its address bits only.
-    function test_aDirtySlotWordIsRefusedWithACleanAddress() public {
+    /// @notice A Router word with dirty upper bits is not an approved Router; the error names its
+    ///         address bits only.
+    function test_aDirtyRouterWordRevertsWithACleanAddress() public {
         _approve(address(other));
         uint256 dirty = (uint256(1) << 160) | uint160(address(other));
         bytes memory program = Program.build(Program.sstore(POT_STORAGE_LOCATION, dirty));
@@ -266,8 +262,8 @@ contract PotRouterTest is Test {
         assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, address(other)));
     }
 
-    /// @notice An unchanged slot costs the cook no Kitchen call.
-    function test_anUnchangedSlotAsksTheKitchenNothing() public {
+    /// @notice A cook that leaves the Router unchanged makes no Kitchen call.
+    function test_anUnchangedRouterAsksTheKitchenNothing() public {
         vm.expectCall(address(kitchen), abi.encodeCall(Kitchen.router, ()), 0);
         vm.prank(potOwner);
         (bool ok,) = address(pot).call(abi.encodeCall(Pot.cook, (stub, Program.build(Program.word(1)))));

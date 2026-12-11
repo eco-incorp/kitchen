@@ -301,10 +301,9 @@ contract SharedPotTest is Test {
         assertEq(pinned.router(), address(routerA));
     }
 
-    /// @notice THE PROPERTY: a cooked program writes the slot a movable Pot keeps its Router in. On a
-    ///         fixed Pot the write lands and nothing reads it. On a movable Pot a cook may leave only
-    ///         the Kitchen's current Router there.
-    function test_aCookedProgramWritingTheRouterSlotMovesNoFixedRouter() public {
+    /// @notice A fixed Pot's Router is code: storage under the Router namespace does not move it.
+    ///         On a movable Pot a cook must end on its starting Router or the Kitchen's.
+    function test_storageNeverMovesAFixedRouter() public {
         bytes memory program = Program.build(
             Program.sstore(POT_STORAGE_LOCATION, uint160(address(routerB))), Program.sload(POT_STORAGE_LOCATION)
         );
