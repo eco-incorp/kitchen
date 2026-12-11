@@ -37,16 +37,29 @@ export function releaseSource(ref, pkg) {
   if (line && pkg === "kitchen-evm") return { branch: ref.slice("refs/heads/".length), line: line[1] };
   throw new Error(`Release ${pkg} only from main${pkg === "kitchen-evm" ? " or releases/kitchen-evm/<major>.<minor>.x" : ""}`);
 }
+// The source of a dispatched job: its exact branch ref under Actions; otherwise (local runs, pull request refs) main.
+export function dispatchSource(ref, pkg) {
+  return releaseSource(ref?.startsWith("refs/heads/") ? ref : "refs/heads/main", pkg);
+}
+// A job dispatched on a maintenance line handles only releases of that line.
+export function requireSourceLine(source, ver) {
+  if (source.line && version(ver).split(".").slice(0, 2).join(".") !== source.line) {
+    throw new Error(`${ver} is not on the ${source.branch} line; dispatch from that release's own line`);
+  }
+}
 // A maintenance branch is trusted only while its rules forbid creating, deleting and force-pushing it and require a
-// pull request with at least one approval: otherwise a writer could point it at unreviewed code. Creation must come from
-// a different ruleset than the pull request rule, because creating a line needs a bypass actor and that ruleset's bypass
-// would also skip review. Bypass lists are not readable here; the owner keeps the review ruleset free of them.
+// pull request with at least one approval: otherwise a writer could point it at unreviewed code. Bypass lists are not
+// readable through the rules API, so an actor with an always-bypass can still create or push a line unreviewed.
 export function protectedLine(rules) {
   if (!Array.isArray(rules)) throw new Error("Invalid branch rules");
   const types = new Set(rules.map((rule) => rule?.type));
-  const reviews = rules.filter((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
-  return ["deletion", "non_fast_forward"].every((type) => types.has(type)) && reviews.length > 0
-    && rules.some((rule) => rule?.type === "creation" && reviews.every((review) => review.ruleset_id !== rule.ruleset_id));
+  return ["creation", "deletion", "non_fast_forward"].every((type) => types.has(type))
+    && rules.some((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
+}
+// Child output can hold signed URLs or other secrets; logs get only the exit status and an HTTP status code.
+export function childStatus(failure) {
+  const http = /\bHTTP (\d{3})\b/.exec(String(failure?.stderr ?? ""))?.[1];
+  return `exit ${failure?.status ?? "unknown"}${http ? `, HTTP ${http}` : ""}`;
 }
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);

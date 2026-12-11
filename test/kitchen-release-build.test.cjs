@@ -321,9 +321,13 @@ const releaseFixture = async (t, setup = {}) => {
             ...(uploaded && setup.unexpectedTagAfterUpload ? [ref(`refs/tags/${pkg}-v1.1.2`, moved)] : [])]]);
       }
       if (args[1] === 'repos/eco-incorp/kitchen/releases') {
-        assert.deepEqual(args.slice(2), ['--paginate', '--jq', '.[] | {tag_name, draft, prerelease}']);
+        assert.deepEqual(args.slice(2), ['--paginate', '--jq',
+          'if type == "array" then .[] | {tag_name, draft, prerelease} else error("GitHub Releases page is not an array") end']);
         assert.ok(options.maxBuffer >= 64 * 1024 * 1024);
-        if (setup.releasesFail) throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: fixture outage\n' });
+        if (setup.releasesFail) {
+          throw Object.assign(new Error('fixture'), { status: 1, stderr: 'HTTP 502: https://objects.example/x?X-Amz-Signature=fixture-secret\n' });
+        }
+        if (setup.releasesOutput !== undefined) return setup.releasesOutput;
         const release = (name, state = {}) => ({ tag_name: name, draft: false, prerelease: false, ...state });
         return [release(`${pkg}-v${base}`), ...(setup.higherTag ? [release(higher.slice(10), setup.higherState)] : [])]
           .map(item => JSON.stringify(item)).join('\n');
@@ -365,7 +369,7 @@ const releaseFixture = async (t, setup = {}) => {
         return JSON.stringify([assets]);
       }
       if (args.includes('POST')) {
-        if (setup.tagRaced) throw new Error('fixture: tag already exists');
+        if (setup.tagRaced) throw Object.assign(new Error('fixture: tag already exists'), { status: 1, stderr: 'HTTP 422: Reference already exists\n' });
         tagCreated = true;
       }
       if (args[0] === 'release' && args[1] === 'create') {
@@ -446,8 +450,6 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
     [deletion, force, review(1)],
     [creation, deletion, force, review(0)],
     [creation, deletion, review(1)],
-    [{ ...creation, ruleset_id: 1 }, deletion, force, review(1)],
-    [creation, deletion, force, review(1), review(1, 2)],
   ]) {
     const unprotected = await line({ rules });
     assert.throws(unprotected.publish, /not protected as a maintenance line/);
@@ -469,8 +471,15 @@ test('a maintenance patch is held to its protected branch tip and never becomes 
   }
   const main = await releaseFixture(t, { latestTag: 'kitchen-svm-v1.1.0' });
   const outage = await line({ releasesFail: true });
-  assert.throws(outage.publish, /read failed before any write; nothing was published: HTTP 502: fixture outage/);
+  assert.throws(outage.publish, error => /^gh failed before any write \(exit 1, HTTP 502\); nothing was published$/.test(error.message)
+    && !/Signature/.test(error.message));
   assert.deepEqual(outage.writes(), []);
+  // A listing that drops the baseline, or rows of the wrong shape, never reads as "nothing is higher".
+  for (const releasesOutput of ['', '{"tag_name":"kitchen-evm-v1.6.0"}', JSON.stringify({ tag_name: 'kitchen-evm-v1.6.0', draft: false, prerelease: false })]) {
+    const broken = await line({ releasesOutput });
+    assert.throws(broken.publish, /Invalid GitHub Release listing|lacks the published baseline/);
+    assert.deepEqual(broken.writes(), []);
+  }
   assert.throws(main.publish, error => /Latest/.test(error.cause?.message));
 });
 
@@ -536,7 +545,9 @@ test('publisher checks the baseline and every package tag again before draft pro
     [{ candidateMoved: true }, /candidate tag moved/i, 2],
   ]) {
     const fixture = await releaseFixture(t, setup);
-    assert.throws(fixture.publish, error => problem.test(error.message) || problem.test(error.cause?.message));
+    // Once any write was attempted, the error never claims that nothing was published.
+    assert.throws(fixture.publish, error => (problem.test(error.message) || problem.test(error.cause?.message))
+      && (attemptedWrites === 0 || !/nothing was published/.test(error.message)));
     assert.equal(fixture.writes().length, attemptedWrites);
   }
 });

@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { fetchRelease, json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
+import { dispatchSource, fetchRelease, json, KITCHEN_REPO, requireSourceLine, validateRelease, version } from "./release-artifacts.mjs";
 import { requireWriteApproval } from "./kitchen-write-approval.mjs";
 
 const api = "https://api.etherscan.io/v2/api";
@@ -398,6 +398,8 @@ async function main() {
     return value;
   };
   const releaseVersion = version(required("--version"));
+  // Dispatched on a maintenance line, verification handles only that line's releases.
+  requireSourceLine(dispatchSource(process.env.GITHUB_REF, "kitchen-evm"), releaseVersion);
   const chain = required("--chain");
   const dir = required("--dir");
   const pot = required("--pot");
@@ -416,7 +418,7 @@ async function main() {
     if (!/^[0-9a-f]{64}$/.test(expectedBinding ?? "")) {
       throw new Error("EXPECTED_VERIFICATION_BINDING is required for --submit");
     }
-    await requireWriteApproval("release-deploy");
+    await requireWriteApproval("release-deploy", process.env, fetch, { evmLine: true });
   }
   const root = prepareRelease ? undefined : required("--root");
 

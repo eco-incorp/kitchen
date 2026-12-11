@@ -38,7 +38,7 @@ for (const target of ['evm', 'svm']) {
     assert.match(publish.if, /github\.event\.repository\.default_branch == 'main'/);
     assert.match(publish.if, /needs\.preflight\.outputs\.version != ''/);
     const approval = publish.steps.find(step => step.run?.includes('kitchen-write-approval.mjs'));
-    assert.equal(approval.run, `node .github/scripts/kitchen-write-approval.mjs ${target === 'evm' ? '--release ' : ''}release-deploy`);
+    assert.equal(approval.run, `node .github/scripts/kitchen-write-approval.mjs ${target === 'evm' ? '--evm-line ' : ''}release-deploy`);
     const gate = publish.steps[0];
     assert.deepEqual(workflow.jobs.preflight.steps[0], gate);
     const accepts = ref => spawnSync('bash', ['-eo', 'pipefail', '-c', gate.run], {

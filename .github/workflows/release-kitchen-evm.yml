@@ -115,7 +115,7 @@ jobs:
       - name: Verify protected publication approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs --release release-deploy
+        run: node .github/scripts/kitchen-write-approval.mjs --evm-line release-deploy
       - *check-tree
       - *install-planner
       - *plan

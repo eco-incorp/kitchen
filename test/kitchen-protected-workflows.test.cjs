@@ -45,7 +45,7 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     if (receipt) {
       assert.deepEqual(receipt.permissions, { actions: 'read', contents: 'read' });
       assert.match(receipt.if, /github\.ref == 'refs\/heads\/main'.*inputs\.receipt_only == true$/);
-      const approval = receipt.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs release-deploy'));
+      const approval = receipt.steps.findIndex(step => /kitchen-write-approval\.mjs (?:--evm-line )?release-deploy/.test(step.run ?? ''));
       const firstSecret = receipt.steps.findIndex(step => /secrets\./.test(JSON.stringify(step)));
       assert.ok(approval !== -1 && firstSecret > approval, 'receipt approval precedes any provider key');
     }
@@ -54,6 +54,11 @@ for (const [file, jobName, input, chainWriter] of workflows) {
       const writer = jobs[name];
       assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
       assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
+      // Only Kitchen EVM release, deploy and verification writers also run on a maintenance line.
+      const evmLine = /-kitchen-evm$/.test(file);
+      assert.equal(writer.if.includes("startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')"), evmLine);
+      assert.doesNotMatch(writer.if, /releases\/kitchen-svm/);
+      if (evmLine && writer.if.includes('github.workflow_ref')) assert.match(writer.if, /github\.workflow_ref == format\('eco-incorp\/kitchen\/\.github\/workflows\/[\w-]+\.yml@\{0\}', github\.ref\)/);
       assert.match(writer.if, new RegExp(`\\binputs\\.${opt}\\b`));
       if (file !== 'verify-kitchen-evm') {
         const approval = writer.steps.findIndex(step => step.run?.includes('kitchen-write-approval.mjs'));
@@ -63,6 +68,7 @@ for (const [file, jobName, input, chainWriter] of workflows) {
         assert.ok(approval !== -1 && sensitive > approval, 'write approval must precede signing or publishing');
         assert.equal(writer.steps[approval].env.GH_TOKEN, '${{ github.token }}');
         assert.ok(writer.steps[approval].run.endsWith(` ${writer.environment}`));
+        assert.equal(writer.steps[approval].run.includes(' --evm-line '), evmLine);
       }
       if (chainWriter) assert.deepEqual(writer.concurrency, {
         group: 'kitchen-production-writes', 'cancel-in-progress': false,
