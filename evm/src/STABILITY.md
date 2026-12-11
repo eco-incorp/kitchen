@@ -42,13 +42,10 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
 - **Failure data:** through this Router, a selector that neither the Pot nor the Router declares,
   and calldata of one to three bytes, reverted with empty data. It now reverts
   `UnknownSelector(bytes4)`, on every Pot that runs this Router, fixed and Shared ones included.
-  Callers checked for reliance on the old empty revert or on `supportsInterface` reverting:
-  `sauce-sdk` (`0d7c571b`), an internal caller, and eco-routes (`fb82fa7`). Eco-routes never
-  calls a Pot. That internal caller's empty-data checks are on `getCode`, not on revert data. The SDK's
-  branch on empty revert data only to report "no reason" in diagnostics (`sdk/src/cli/rehearse.ts`,
-  `dev-tools/src/testing/program.ts`). None decides what a Pot supports from it, and none calls
-  `supportsInterface` on a Pot. Those diagnostics now
-  show `UnknownSelector`'s data instead. A supported caller found to depend on the old failure
+  The SDK and other callers were checked; none depends on the old empty revert or on
+  `supportsInterface` reverting. Where a caller branches on empty revert data, it only reports
+  "no reason" in diagnostics, which now show `UnknownSelector`'s data. A supported caller found to
+  depend on the old failure
   would make this breaking, and it would then need an explicit exception before release.
 - **Swaps:** each swap method and `flash` marks its leg in flight in the Pot's transient storage
   (`keccak256("SauceRouter.swapInFlight")`), and the Dispatcher refuses a handler while the mark is
