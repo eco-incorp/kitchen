@@ -36,6 +36,15 @@ contract SwitchingEngine {
     }
 }
 
+/// @dev Answers every call with its own calldata, verbatim: a source of distinctive raw output.
+contract Echo {
+    fallback(
+        bytes calldata data
+    ) external returns (bytes memory) {
+        return data;
+    }
+}
+
 /// @notice {Pot.upgradeRouter} and {Pot.router} on a Private Pot whose Router is movable: who may switch
 ///         its fallback, what it may be switched to, how a Pot gets back to the Router it started on,
 ///         and that none of it touches the Pot's identity. Pots whose Router is fixed, Shared ones
@@ -76,7 +85,7 @@ contract PotRouterTest is Test {
         bytes32 salt = bytes32(uint256(1));
         address predicted = kitchen.predictPot(potOwner, salt);
 
-        // Emitted from the Pot's own constructor, so an indexer's latest event is always the answer.
+        // Emitted from the Pot's own constructor, naming the Router it starts on.
         vm.expectEmit(true, false, false, false, predicted);
         emit RouterSet(address(router));
         Pot fresh = Pot(payable(kitchen.deployPot(potOwner, salt)));
@@ -325,6 +334,60 @@ contract PotRouterTest is Test {
         assertEq(Pot.setRouter.selector, Kitchen.setRouter.selector);
         assertEq(Pot.RouterSet.selector, Kitchen.RouterSet.selector, "and one event signature");
         assertEq(Pot.RouterHasNoCode.selector, Kitchen.RouterHasNoCode.selector, "and one error");
+    }
+
+    /// @notice A cook that ends on a new approved Router answers with the engine's raw output, every
+    ///         byte, as an unchanged cook does: here 100 bytes, more than a word and not a multiple.
+    function test_aRouterChangingCookAnswersWithTheRawOutput() public {
+        bytes memory payload = _payload();
+        _approve(address(other));
+        bytes memory program = Program.build(
+            Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))), Program.call(address(new Echo()), payload)
+        );
+        vm.prank(potOwner);
+        (bool ok, bytes memory ret) = address(pot).call(abi.encodeCall(Pot.cook, (stub, program)));
+        assertTrue(ok, "cook");
+        assertEq(ret, payload, "the complete raw output");
+        assertEq(pot.router(), address(other));
+    }
+
+    /// @notice A nested cook that changes the Router answers its caller with its raw output, and the
+    ///         outer cook's engine is in flight again once it returns.
+    function test_aNestedRouterChangingCookRestoresTheOuterEngine() public {
+        bytes memory payload = _payload();
+        _approve(address(other));
+        address inner = address(new StubEngine());
+        bytes memory innerProgram = Program.build(
+            Program.sstore(POT_STORAGE_LOCATION, uint160(address(other))), Program.call(address(new Echo()), payload)
+        );
+        Step[] memory steps = new Step[](2);
+        steps[0] = Program.call(address(pot), abi.encodeCall(Pot.cook, (inner, innerProgram)));
+        steps[1] = Program.call(address(pot), abi.encodeCall(Pot.inFlightEngine, ()));
+        vm.prank(potOwner);
+        (bool ok, bytes memory ret) = address(pot).call(abi.encodeCall(Pot.cook, (stub, abi.encode(steps))));
+        assertTrue(ok, "outer cook");
+        assertEq(abi.decode(ret, (address)), stub, "the outer engine is in flight again");
+        assertEq(pot.router(), address(other));
+
+        // The inner cook's own answer, seen by the program that made it, again on a changed Router.
+        innerProgram = Program.build(
+            Program.sstore(POT_STORAGE_LOCATION, uint160(address(router))), Program.call(address(new Echo()), payload)
+        );
+        steps = new Step[](1);
+        steps[0] = Program.call(address(pot), abi.encodeCall(Pot.cook, (inner, innerProgram)));
+        _approve(address(router));
+        vm.prank(potOwner);
+        (ok, ret) = address(pot).call(abi.encodeCall(Pot.cook, (stub, abi.encode(steps))));
+        assertTrue(ok, "outer cook");
+        assertEq(ret, payload, "the inner cook's complete raw output");
+    }
+
+    function _payload() private pure returns (bytes memory) {
+        bytes memory payload = new bytes(100);
+        for (uint256 i; i < payload.length; ++i) {
+            payload[i] = bytes1(uint8(0xa0 + i));
+        }
+        return payload;
     }
 
     function _approve(

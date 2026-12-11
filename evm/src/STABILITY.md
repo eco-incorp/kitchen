@@ -20,12 +20,27 @@ exactly these changes, for Pots minted by an implementation built from this tree
   the cook touches nothing else, about 350 when it also swaps. Only a changed Router calls the
   Kitchen. This check adds 307 bytes to the Pot runtime (about 61,400 more gas to mint any Pot);
   the whole change adds 731 bytes over 1.5.0 (about 146,200 gas).
-- **Pot profile.** The Pot runtime changes, so the Pot profile changes and the previously released
-  engine refuses these Pots. A paired engine patch that pins the new profile must ship first.
+- **Pot runtime.** The Pot runtime changes, so the previously released engine does not run these
+  Pots. New Pots need the paired engine patch release, which ships first.
+- **Repeat deployment of an earlier Pot.** After the Kitchen proxy is upgraded to this
+  implementation, `deployPot` or `deploySharedPot` for an owner and salt whose Pot an earlier
+  implementation minted reverts `OccupiedPotMismatch()`. `predictPot` and `predictSharedPot` still
+  answer that Pot's address. Callers check for code at the predicted address before deploying.
 
 Already deployed Pots keep their code, and their `setRouter`: this change does not
 reach them. The Router, the Kitchen proxy, storage layout and CREATE3 address derivation are
 unchanged.
+
+| Pot | `setRouter(address)` | `upgradeRouter()` | `cook`, `cookSigned` | Engine |
+| --- | --- | --- | --- | --- |
+| Earlier dynamic Private | Owner or the Pot moves it to any Router with code (unchanged) | Not a Pot function | Unchanged | The engine it runs today |
+| Earlier fixed Private, Shared | `RouterFixed()` (unchanged) | Not a Pot function | Unchanged | The engine it runs today |
+| New dynamic Private | `RouterUpgradeOnly()` | Owner or the Pot adopts `Kitchen.router()`; no-op when unchanged | Must end on the starting Router or the Kitchen's current Router, else `UnapprovedRouter(router)` | The paired engine patch release |
+| New fixed Private, Shared | `RouterUpgradeOnly()` | `RouterFixed()` | Unchanged | The paired engine patch release |
+
+Clients that send `setRouter` to move a Pot keep working for earlier Pots and must send
+`upgradeRouter()` for new dynamic Pots; a call batch that starts with `setRouter` on a new Pot
+reverts. That migration ships with the paired release.
 
 ## Unreleased: CREATE3 factory cutover
 

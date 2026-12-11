@@ -5,7 +5,7 @@ import { Kitchen } from "../../src/Kitchen.sol";
 import { Pot } from "../../src/Pot.sol";
 import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Do, Program, StubEngine } from "../helpers/StubEngine.sol";
-import { MarkerRouter } from "./PotRouter.t.sol";
+import { Echo, MarkerRouter } from "./PotRouter.t.sol";
 import { ERC20Mock } from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "forge-std/Test.sol";
@@ -241,6 +241,26 @@ contract PotSignedCookTest is Test {
         assertEq(pot.router(), kitchen.router(), "nothing moved");
     }
 
+    /// @notice A signed cook that ends on a new approved Router answers with the engine's complete
+    ///         raw output.
+    function test_aRouterChangingSignedCookAnswersWithTheRawOutput() public {
+        bytes memory payload = new bytes(100);
+        for (uint256 i; i < payload.length; ++i) {
+            payload[i] = bytes1(uint8(0xa0 + i));
+        }
+        address next = address(new MarkerRouter("B"));
+        kitchen.setRouter(next);
+        Cook memory c = _cook(
+            Program.build(
+                Program.sstore(POT_STORAGE_LOCATION, uint160(next)), Program.call(address(new Echo()), payload)
+            )
+        );
+        (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertTrue(ok, "the signed cook ran");
+        assertEq(ret, payload, "the complete raw output");
+        assertEq(pot.router(), next);
+    }
+
     /// @notice The digest the Pot checks is `eth_signTypedData_v4`'s for the documented typed data, so
     ///         any wallet signs it as it is.
     function test_theDigestIsTheWalletsTypedData() public {
@@ -407,7 +427,7 @@ contract PotSignedCookTest is Test {
         bytes memory forHere = _sign(ownerKey, pot, c);
         vm.chainId(here + 1);
         _refused(relayer, pot, c, forHere, Pot.BadSignature.selector, "this chain's, on a fork");
-        _refused(relayer, pot, c, forOther, Pot.BadSignature.selector, "the fork's unapproved, on the fork");
+        _refused(relayer, pot, c, forOther, Pot.BadSignature.selector, "the fork's own, on the fork");
 
         vm.chainId(here);
         (bool ok,) = _submit(relayer, pot, c, forHere);
@@ -599,7 +619,7 @@ contract PotSignedCookTest is Test {
         assertTrue(ok, "a signed cook cancels another");
         _refused(relayer, pot, target, targetSignature, Pot.NonceUsed.selector, "cancelled");
 
-        // Built first: the program builder makes calls of its unapproved, which a prank would go to.
+        // Built first: the program builder makes calls of its own, which a prank would go to.
         bytes memory program = _calls(address(pot), abi.encodeCall(Pot.invalidateNonces, (4, 6)));
         vm.prank(potOwner);
         (ok,) = address(pot).call(abi.encodeCall(Pot.cook, (engine, program)));
