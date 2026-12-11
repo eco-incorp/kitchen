@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { childEnvironment } from './cast-deploy.mjs';
-import { assertReleaseManifest, json, KITCHEN_REPO, sha256, validateRelease, version } from './release-artifacts.mjs';
+import { assertReleaseManifest, childStatus, dispatchSource, json, KITCHEN_REPO, protectedLine, requireSourceLine, sha256, validateRelease, version } from './release-artifacts.mjs';
 
 const packages = new Map([
   ['kitchen-evm', ['abis.json']],
@@ -24,7 +24,9 @@ function gh(endpoint, accept = 'application/vnd.github+json') {
     env: { ...childEnvironment(), GH_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024, timeout: 120_000,
   });
-  if (result.error || result.status !== 0) throw new Error('Could not read the canonical Kitchen release via GitHub');
+  if (result.error || result.status !== 0) {
+    throw new Error(`Could not read the canonical Kitchen release via GitHub (gh ${result.error ? 'did not complete' : childStatus(result)})`);
+  }
   return result.stdout;
 }
 
@@ -45,7 +47,11 @@ export function sourceTagCommit(tag, read = (endpoint) => JSON.parse(gh(endpoint
   throw new Error('The Kitchen source tag must resolve to a commit through at most eight annotations');
 }
 
-function exactRelease(pkg, ver, request) {
+// A release deploys from the branch it was cut from: main-line releases from main, a Kitchen EVM patch from its own
+// protected `releases/kitchen-evm/<major>.<minor>.x`. The tag commit must be that branch's tip or one of its ancestors.
+function exactRelease(pkg, ver, request, ref) {
+  const source = dispatchSource(ref, pkg);
+  requireSourceLine(source, ver);
   const tag = releaseTag(pkg, ver);
   const read = endpoint => JSON.parse(request(endpoint));
   const release = read(`releases/tags/${tag}`);
@@ -55,17 +61,35 @@ function exactRelease(pkg, ver, request) {
     throw new Error('Expected the exact published Kitchen release');
   }
   const commit = sourceTagCommit(tag, read);
-  const main = read('git/ref/heads/main');
-  if (main?.ref !== 'refs/heads/main' || main.object?.type !== 'commit' || !commitHash.test(main.object.sha ?? '')) {
-    throw new Error('Could not verify the canonical Kitchen main ref');
+  const { branch } = source;
+  if (source.line) {
+    let rules;
+    try {
+      rules = read(`rules/branches/${encodeURIComponent(branch)}?per_page=100`);
+    } catch (error) {
+      throw new Error(`Could not read the branch rules of ${branch}: ${error.message}`, { cause: error });
+    }
+    // A full page could hide further rules; refuse rather than trust a partial read.
+    if (!Array.isArray(rules) || rules.length >= 100 || !protectedLine(rules)) {
+      throw new Error(`${branch} is not protected as a maintenance line`);
+    }
   }
-  if (main.object.sha !== commit) {
-    const relation = read(`compare/${commit}...${main.object.sha}?per_page=1`);
+  const head = read(`git/ref/heads/${branch}`);
+  if (head?.ref !== `refs/heads/${branch}` || head.object?.type !== 'commit' || !commitHash.test(head.object.sha ?? '')) {
+    throw new Error(`Could not verify the canonical Kitchen ${branch} ref`);
+  }
+  if (head.object.sha !== commit) {
+    const relation = read(`compare/${commit}...${head.object.sha}?per_page=1`);
     if (relation?.status !== 'ahead' || relation.merge_base_commit?.sha !== commit) {
-      throw new Error('Kitchen source tag is not on main');
+      throw new Error(`Kitchen source tag is not on ${branch}`);
     }
   }
   return { id: release.id, commit, assets: release.assets, immutable: release.immutable === true };
+}
+
+// The commit of a published release's tag, accepted only from the dispatched branch: the check deploy applies.
+export function releaseSourceCommit(pkg, ver, request = gh, ref = process.env.GITHUB_REF) {
+  return exactRelease(pkg, ver, request, ref).commit;
 }
 
 function releaseAsset(release, name) {
@@ -126,9 +150,9 @@ export function checkedDeployRelease(pkg, ver, dir, expectedBinding) {
   return { manifest: checked, addresses, binding, pins };
 }
 
-export function assertRemoteRelease(pkg, ver, dir, request = gh) {
+export function assertRemoteRelease(pkg, ver, dir, request = gh, ref = process.env.GITHUB_REF) {
   const local = json(join(dir, metaFile));
-  const remote = exactRelease(pkg, ver, request);
+  const remote = exactRelease(pkg, ver, request, ref);
   if (local.id !== remote.id || local.commit !== remote.commit
       || Object.entries(local.assets).some(([name, pin]) => {
         const { id, digest } = requiredInput(remote, name);
@@ -139,8 +163,8 @@ export function assertRemoteRelease(pkg, ver, dir, request = gh) {
   return remote;
 }
 
-export function prepareDeployRelease(pkg, ver, dir, request = gh) {
-  const release = exactRelease(pkg, ver, request);
+export function prepareDeployRelease(pkg, ver, dir, request = gh, ref = process.env.GITHUB_REF) {
+  const release = exactRelease(pkg, ver, request, ref);
   mkdirSync(dir, { recursive: true });
   const manifestPin = requiredInput(release, 'manifest.json');
   const manifest = download(manifestPin.id, request);
@@ -156,7 +180,7 @@ export function prepareDeployRelease(pkg, ver, dir, request = gh) {
     assets[name] = pin;
   }
   writeFileSync(join(dir, metaFile), JSON.stringify({ id: release.id, commit: release.commit, assets }), { flag: 'wx' });
-  assertRemoteRelease(pkg, ver, dir, request);
+  assertRemoteRelease(pkg, ver, dir, request, ref);
   return checkedDeployRelease(pkg, ver, dir);
 }
 

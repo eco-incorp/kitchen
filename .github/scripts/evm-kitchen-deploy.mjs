@@ -216,7 +216,7 @@ async function waitForReceiptBlock(rpc, block) {
   throw new Error('Unable to read the confirmed deployment block');
 }
 
-function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
+export function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
   // Older CREATE2 releases remain inspectable through explorer verification, not installable here.
   requireCreate3Activation({ scheme: addresses.pot?.scheme, acknowledged: 'true' });
   eq(manifest.routerAddressing, 'content', 'Released Router addressing');

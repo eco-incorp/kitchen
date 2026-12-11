@@ -5,6 +5,8 @@ const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
+// Tests name their dispatch ref explicitly; the runner's own GITHUB_REF (a pull request or line branch) must not leak in.
+delete process.env.GITHUB_REF;
 
 const verifier = import("../.github/scripts/evm-verify-kitchen.mjs");
 test("explorer refuses unknown or absent compiler licenses", async () => {

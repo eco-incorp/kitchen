@@ -30,6 +30,45 @@ export function version(value) {
   }
   return value;
 }
+// A release is cut from main, or a Kitchen EVM patch from its maintenance line `releases/kitchen-evm/<major>.<minor>.x`.
+export function releaseSource(ref, pkg) {
+  if (ref === "refs/heads/main") return { branch: "main" };
+  const line = /^refs\/heads\/releases\/kitchen-evm\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/.exec(ref ?? "");
+  if (line && pkg === "kitchen-evm") return { branch: ref.slice("refs/heads/".length), line: line[1] };
+  throw new Error(`Release ${pkg} only from main${pkg === "kitchen-evm" ? " or releases/kitchen-evm/<major>.<minor>.x" : ""}`);
+}
+// The source of a dispatched job: its exact branch ref under Actions; otherwise (local runs, pull request refs) main.
+export function dispatchSource(ref, pkg) {
+  return releaseSource(ref?.startsWith("refs/heads/") ? ref : "refs/heads/main", pkg);
+}
+// A job dispatched on a maintenance line handles only releases of that line.
+export function requireSourceLine(source, ver) {
+  if (source.line && version(ver).split(".").slice(0, 2).join(".") !== source.line) {
+    throw new Error(`${ver} is not on the ${source.branch} line; dispatch from that release's own line`);
+  }
+}
+// A maintenance branch is trusted only while its rules forbid creating, deleting and force-pushing it and require a
+// pull request with at least one approval: otherwise a writer could point it at unreviewed code. Bypass lists are not
+// readable through the rules API, so an actor with an always-bypass can still create or push a line unreviewed.
+export function protectedLine(rules) {
+  if (!Array.isArray(rules)) throw new Error("Invalid branch rules");
+  const types = new Set(rules.map((rule) => rule?.type));
+  return ["creation", "deletion", "non_fast_forward"].every((type) => types.has(type))
+    && rules.some((rule) => rule?.type === "pull_request" && rule.parameters?.required_approving_review_count >= 1);
+}
+// Child output can hold signed URLs or other secrets; logs get only the exit status and an HTTP status code.
+export function childStatus(failure) {
+  const http = /\bHTTP (\d{3})\b/.exec(String(failure?.stderr ?? ""))?.[1];
+  return `exit ${failure?.status ?? "unknown"}${http ? `, HTTP ${http}` : ""}`;
+}
+// Downloads release assets without passing gh's output through: a failed signed-asset redirect prints its signed URL.
+export function ghDownload(args) {
+  try {
+    execFileSync("gh", ["release", "download", ...args], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+  } catch (error) {
+    throw new Error(`gh release download failed (${childStatus(error)})`);
+  }
+}
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);
   if (!allowed) throw new Error(`unknown package: ${pkg}`);
@@ -90,13 +129,10 @@ export function fetchRelease(pkg, ver, dir) {
   const files = FILES.get(pkg);
   if (!files) throw new Error(`unknown package: ${pkg}`);
   mkdirSync(dir, { recursive: true });
-  const download = ["release", "download", `${pkg}-v${ver}`, "--repo", KITCHEN_REPO, "--dir", dir];
-  execFileSync("gh", [...download,
-    ...["manifest.json", "addresses.json", ...files].flatMap((name) => ["--pattern", name])], { stdio: "inherit" });
+  const download = [`${pkg}-v${ver}`, "--repo", KITCHEN_REPO, "--dir", dir];
+  ghDownload([...download, ...["manifest.json", "addresses.json", ...files].flatMap((name) => ["--pattern", name])]);
   const manifest = json(join(dir, "manifest.json"));
-  if (pkg === "kitchen-evm" && manifest.potProfile) {
-    execFileSync("gh", [...download, "--pattern", "pot-profile.json"], { stdio: "inherit" });
-  }
+  if (pkg === "kitchen-evm" && manifest.potProfile) ghDownload([...download, "--pattern", "pot-profile.json"]);
   return validateRelease(dir, pkg, ver, files);
 }
 if (process.argv[1] && realpathSync(new URL(import.meta.url)) === realpathSync(process.argv[1])) {

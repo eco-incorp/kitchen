@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { createServer } = require("node:http");
@@ -23,93 +23,76 @@ function fixture(context) {
   return { root, write };
 }
 
+// A content-addressed release as the release workflow assembles it: Router and implementation addresses commit to
+// their creation bytecode, so only deploy's derivation from the release's own abis.json can reproduce them.
+function contentRelease(root, version = "1.5.0") {
+  const dir = join(root, "kitchen-release");
+  const commit = "a".repeat(40);
+  const constructor = ["address", "address", "bytes32", "bool", "address"].map((type) => ({ type }));
+  writeFileSync(join(dir, "abis.json"), JSON.stringify({ package: "kitchen-evm", version, commit, contracts: {
+    Router: { bytecode: "0x6001", abi: [] }, Kitchen: { bytecode: "0x6002", abi: [] },
+    Pot: { bytecode: "0x6003", abi: [{ type: "constructor", inputs: constructor }] },
+  } }));
+  writeFileSync(join(dir, "pot-profile.json"), readFileSync(join(ROOT, "evm/release-artifacts/pot-profile.json")));
+  execFileSync(process.execPath, [join(ROOT, ".github/scripts/kitchen-release-preflight.mjs"), "assemble", dir], {
+    env: { PATH: process.env.PATH, RELEASE_PACKAGE: "kitchen-evm", VERSION: version, COMMIT: commit }, stdio: "ignore",
+  });
+  return JSON.parse(readFileSync(join(dir, "addresses.json"), "utf8"));
+}
+
 test("EVM dry run derives the released Kitchen without accessing a signing key", async (context) => {
   const { resolveFeeAuthority } = await library;
   const { root } = fixture(context);
+  const addresses = contentRelease(root);
   const target = resolveFeeAuthority({
     family: "evm",
     root,
-    releaseVersion: "1.0.0",
+    releaseVersion: "1.5.0",
     apply: false,
-    addresses: {
-      commit: "a".repeat(40),
-      contracts: {
-        kitchen: { address: "0x19845b22989150E6B09dE55a661295Dd9188506b" },
-      },
-    },
+    addresses,
     env: {
       get EVM_DEPLOYER_PRIVATE_KEY() {
         throw new Error("dry run accessed signing key");
       },
     },
   });
-  assert.equal(target.kitchen, "0x19845b22989150E6B09dE55a661295Dd9188506b");
+  assert.equal(target.kitchen, addresses.contracts.kitchen.address.toLowerCase());
+  // The content-addressed implementation and Router, not a version-derived legacy pair.
+  assert.equal(addresses.contracts.router.addressing, "content");
+  assert.deepEqual(target.installed, {
+    implementation: addresses.contracts.kitchenImplementation.address.toLowerCase(),
+    router: addresses.contracts.router.address.toLowerCase(),
+  });
   assert.equal(target.account, undefined);
 });
 
-test("EVM fee apply binds the approved owner independently of CREATE3 and preserves derivation errors", async (context) => {
+test("EVM fee apply binds the approved owner and refuses addresses its release does not derive", async (context) => {
   const { resolveFeeAuthority } = await library;
-  const { root, write } = fixture(context);
+  const { root } = fixture(context);
   const secret = generatePrivateKey();
   const account = privateKeyToAccount(secret);
-  const addresses = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, ".github/scripts/evm-addresses.mjs"),
-        "--identity",
-        join(root, ".github/evm-deploy-identity.json"),
-        "--package",
-        "kitchen-evm",
-        "--version",
-        "1.0.0",
-        "--commit",
-        "a".repeat(40),
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    ),
-  );
+  const addresses = contentRelease(root);
   const options = {
     family: "evm",
     root,
     addresses,
-    releaseVersion: "1.0.0",
+    releaseVersion: "1.5.0",
     apply: true,
     env: { EVM_DEPLOYER_PRIVATE_KEY: secret, APPROVED_EVM_FEE_OWNER: account.address, KITCHEN_AUTHENTICATED_RELEASE: "true" },
   };
   assert.equal(resolveFeeAuthority(options).authority, account.address);
+  assert.throws(() => resolveFeeAuthority({ ...options, env: {} }), /32-byte hex key/);
   assert.throws(
-    () => resolveFeeAuthority({ ...options, env: {} }),
-    /32-byte hex key/,
-  );
-  assert.throws(
-    () =>
-      resolveFeeAuthority({
-        ...options,
-        env: { ...options.env, EVM_DEPLOYER_PRIVATE_KEY: generatePrivateKey() },
-      }),
+    () => resolveFeeAuthority({ ...options, env: { ...options.env, EVM_DEPLOYER_PRIVATE_KEY: generatePrivateKey() } }),
     /differs from the approved Kitchen owner/,
   );
   assert.throws(() => resolveFeeAuthority({ ...options, env: { ...options.env, APPROVED_EVM_FEE_OWNER: "" } }),
     /owner from fee preflight/);
-  assert.throws(
-    () => resolveFeeAuthority({ ...options, releaseVersion: "1.0.0-rc.1" }),
-    /pre-release version has no encoding in 3 bytes/,
-  );
-  const wrongAddress = structuredClone(addresses);
-  wrongAddress.contracts.kitchen.address = identity.deployer;
-  assert.throws(
-    () => resolveFeeAuthority({ ...options, addresses: wrongAddress }),
-    /Kitchen address differs/,
-  );
-  write(".github/evm-deploy-identity.json", {
-    ...identity,
-    deployer: "bad-address",
-  });
-  assert.throws(
-    () => resolveFeeAuthority(options),
-    /deployer in the identity file is not an address/,
-  );
+  for (const key of ["kitchen", "kitchenImplementation", "router"]) {
+    const wrong = structuredClone(addresses);
+    wrong.contracts[key].address = identity.deployer;
+    assert.throws(() => resolveFeeAuthority({ ...options, addresses: wrong }), /release address/, key);
+  }
 });
 
 test("SVM rejects IDL mismatch and malformed or invalid signing keys before network access", async (context) => {
@@ -309,30 +292,7 @@ test("receipt reads retry a transient 503, while the wallet submits only once", 
 // `chain.native ?? "SOL"` prices the fee in SOL and the run reaches the chain instead of refusing.
 test("CLI refuses to price a fee on a chain with no native token", (context) => {
   const { root, write } = fixture(context);
-  const commit = "a".repeat(40);
-  const addresses = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, ".github/scripts/evm-addresses.mjs"),
-        "--identity",
-        join(root, ".github/evm-deploy-identity.json"),
-        "--package",
-        "kitchen-evm",
-        "--version",
-        "1.0.0",
-        "--commit",
-        commit,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  write("kitchen-release/addresses.json", addresses);
-  write("kitchen-release/manifest.json", {
-    package: "kitchen-evm",
-    version: "1.0.0",
-    commit,
-  });
+  contentRelease(root, "1.0.0");
   write(".github/chains.json", {
     evm: { "tempo-mainnet": { id: 4217, alchemy: "tempo-mainnet", native: null } },
     svm: {},

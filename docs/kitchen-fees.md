@@ -1,6 +1,6 @@
 # Kitchen fee updates
 
-Run **Kitchen fee update** from the default branch. By default it quotes and
+Run **Kitchen fee update** from the default branch, or for an EVM chain running a Kitchen EVM maintenance release, from that release's `releases/kitchen-evm/<major>.<minor>.x` line. The EVM update checks that the Kitchen proxy's live implementation and Router are the selected release's before preflight and again before signing. By default it quotes and
 simulates a fee change without applying it.
 Select an EVM network or Solana cluster from [chains.json](../.github/chains.json).
 On `tempo-*`, which has no gas token, the only accepted fee is `0`; see

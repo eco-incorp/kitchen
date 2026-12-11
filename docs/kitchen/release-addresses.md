@@ -31,7 +31,8 @@ Shared Pots keep the fixed-Router compatibility anchor.
 ## Kitchen explorer verification
 
 Run **Verify EVM Kitchen** from `eco-incorp/kitchen` on `main`, which must be the
-default branch. It checks a named Kitchen release and its smoke-tested deployment record.
+default branch, or for a maintenance release on its own `releases/kitchen-evm/<major>.<minor>.x` line; either refuses a
+release whose tag is not on the dispatched branch. It checks a named Kitchen release and its smoke-tested deployment record.
 Supply the release version, the chain key from `.github/chains.json`, and the representative Pot
 address. The preflight binds the named tag to the release manifest commit and checks the
 deployment record against the release addresses. It checks Router, Kitchen implementation,

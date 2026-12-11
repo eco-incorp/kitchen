@@ -207,6 +207,20 @@ test("explorer CLI preflight performs GETs and leaves legacy verification submis
 const assert = require("node:assert/strict");
 const { copyFileSync } = require("node:fs");
 const args = process.argv.slice(2);
+// Preparing first binds the release tag to the dispatched branch (main here) through the API.
+if (args[0] === "api") {
+  const endpoint = args.at(-1).replace("repos/eco-incorp/kitchen/", "");
+  const commit = { type: "commit", sha: ${JSON.stringify(commit)} };
+  const replies = {
+    "releases/tags/kitchen-evm-v${version}": { id: 1, tag_name: "kitchen-evm-v${version}", draft: false, prerelease: false,
+      published_at: "2026-01-01T00:00:00Z", assets: [] },
+    "git/ref/tags/kitchen-evm-v${version}": { ref: "refs/tags/kitchen-evm-v${version}", object: commit },
+    "git/ref/heads/main": { ref: "refs/heads/main", object: commit },
+  };
+  if (!(endpoint in replies)) process.exit(1);
+  process.stdout.write(JSON.stringify(replies[endpoint]));
+  process.exit(0);
+}
 assert.deepEqual(args.slice(0, 7), [
   "release", "download", "kitchen-evm-v${version}", "--repo", "eco-incorp/kitchen", "--dir", "release-fixture",
 ]);
@@ -350,4 +364,14 @@ test("fee preflight job only prepares metadata and runs unsigned simulation", ()
     ALCHEMY_API_KEY: "${{ secrets.ALCHEMY_API_KEY }}",
     SOLANA_UPGRADE_AUTHORITY: "${{ inputs.solana_upgrade_authority }}",
   });
+});
+
+test("a fee update on a Kitchen EVM line handles only that line's releases, and Solana fees stay on main", (t) => {
+  const { write, run } = fixture(t);
+  write(".github/chains.json", JSON.parse(readFileSync(join(root, ".github/chains.json"), "utf8")));
+  const fee = (chainName, ref) => run("update-kitchen-fee", ["--prepare"], {
+    CHAIN: chainName, KITCHEN_VERSION: "1.2.3", FEE_USD: "0", DRY_RUN: "true", GITHUB_REF: ref,
+  });
+  assert.match(fee("base-mainnet", "refs/heads/releases/kitchen-evm/1.3.x").stderr, /1\.2\.3 is not on the releases\/kitchen-evm\/1\.3\.x line/);
+  assert.match(fee("solana-mainnet", "refs/heads/releases/kitchen-evm/1.2.x").stderr, /Release kitchen-svm only from main/);
 });

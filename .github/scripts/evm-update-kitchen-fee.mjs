@@ -15,13 +15,17 @@ const ABI = parseAbi([
   "function owner() view returns (address)",
   "function executionFee() view returns (uint256)",
   "function setExecutionFee(uint256 fee)",
+  "function router() view returns (address)",
 ]);
+// ERC-1967 implementation slot of the Kitchen proxy.
+const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
 export async function updateEvmFee({
   client,
   wallet,
   chain,
   kitchen,
+  installed,
   authority,
   quote,
   apply = false,
@@ -33,6 +37,19 @@ export async function updateEvmFee({
   if (!code || code === "0x")
     throw new Error("Kitchen is not deployed on this chain");
   const contract = { address: kitchen, abi: ABI };
+  // The proxy address is the same for every release; only its live implementation and Router say which one is installed.
+  if (!isAddress(installed?.implementation ?? "") || !isAddress(installed?.router ?? ""))
+    throw new Error("missing the selected release's Kitchen implementation and Router");
+  const requireInstalled = async () => {
+    const word = await client.getStorageAt({ address: kitchen, slot: IMPLEMENTATION_SLOT });
+    if (!/^0x0{24}[0-9a-fA-F]{40}$/.test(word ?? ""))
+      throw new Error("invalid Kitchen implementation slot");
+    const router = await client.readContract({ ...contract, functionName: "router" });
+    if (!isAddressEqual(`0x${word.slice(26)}`, installed.implementation) || !isAddress(router) ||
+        !isAddressEqual(router, installed.router))
+      throw new Error("the installed Kitchen implementation or Router is not the selected release");
+  };
+  await requireInstalled();
   const readOwner = () => client.readContract({ ...contract, functionName: "owner" });
   const owner = await readOwner();
   if (!isAddress(owner) || isAddressEqual(owner, zeroAddress))
@@ -107,6 +124,7 @@ export async function updateEvmFee({
       gas: gas.toString(),
       requiredBalance: requiredBalance.toString(),
     };
+  await requireInstalled();
   if (!isAddressEqual(await readOwner(), authority) ||
       await client.readContract({ ...contract, functionName: "executionFee" }) !== previous)
     throw new Error("Kitchen owner or fee changed before fee signing");

@@ -10,6 +10,8 @@ const libraries = Promise.all([
 ]);
 const authority = "0x6Ab56944462222A2405ffb87d01A29e37890abC3";
 const kitchen = "0x19845b22989150E6B09dE55a661295Dd9188506b";
+const implementation = "0x00000000000000000000000000000000000000b1";
+const router = "0x00000000000000000000000000000000000000c2";
 const quote = () => ({ fee: "123", quotedAt: new Date().toISOString() });
 
 test("USD conversion rounds up exactly, respects native precision and rejects invalid amounts", async () => {
@@ -144,8 +146,12 @@ async function evm() {
   const client = {
     getChainId: async () => 1,
     getCode: async () => "0x1234",
+    getStorageAt: async ({ slot }) => {
+      assert.equal(slot, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
+      return `0x${"0".repeat(24)}${implementation.slice(2)}`;
+    },
     readContract: async ({ functionName }) =>
-      functionName === "owner" ? authority : fee,
+      functionName === "owner" ? authority : functionName === "router" ? router : fee,
     simulateContract: async (request) => {
       simulations.push(request);
       return { request };
@@ -188,6 +194,7 @@ async function evm() {
         wallet,
         chain: { id: 1 },
         kitchen,
+        installed: { implementation, router },
         authority,
         quote: quote(),
         record: (result) => records.push(result),
@@ -581,4 +588,29 @@ test("Solana fee sends nothing when finality never catches up or authority or fe
     assert.equal(reads, change === "lag" ? 6 : 2);
     assert.equal(state.writes, 0);
   }
+});
+
+test("EVM fee refuses the same proxy behind another release's implementation or Router, before and after simulation", async () => {
+  const other = "0x00000000000000000000000000000000000000aa";
+  for (const change of [
+    { getStorageAt: async () => `0x${"0".repeat(24)}${other.slice(2)}` },
+    { getStorageAt: async () => `0x${"f".repeat(64)}` },
+  ]) {
+    const state = await evm();
+    Object.assign(state.client, change);
+    await assert.rejects(state.run({ apply: true }), /implementation/);
+    assert.equal(state.writes.length, 0);
+  }
+  const routed = await evm();
+  const read = routed.client.readContract;
+  routed.client.readContract = async args => args.functionName === "router" ? other : read(args);
+  await assert.rejects(routed.run({ apply: true }), /implementation or Router is not the selected release/);
+  // An upgrade between simulation and signing is caught by the recheck.
+  const upgraded = await evm();
+  let slotReads = 0;
+  const slot = upgraded.client.getStorageAt;
+  upgraded.client.getStorageAt = async args => ++slotReads === 2 ? `0x${"0".repeat(24)}${other.slice(2)}` : slot(args);
+  await assert.rejects(upgraded.run({ apply: true }), /implementation or Router is not the selected release/);
+  assert.equal(upgraded.writes.length, 0);
+  await assert.rejects((await evm()).run({ installed: undefined }), /missing the selected release/);
 });
