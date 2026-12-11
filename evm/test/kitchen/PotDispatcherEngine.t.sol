@@ -15,10 +15,7 @@ import "forge-std/Test.sol";
 /// @notice Compiled handler programs read the caller, value and calldata through the Dispatcher.
 ///         One checks its caller; another writes only outside a STATICCALL.
 /// @dev The engine's gate is bound to {EngineFixture.KITCHEN}, so the Kitchen proxy is deployed
-///      there, over this tree's {Kitchen}.
-///
-///      SKIPPED until the fixture is rebuilt from the next engine: {EngineFixture.ENGINE_CREATION}
-///      authenticates the previous Pot profile, and this tree's Pot runtime and immutables differ.
+///      there, over this tree's {Kitchen}. The fixture is a local engine, not a deployed one.
 contract PotDispatcherEngineTest is Test {
     uint256 internal constant FEE = 0.01 ether;
     bytes4 internal constant CALLER = bytes4(keccak256("caller()"));
