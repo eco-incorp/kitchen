@@ -56,6 +56,7 @@ contract KitchenCookCheck {
             _cook(privatePot, engine, program, fee),
             _cook(sharedPot, engine, program, fee)
         );
+        require(!checkHandler || dispatcher != address(0), "handler check needs a Dispatcher");
         if (checkHandler) {
             _checkHandler(kitchen, privatePot, engine, fee);
         }

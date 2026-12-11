@@ -23,12 +23,12 @@ The Pot's owner, or the Pot itself, moves the venue with `Pot.setRouter(address)
 an address with no code (`RouterHasNoCode`) and emits `RouterSet(router)`, as the Pot does at mint.
 The Dispatcher stays: it is code. A Kitchen Router change alone moves no Pot. Fixed and Shared Pots
 refuse `setRouter` (`RouterFixed`). The venue runs as the Pot, with its storage and funds. It must
-decline unknown selectors exactly, as the Kitchen's Router does: a venue that does not shadows every
-handler and makes `addHandler` refuse (`RouterSelector`), and a venue that answers every call
-answers handler selectors too.
+decline unknown selectors exactly, as the Kitchen's Router does. Shadowing is per selector: for each
+selector the venue does not decline exactly, it shadows that selector's handler and `addHandler`
+refuses it (`RouterSelector`); a venue that answers every call shadows every handler.
 
-A Pot with no venue Router fails closed: the Dispatcher's fallback and `addHandler` revert
-`VenueRouterUnset`, and nothing adopts a venue on first call. That is what a Pot of an earlier
+A Pot with no venue Router fails closed: the Dispatcher's fallback, and `addHandler` registering or
+replacing a handler, revert `VenueRouterUnset`, and nothing adopts a venue on first call. That is what a Pot of an earlier
 generation meets if its owner names this Dispatcher with its own `setRouter`.
 
 The Dispatcher's ABI ships in `abis.json`. Its functions are called on the Pot.
