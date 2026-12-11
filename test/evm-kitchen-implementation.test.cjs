@@ -190,6 +190,49 @@ test('artifact bytes and exact source tag are independently pinned across jobs',
   assert.throws(() => checkedDeployRelease(release.package, release.version, dir), /GitHub Release asset bytes differ: manifest.json/);
 });
 
+test('main deploys a maintenance patch only from its own protected line branch', async (t) => {
+  const { prepareDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const { dir, release, branchEndpoint, replies, request } = releaseFixture(t);
+  const branch = 'releases/kitchen-evm/1.2.x', tip = 'c'.repeat(40);
+  const rules = `rules/branches/${branch}`, head = `git/ref/heads/${branch}`, line = `compare/${release.commit}...${tip}?per_page=1`;
+  replies[branchEndpoint] = { status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } };
+  replies[rules] = [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'pull_request' }];
+  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
+  replies[line] = { status: 'ahead', merge_base_commit: { sha: release.commit } };
+  assert.equal(prepareDeployRelease(release.package, release.version, join(dir, 'line'), request).pins.version, release.version);
+  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: release.commit } };
+  prepareDeployRelease(release.package, release.version, join(dir, 'tip'), request);
+  replies[head] = { ref: `refs/heads/${branch}`, object: { type: 'commit', sha: tip } };
+  for (const [endpoint, value] of [
+    [rules, [{ type: 'deletion' }, { type: 'pull_request' }]],
+    [rules, {}],
+    [head, { ref: 'refs/heads/releases/kitchen-evm/1.3.x', object: { type: 'commit', sha: tip } }],
+    [line, { status: 'diverged', merge_base_commit: { sha: release.commit } }],
+    [line, { status: 'ahead', merge_base_commit: { sha: tip } }],
+  ]) {
+    const reply = replies[endpoint];
+    replies[endpoint] = value;
+    assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'rejected'), request),
+      /source tag is not on main or its protected maintenance branch/);
+    replies[endpoint] = reply;
+  }
+  delete replies[rules];
+  assert.throws(() => prepareDeployRelease(release.package, release.version, join(dir, 'missing'), request),
+    /source tag is not on main or its protected maintenance branch/);
+});
+
+test('a release line without a Dispatcher plans and records only Router, implementation, Kitchen and Pot', async () => {
+  const { deploymentRecord, stackPlan } = await deploy;
+  const target = { router: `0x${'1'.repeat(40)}`, implementation: `0x${'2'.repeat(40)}`, kitchen: `0x${'3'.repeat(40)}`,
+    verificationPot: `0x${'4'.repeat(40)}` };
+  const current = { owner: `0x${'5'.repeat(40)}`, implementation: target.implementation, router: target.router, fee: 0n };
+  assert.deepEqual(stackPlan({ current: null, installed: {}, target }), ['router', 'implementation', 'kitchen', 'setRouter', 'pot']);
+  assert.deepEqual(stackPlan({ current, installed: { router: true, implementation: true, kitchen: true, pot: true }, target }), []);
+  const record = deploymentRecord('base-mainnet', 8453, { version: '1.5.1', abis: { sha256: 'a'.repeat(64) } }, target);
+  assert.deepEqual(Object.keys(record).filter(key => /^0x/.test(record[key])).sort(),
+    ['implementation', 'kitchen', 'router', 'verificationPot']);
+});
+
 test('a downloaded deployment record is pinned with the release inputs and every later remote check covers it', async (t) => {
   const { assertRemoteRelease, checkedDeployRelease, downloadDeploymentRecord, pinnedRecord, prepareDeployRelease } =
     await import('../.github/scripts/kitchen-deploy-release.mjs');

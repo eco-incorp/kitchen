@@ -30,6 +30,13 @@ export function version(value) {
   }
   return value;
 }
+// A release is cut from main, or a patch is cut from its package's maintenance line `releases/<package>/<major>.<minor>.x`.
+export function releaseSource(ref, pkg) {
+  if (ref === "refs/heads/main") return { branch: "main" };
+  const line = /^refs\/heads\/releases\/([a-z-]+)\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/.exec(ref ?? "");
+  if (line && FILES.has(pkg) && line[1] === pkg) return { branch: ref.slice("refs/heads/".length), line: line[2] };
+  throw new Error(`Release ${pkg} only from main or releases/${pkg}/<major>.<minor>.x`);
+}
 export function validateRelease(dir, pkg, ver, files) {
   const allowed = FILES.get(pkg);
   if (!allowed) throw new Error(`unknown package: ${pkg}`);

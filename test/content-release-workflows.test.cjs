@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { load } = require('js-yaml');
 
@@ -29,10 +30,24 @@ for (const target of ['evm', 'svm']) {
     assert.match(publish.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(publish.if, /inputs\.publish && !inputs\.plan_only/);
     assert.match(publish.if, /github\.ref == 'refs\/heads\/main'/);
+    // Only EVM publishes from a maintenance branch; the scripts recheck the exact `<major>.<minor>.x` shape.
+    assert.equal(publish.if.includes("startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')"), target === 'evm');
+    assert.doesNotMatch(publish.if, /releases\/kitchen-svm/);
     assert.match(publish.if, /github\.event\.repository\.default_branch == 'main'/);
     assert.match(publish.if, /needs\.preflight\.outputs\.version != ''/);
     const approval = publish.steps.find(step => step.run?.includes('kitchen-write-approval.mjs'));
-    assert.equal(approval.run, 'node .github/scripts/kitchen-write-approval.mjs release-deploy');
+    assert.equal(approval.run, `node .github/scripts/kitchen-write-approval.mjs ${target === 'evm' ? '--release ' : ''}release-deploy`);
+    const gate = publish.steps[0];
+    assert.deepEqual(workflow.jobs.preflight.steps[0], gate);
+    const accepts = ref => spawnSync('bash', ['-eo', 'pipefail', '-c', gate.run], {
+      env: { PATH: process.env.PATH, GITHUB_REF: ref, DEFAULT_BRANCH: 'main' },
+    }).status === 0;
+    assert.ok(accepts('refs/heads/main'));
+    assert.equal(accepts('refs/heads/releases/kitchen-evm/1.5.x'), target === 'evm');
+    for (const ref of ['refs/heads/topic', 'refs/heads/releases/kitchen-evm/1.5', 'refs/heads/releases/kitchen-evm/01.5.x',
+      'refs/heads/releases/kitchen-evm/1.5.x/extra', 'refs/heads/releases/kitchen-svm/1.1.x', 'refs/tags/kitchen-evm-v1.5.0']) {
+      assert.ok(!accepts(ref), ref);
+    }
     assert.equal(approval.env.GH_TOKEN, '${{ github.token }}');
     assert.doesNotMatch(JSON.stringify(publish.steps.slice(0, -1)), /secrets\./);
     const finalStep = publish.steps.at(-1);
