@@ -47,7 +47,7 @@ for (const [file, jobName, input, chainWriter] of workflows) {
     assert.match(writer.if, /github\.repository == 'eco-incorp\/kitchen'/);
     assert.match(writer.if, /github\.ref == 'refs\/heads\/main'/);
     // Only Kitchen EVM release, deploy and verification writers also run on a maintenance line.
-    const evmLine = /-kitchen-evm$/.test(file);
+    const evmLine = /-kitchen-evm$/.test(file) || file === 'update-kitchen-fee';
     assert.equal(writer.if.includes("startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')"), evmLine);
     assert.doesNotMatch(writer.if, /releases\/kitchen-svm/);
     if (evmLine && writer.if.includes('github.workflow_ref')) assert.match(writer.if, /github\.workflow_ref == format\('eco-incorp\/kitchen\/\.github\/workflows\/[\w-]+\.yml@\{0\}', github\.ref\)/);

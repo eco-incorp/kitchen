@@ -1,9 +1,12 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
+// Tests name their dispatch ref explicitly; the runner's own GITHUB_REF (a pull request or line branch) must not leak in.
+delete process.env.GITHUB_REF;
 
 const deploy = import('../.github/scripts/evm-kitchen-deploy.mjs');
 const addr = (i) => `0x${String(i).padStart(40, '0')}`;
@@ -318,4 +321,52 @@ test('a failed GitHub read reports the gh exit status and HTTP status, never its
   assert.throws(() => prepareDeployRelease('kitchen-evm', '1.2.3', join(bin, 'out')),
     error => /Could not read the canonical Kitchen release via GitHub \(gh exit 4, HTTP 404\)$/.test(error.message)
       && !/Signature|objects\.example/.test(error.message));
+});
+
+test('a release line without a Dispatcher plans and records only Router, implementation, Kitchen and Pot', async () => {
+  const { deploymentRecord, stackPlan } = await deploy;
+  const target = { router: `0x${'1'.repeat(40)}`, implementation: `0x${'2'.repeat(40)}`, kitchen: `0x${'3'.repeat(40)}`,
+    verificationPot: `0x${'4'.repeat(40)}` };
+  const current = { owner: `0x${'5'.repeat(40)}`, implementation: target.implementation, router: target.router, fee: 0n };
+  assert.deepEqual(stackPlan({ current: null, installed: {}, target }), ['router', 'implementation', 'kitchen', 'setRouter', 'pot']);
+  assert.deepEqual(stackPlan({ current, installed: { router: true, implementation: true, kitchen: true, pot: true }, target }), []);
+  const record = deploymentRecord('base-mainnet', 8453, { version: '1.5.1', abis: { sha256: 'a'.repeat(64) } }, target);
+  assert.deepEqual(Object.keys(record).filter(key => /^0x/.test(record[key])).sort(),
+    ['implementation', 'kitchen', 'router', 'verificationPot']);
+});
+
+test('verification binds the release to the dispatched branch exactly as deploy does', async (t) => {
+  const { releaseSourceCommit } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const { release, branchEndpoint, replies, request } = releaseFixture(t);
+  const line = 'refs/heads/releases/kitchen-evm/1.2.x';
+  assert.equal(releaseSourceCommit(release.package, release.version, request, 'refs/heads/main'), release.commit);
+  assert.throws(() => releaseSourceCommit(release.package, release.version, request, 'refs/heads/releases/kitchen-evm/1.3.x'),
+    /1\.2\.3 is not on the releases\/kitchen-evm\/1\.3\.x line/);
+  replies[branchEndpoint] = { status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } };
+  assert.throws(() => releaseSourceCommit(release.package, release.version, request, 'refs/heads/main'), /source tag is not on main$/);
+
+  // The verify CLI reads the release through gh before any download: main refuses a line's tag, a line refuses another line's.
+  const bin = mkdtempSync(join(tmpdir(), 'kitchen-verify-gh-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const repliesFile = join(bin, 'replies.json');
+  writeFileSync(repliesFile, JSON.stringify(replies));
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}
+const replies = require(${JSON.stringify(repliesFile)});
+const endpoint = process.argv.at(-1).replace('repos/eco-incorp/kitchen/', '');
+if (process.argv[2] !== 'api' || !(endpoint in replies)) { console.error('HTTP 404: fixture'); process.exit(1); }
+process.stdout.write(JSON.stringify(replies[endpoint]));
+`, { mode: 0o755 });
+  const verify = ref => spawnSync(process.execPath, [require.resolve('../.github/scripts/evm-verify-kitchen.mjs'), '--prepare-release',
+    '--version', release.version, '--chain', 'base-mainnet', '--dir', join(bin, 'out'), '--pot', `0x${'4'.repeat(40)}`], {
+    encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: 'fixture-token', GITHUB_REF: ref },
+  });
+  assert.match(verify('refs/heads/main').stderr, /Kitchen source tag is not on main/);
+  assert.match(verify('refs/heads/releases/kitchen-evm/1.3.x').stderr, /1\.2\.3 is not on the releases\/kitchen-evm\/1\.3\.x line/);
+  assert.match(verify(line).stderr, /Could not read the branch rules of releases\/kitchen-evm\/1\.2\.x/);
+  // Offline modes refuse another line's release before reading anything.
+  const offline = spawnSync(process.execPath, [require.resolve('../.github/scripts/evm-verify-kitchen.mjs'), '--preflight',
+    '--version', release.version, '--chain', 'base-mainnet', '--dir', join(bin, 'out'), '--root', bin, '--pot', `0x${'4'.repeat(40)}`], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.3.x' },
+  });
+  assert.match(offline.stderr, /1\.2\.3 is not on the releases\/kitchen-evm\/1\.3\.x line/);
 });

@@ -189,7 +189,7 @@ function api(token, request) {
 }
 
 // Reads the run and the named artifact back from GitHub and returns the receipt and its provenance
-// only when the run is an approved, successful, first-attempt main dispatch of a deploy workflow and
+// only when the run is an approved, successful, first-attempt dispatch of a deploy workflow on `branch` and
 // the downloaded bytes match the digest GitHub recorded for the artifact.
 export async function fetchVerifiedReceipt({ runId, name, branch = 'main', token = process.env.GH_TOKEN, request = fetch }) {
   if (!positive(runId)) fail('run ID');
@@ -240,7 +240,12 @@ export async function recordReceipt({ dir = RECEIPT_DIR, ...options }) {
   if (existsSync(receiptPath) && !readFileSync(receiptPath).equals(bytes)) fail(`${name} is already recorded with different bytes`);
   if (!existsSync(receiptPath)) writeFileSync(receiptPath, bytes, { flag: 'wx' });
   if (existsSync(provenancePath)) {
-    return { name, recorded: false, runId: parseProvenance(readFileSync(provenancePath), bytes, name).runId };
+    const recorded = parseProvenance(readFileSync(provenancePath), bytes, name);
+    // A line cut from main inherits main's receipts; the same pair recorded here from another branch is not this branch's.
+    if (recorded.ref !== JSON.parse(provenance).ref) {
+      fail(`${name} is already recorded from ${recorded.ref}; it cannot be recorded again from ${JSON.parse(provenance).ref}`);
+    }
+    return { name, recorded: false, runId: recorded.runId };
   }
   writeFileSync(provenancePath, provenance, { flag: 'wx' });
   return { name, recorded: true, runId: options.runId };
@@ -356,6 +361,9 @@ export function checkTracked({ dir = RECEIPT_DIR, base, git = args => execFileSy
   return { count: receipts.length, added };
 }
 
+// The trusted workflow's event: exact base and head commits, and the base branch a receipt must belong to.
+export const checkPrOptions = env => ({ baseSha: env.BASE_SHA, headSha: env.HEAD_SHA, branch: env.BASE_REF });
+
 async function main(argv) {
   const option = name => { const index = argv.indexOf(`--${name}`); return index === -1 ? undefined : argv[index + 1]; };
   const [command] = argv;
@@ -372,7 +380,7 @@ async function main(argv) {
       fail('the base branch cannot verify receipts yet, so no receipt can be added');
     }
   } else if (command === 'check-pr') {
-    const verified = await checkCommitRange({ baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA, branch: process.env.BASE_REF });
+    const verified = await checkCommitRange(checkPrOptions(process.env));
     console.log(verified.length ? `Verified ${verified.length} added installed-pair receipts against their runs` : 'No receipt pair added; nothing to verify');
   } else fail('expected record --run <id> --name <file> [--branch <branch>], verify --name <file> [--branch <branch>], check [--base <commit>], or check-pr');
 }

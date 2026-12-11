@@ -83,3 +83,10 @@ test('auto-created environment, unavailable API, and unrelated or stale approval
     await assert.rejects(fixture(options), /Kitchen write approval/);
   }
 });
+
+test('the approval CLI opts into maintenance lines only with a leading --evm-line', async () => {
+  const { approvalArguments } = await helper;
+  assert.deepEqual(approvalArguments(['release-deploy']), { environment: 'release-deploy', evmLine: false });
+  assert.deepEqual(approvalArguments(['--evm-line', 'release-deploy']), { environment: 'release-deploy', evmLine: true });
+  assert.deepEqual(approvalArguments(['release-deploy', '--evm-line']), { environment: 'release-deploy', evmLine: false });
+});

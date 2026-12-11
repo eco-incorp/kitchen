@@ -11,7 +11,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { json, KITCHEN_REPO, validateRelease, version } from "./release-artifacts.mjs";
+import { dispatchSource, ghDownload, json, KITCHEN_REPO, requireSourceLine, validateRelease, version } from "./release-artifacts.mjs";
 import { rpcUrl } from "./chain-rpc.mjs";
 import { feeQuote, nativeFee } from "./kitchen-fee-quote.mjs";
 import { updateEvmFee } from "./evm-update-kitchen-fee.mjs";
@@ -57,6 +57,8 @@ async function main() {
   const decimals = family === "evm" ? 18 : 9;
   nativeFee(usd, "1", decimals);
   const packageName = `kitchen-${family}`;
+  // Only Kitchen EVM runs on a maintenance line, and there only for that line's releases.
+  requireSourceLine(dispatchSource(process.env.GITHUB_REF, packageName), releaseVersion);
   const files = family === "svm" ? ["kitchen-idl.json"] : [];
   const authenticated = process.env.KITCHEN_AUTHENTICATED_RELEASE === "true" ||
     (family === "svm" && dryRun === "false");
@@ -66,31 +68,9 @@ async function main() {
       return;
     }
     mkdirSync("kitchen-release", { recursive: true });
-    execFileSync(
-      "gh",
-      [
-        "release",
-        "download",
-        `${packageName}-v${releaseVersion}`,
-        "--repo",
-        KITCHEN_REPO,
-        "--dir",
-        "kitchen-release",
-        ...["manifest.json", "addresses.json", ...files].flatMap((file) => [
-          "--pattern",
-          file,
-        ]),
-      ],
-      { stdio: "inherit" },
-    );
-    if (json("kitchen-release/manifest.json").potProfile) {
-      execFileSync(
-        "gh",
-        ["release", "download", `${packageName}-v${releaseVersion}`, "--repo",
-          KITCHEN_REPO, "--dir", "kitchen-release", "--pattern", "pot-profile.json"],
-        { stdio: "inherit" },
-      );
-    }
+    const download = [`${packageName}-v${releaseVersion}`, "--repo", KITCHEN_REPO, "--dir", "kitchen-release"];
+    ghDownload([...download, ...["manifest.json", "addresses.json", ...files].flatMap((file) => ["--pattern", file])]);
+    if (json("kitchen-release/manifest.json").potProfile) ghDownload([...download, "--pattern", "pot-profile.json"]);
     validateRelease("kitchen-release", packageName, releaseVersion, files);
 
     return;

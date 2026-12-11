@@ -87,6 +87,11 @@ function exactRelease(pkg, ver, request, ref) {
   return { id: release.id, commit, assets: release.assets, immutable: release.immutable === true };
 }
 
+// The commit of a published release's tag, accepted only from the dispatched branch: the check deploy applies.
+export function releaseSourceCommit(pkg, ver, request = gh, ref = process.env.GITHUB_REF) {
+  return exactRelease(pkg, ver, request, ref).commit;
+}
+
 function releaseAsset(release, name) {
   const assets = release.assets.filter(asset => asset.name === name);
   if (assets.length > 1 || (assets.length === 1 && (!goodId(assets[0].id) || assets[0].state !== 'uploaded'))) {

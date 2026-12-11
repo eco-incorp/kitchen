@@ -52,9 +52,15 @@ export async function requireWriteApproval(environment, env = process.env, reque
   }
 }
 
+// `[--evm-line] <environment>`: the flag opts a Kitchen EVM release, deploy or verification writer into maintenance lines.
+export function approvalArguments(argv) {
+  const evmLine = argv[0] === '--evm-line';
+  return { environment: argv[evmLine ? 1 : 0], evmLine };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const evmLine = process.argv[2] === '--evm-line';
-  await requireWriteApproval(process.argv[evmLine ? 3 : 2], process.env, fetch, { evmLine }).catch(error => {
+  const { environment, evmLine } = approvalArguments(process.argv.slice(2));
+  await requireWriteApproval(environment, process.env, fetch, { evmLine }).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });
