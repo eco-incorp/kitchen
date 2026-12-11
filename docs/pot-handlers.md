@@ -1,21 +1,23 @@
 # Pot handlers
 
-A dynamic Private Pot can answer calls it was never written for. Its owner installs the
-[Dispatcher](../evm/src/Dispatcher.sol) as the Pot's Router and registers a sauce program per
-selector. Examples are a messenger's `handle(uint32,bytes32,bytes)` delivery, an owner-signed
+A dynamic Private Pot can answer calls it was never written for. It runs the
+[Dispatcher](../evm/src/Dispatcher.sol), and its owner registers a sauce program per selector. Examples are a messenger's `handle(uint32,bytes32,bytes)` delivery, an owner-signed
 program a relayer submits, or a token's receive hook.
 
-Fixed Private and Shared Pots are unchanged. Their Router is fixed at mint, so they never run a
-Dispatcher and hold no handlers.
+Fixed Private and Shared Pots are unchanged. Their Router is fixed at mint and is never a
+Dispatcher. A Dispatcher runs whatever handler record its Pot's storage holds; registration is
+limited to the owner of a dynamic Private Pot, so the guarantee that other Pots hold no handlers
+rests on a Kitchen Router that is never a Dispatcher. No release workflow sets one.
 
-## Installing
+## Deployment
 
-Deploy a `Dispatcher` naming the chain's Router (`new Dispatcher(router)`). The constructor rejects
-a Router with no code (`RouterHasNoCode`) or without the expected fallback (`RouterMissingDecline`).
-If the fallback exhausts the probe's gas, deployment can fail without a revert reason.
-Then have the Pot owner call `pot.setRouter(dispatcher)`. The Kitchen's default Router does not change, so this is
-opt-in, Pot by Pot. To leave, the owner calls `setRouter` with the Router again. The handlers stay in
-the Pot's storage, unrun, until it returns.
+This change adds the Dispatcher contract and its release and deploy tooling. A `Dispatcher` names
+the chain's Router (`new Dispatcher(router)`). The constructor rejects a Router with no code
+(`RouterHasNoCode`) or without the expected fallback (`RouterMissingDecline`). If the fallback
+exhausts the probe's gas, deployment can fail without a revert reason.
+
+A dynamic Private Pot is given its Dispatcher at construction, by the Pot change that ships with
+it. No call sets or replaces a Pot's Dispatcher.
 
 The Dispatcher's ABI ships in `abis.json`. Its functions are called on the Pot.
 
@@ -40,7 +42,7 @@ Every other call reaches the Dispatcher's `fallback`:
 4. **No handler:** `UnknownSelector(msg.sig)`.
 
 A handler can never take over a selector the Pot or the Router declares. `addHandler` refuses a
-selector the Router declares (`RouterSelector`). Handlers survive `setRouter`, so before running one
+selector the Router declares (`RouterSelector`). Handlers live in the Pot's storage, so before running one
 the Dispatcher asks its own Router again, and for a selector that Router declares it answers
 `UnknownSelector(msg.sig)` and runs nothing. A venue whose revert happens to read
 `UnknownSelector(msg.sig)` under a swap therefore never reaches a handler, whichever Router the
@@ -123,10 +125,10 @@ this way.
   this Pot.
 - **Name only immutable engine code.** A handler pins its engine by address and runs whatever code
   sits there when it is called. `cook` refuses an address with no code (`EngineHasNoCode`).
-- **`Pot.setRouter`'s argument still holds.** No outside caller makes the Pot call itself with a
-  selector of the caller's choosing. The Dispatcher's only self-call is `cook`, with the registered
-  program. A handler program that forwards arbitrary self-calls hands `cook` and `setRouter` to its
-  callers.
+- **No outside caller picks the Pot's self-calls.** No outside caller makes the Pot call itself
+  with a selector of the caller's choosing. The Dispatcher's only state-changing self-call is
+  `cook`, with the registered program. A handler program that forwards arbitrary self-calls hands
+  the Pot's own functions to its callers.
 
 ### Swaps in flight
 
@@ -148,16 +150,16 @@ venue, a hook, a token, the flash program) can reach one.
 
 The order, so no client meets a call it cannot read:
 
-1. Release this Router and a Dispatcher bound to it on the chain, in `addresses.json`.
-2. Clients (the SDK and any service that reads a Pot's Router or decodes its reverts) accept the new
+1. Clients (the SDK and any service that reads a Pot's Router or decodes its reverts) accept the new
    Router, the Dispatcher, and `UnknownSelector` failure data, beside the bindings they already hold.
-3. Owners opt in with `setRouter`. Pots that stay on an earlier Router are unaffected.
+2. Release this Router and a Dispatcher bound to it on the chain, in `addresses.json`. Deploying the
+   release moves the Kitchen's Router to the new Router (an owner write), so new Pots of every kind
+   start on it. The Kitchen's Router is never the Dispatcher.
 
-**Pots from earlier releases.** `PotDispatcherRollout.t.sol` opts in a Pot minted by the
-kitchen-evm 1.1.0 implementation, registers and runs a handler with the fee, and checks that the
-Router still answers first. That is with the stand-in engine. Whether a released engine accepts an
-older Pot's code is the engine's own check: qualify the exact pair before such an owner relies on
-it.
+**Pots from earlier releases.** `PotDispatcherRollout.t.sol` runs the Dispatcher on a Pot minted
+by the kitchen-evm 1.1.0 implementation, registers and runs a handler with the fee, and checks that
+the Router still answers first. That is with the stand-in engine; it is not a supported way to reach
+the Dispatcher. Whether a released engine accepts an older Pot's code is the engine's own check.
 
 **Engines.** A handler's engine must accept the Pot. The released 1.5.0 engine's gate holds the
 1.5.0 Pot profile. This tree's Pot has a new profile (see [EVM stability](../evm/src/STABILITY.md)),
@@ -181,4 +183,4 @@ From `evm`, `forge test --match-path 'test/kitchen/PotDispatcher*.t.sol'`:
   deployed engine.
 - `PotDispatcherInFlight.t.sol`: the swap mark on every venue family, before and after a callback
   pays, under nesting, and after a reverted leg.
-- `PotDispatcherRollout.t.sol`: a 1.1.0 Pot opting in.
+- `PotDispatcherRollout.t.sol`: the Dispatcher on a 1.1.0 Pot, with the stand-in engine.

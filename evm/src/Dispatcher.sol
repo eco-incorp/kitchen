@@ -16,8 +16,8 @@ interface IDispatchingPot {
 
 /// @title Dispatcher
 /// @notice A Router for a dynamic Private Pot that also answers selectors with sauce programs the
-///         Pot's owner registers. The owner installs it with `Pot.setRouter`; Fixed and Shared Pots
-///         cannot, and never reach it. See `docs/pot-handlers.md`.
+///         Pot's owner registers. A Pot is given it at construction; Fixed and Shared Pots never
+///         reach it. See `docs/pot-handlers.md`.
 /// @dev Runs only by delegatecall, as the Pot. A call the Pot does not declare reaches the fallback:
 ///
 ///        1. The Router named at construction ({swapRouter}) gets it first, by delegatecall, with
@@ -260,7 +260,7 @@ contract Dispatcher {
             revert UnknownSelector(selector);
         }
         // Registration checked this against the Router of the Dispatcher it was made behind, but a
-        // handler survives `setRouter`. Behind this Router, a selector it declares can only arrive
+        // handler lives in the Pot's storage. Behind this Router, a selector it declares can only arrive
         // here as a callee's revert the Router passed up: that revert is the answer.
         if (_routerDeclares(swapRouter, selector)) {
             revert UnknownSelector(selector);

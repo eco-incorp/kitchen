@@ -2,7 +2,7 @@
 
 ## Unreleased: Pot handlers through a Dispatcher
 
-A new `Dispatcher` contract can be a dynamic Private Pot's Router. It offers every call to the Router
+A new `Dispatcher` contract runs as a dynamic Private Pot's Router. It offers every call to the Router
 first, then runs the sauce program the Pot's owner registered for the selector, through the Pot's own
 `cook` with the Kitchen's fee ([Pot handlers](../../docs/pot-handlers.md)). No v1 exception is
 claimed: the ABI changes are additive, and the failure-data change below is classed as compatible.
@@ -27,14 +27,16 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
   after each swap's own checks. Each leg pays for the mark in gas.
 - **Persisted schema:** handlers live in the Pot's storage under the ERC-7201 namespace
   `sauce.storage.Dispatcher`, as `selector => { address code; uint256 feeCap; }`, each program in a
-  code contract `0x00 ++ engine ++ program`. Handlers outlive a Router switch, so a later Dispatcher
-  that reads this namespace must read it this way.
+  code contract `0x00 ++ engine ++ program`. A later Dispatcher that reads this namespace must read
+  it this way.
 - **Argument layout:** a handler's program receives `program ++ abi.encode(caller, value, data) ++
   uint256(programLength)`. Programs written for it depend on this layout.
 - **Identity:** `Pot.sol`, `Kitchen.sol` and `IKitchenDeployer.sol` are unchanged by this entry. The
   Router's content address moves. An engine that binds a fixed Router must be paired with this Router
-  before fixed Private or Shared Pots are minted on it. Dynamic Private Pots opt in with
-  `Pot.setRouter`; the Kitchen's default Router is not changed by this entry.
+  before fixed Private or Shared Pots are minted on it. A Pot is given its Dispatcher at
+  construction by the Pot change that ships with it; no call sets or replaces a Dispatcher.
+  Deploying a release built from this tree moves the Kitchen's Router to the new Router; the
+  Kitchen's Router is never the Dispatcher.
 - **Release dependency:** the Dispatcher ships with the next compatible engine release. The deploy
   pipeline publishes and verifies the Dispatcher; the handler round trip runs on an installed pair
   with a matching reviewed engine profile. A mismatch is recorded as skipped with both hashes;
