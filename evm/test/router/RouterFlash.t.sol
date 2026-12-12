@@ -199,10 +199,11 @@ interface IVenueKnobs {
 ///             One that produces too little reverts the swap.
 ///           - {flash} decodes `swap` itself, and holds it to the entrypoint's own bounds and
 ///             arguments.
-///           - it runs only if the bytes the venue hands back hash to what {flash} armed
-///             ({CallbackMismatch} otherwise), and {flash} reverts {CallbackNotRun} if no callback
-///             ran it — a venue that never called back, a zero swap, a Maverick swap that filled
-///             nothing — so a flash leg cannot be skipped silently.
+///           - it runs only if the bytes the venue hands back, the venue and the engine in flight
+///             hash to what {flash} armed with its venue and engine ({CallbackMismatch} otherwise),
+///             and {flash} reverts {CallbackNotRun} if no callback ran it — a venue that never
+///             called back, a zero swap, a Maverick swap that filled nothing — so a flash leg
+///             cannot be skipped silently.
 ///           - the armed hash is cleared before the program runs: a second callback cannot run it
 ///             again, and nothing armed survives the flash, whether it succeeded or failed.
 ///           - `swap` must be one of the five swap entrypoints ({UnknownSwap}), the program must be
