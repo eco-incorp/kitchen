@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
 import { InfinityPoolKey } from "../../src/interfaces/IPancakeInfinity.sol";
-import { IRouter } from "../../src/interfaces/IRouter.sol";
+import { IRouter, IUniswapV3SwapCallback } from "../../src/interfaces/IRouter.sol";
 import { Currency, PoolKey } from "../../src/interfaces/IUniswapV4.sol";
 import { PotFixture } from "../helpers/PotFixture.sol";
 import { Program, StubEngine } from "../helpers/StubEngine.sol";
@@ -587,5 +587,162 @@ contract KitchenFlashFragmentTest is Test {
     ) internal returns (bool ok, bytes memory ret) {
         vm.prank(ownerEOA);
         (ok, ret) = address(pot).call(abi.encodeWithSelector(Pot.cook.selector, engine, program));
+    }
+}
+
+/// @dev A V3 pool that, between handing out its output and checking its payment, makes the call it
+///      was given, and calls back into the swapping Pot only when {callBack} is called.
+contract CookingV3Pool {
+    address public immutable token0;
+    address public immutable token1;
+    uint256 internal immutable rate;
+
+    address internal target;
+    bytes internal targetCall;
+
+    address internal payer;
+    int256 internal amount0;
+    int256 internal amount1;
+    bytes internal handedBack;
+
+    constructor(
+        address token0_,
+        address token1_,
+        uint256 rate_
+    ) {
+        token0 = token0_;
+        token1 = token1_;
+        rate = rate_;
+    }
+
+    function setCall(
+        address target_,
+        bytes calldata call_
+    ) external {
+        target = target_;
+        targetCall = call_;
+    }
+
+    /// @dev Exact input, token0 in, token1 out.
+    function swap(
+        address recipient,
+        bool,
+        int256 amountSpecified,
+        uint160,
+        bytes calldata data
+    ) external returns (int256, int256) {
+        uint256 amountIn = uint256(amountSpecified);
+        uint256 amountOut = amountIn * rate / 1e18;
+        uint256 balanceBefore = IERC20(token0).balanceOf(address(this));
+        IERC20(token1).transfer(recipient, amountOut);
+        (payer, amount0, amount1, handedBack) = (msg.sender, int256(amountIn), -int256(amountOut), data);
+
+        (bool ok, bytes memory reason) = target.call(targetCall);
+        if (!ok) {
+            assembly {
+                revert(add(reason, 32), mload(reason))
+            }
+        }
+
+        require(IERC20(token0).balanceOf(address(this)) >= balanceBefore + amountIn, "IIA");
+        return (amount0, amount1);
+    }
+
+    function callBack() external {
+        IUniswapV3SwapCallback(payer).uniswapV3SwapCallback(amount0, amount1, handedBack);
+    }
+}
+
+/// @title Kitchen flash engine binding
+/// @notice Through a real Pot: a flash armed by a cook on one engine runs its program only on that
+///         engine. The pool makes its callback from inside an owner-signed cook it submits; on the
+///         arming engine the flash settles, on another engine the callback reverts
+///         {Router.CallbackMismatch} before any program runs, and the pool is not paid.
+contract KitchenFlashEngineTest is Test {
+    uint256 internal constant RATE = 3000e18; // 1 tokenA = 3000 tokenB
+    uint256 internal constant OWED = 1e18;
+    bytes32 internal constant COOK_TYPEHASH = keccak256(
+        "Cook(address engine,bytes program,uint256 value,uint256 maxExecutionFee,uint256 nonce,uint256 deadline,address submitter)"
+    );
+
+    uint256 internal ownerKey = 0xA11CE;
+    Pot internal pot;
+    address internal engine;
+    address internal otherEngine;
+    FragmentProbe internal probe;
+    CookingV3Pool internal pool;
+
+    address internal tokenA; // token0, the owed input
+    address internal tokenB; // token1, the output
+
+    function setUp() public {
+        ERC20Mock first = new ERC20Mock();
+        ERC20Mock second = new ERC20Mock();
+        (tokenA, tokenB) =
+            address(first) < address(second) ? (address(first), address(second)) : (address(second), address(first));
+
+        pot = PotFixture.deploy(vm.addr(ownerKey), address(new Router()));
+        engine = address(new StubEngine());
+        otherEngine = address(new StubEngine());
+        probe = new FragmentProbe();
+        pool = new CookingV3Pool(tokenA, tokenB, RATE);
+        ERC20Mock(tokenB).mint(address(pool), 1_000_000e18);
+    }
+
+    function test_aCallbackDuringACookOnTheArmingEngine_settles() public {
+        pool.setCall(address(pot), _signedCallBack(engine));
+
+        (bool ok, bytes memory ret) = _cookFlash();
+
+        assertTrue(ok, string(ret));
+        assertEq(probe.runs(), 1, "the program ran once");
+        assertEq(IERC20(tokenA).balanceOf(address(pool)), OWED, "the pool is paid");
+        assertEq(IERC20(tokenA).balanceOf(address(pot)), OWED, "and the surplus stays in the Pot");
+    }
+
+    function test_aCallbackDuringACookOnAnotherEngine_isRefused() public {
+        pool.setCall(address(pot), _signedCallBack(otherEngine));
+
+        (bool ok, bytes memory ret) = _cookFlash();
+
+        assertFalse(ok, "the flash fails");
+        assertEq(ret, abi.encodeWithSelector(Router.CallbackMismatch.selector), "refused at the callback");
+        assertEq(probe.runs(), 0, "the program did not run");
+        assertEq(IERC20(tokenA).balanceOf(address(pool)), 0, "the pool is not paid");
+    }
+
+    /// @dev The owner's cook: one self-call to {flash} with a program that has the probe mint twice
+    ///      the owed input into the Pot, over a swap of OWED tokenA on the pool.
+    function _cookFlash() internal returns (bool ok, bytes memory ret) {
+        bytes memory program = Program.build(
+            Program.call(address(probe), abi.encodeCall(FragmentProbe.run, (tokenA, 2 * OWED, address(pool), tokenB)))
+        );
+        bytes memory swap = abi.encodeCall(IRouter.swapV3, (address(pool), tokenA, true, OWED, 0, address(pot)));
+        bytes memory cook = Program.build(Program.call(address(pot), abi.encodeCall(IRouter.flash, (program, swap))));
+        vm.prank(vm.addr(ownerKey));
+        (ok, ret) = address(pot).call(abi.encodeWithSelector(Pot.cook.selector, engine, cook));
+    }
+
+    /// @dev `cookSigned` calldata for an owner-signed cook on `cookEngine`, open to any submitter,
+    ///      whose program asks the pool to call back.
+    function _signedCallBack(
+        address cookEngine
+    ) internal view returns (bytes memory) {
+        bytes memory program = Program.build(Program.call(address(pool), abi.encodeCall(CookingV3Pool.callBack, ())));
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 domain = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("Sauce Pot"),
+                keccak256("1"),
+                block.chainid,
+                address(pot)
+            )
+        );
+        bytes32 structHash =
+            keccak256(abi.encode(COOK_TYPEHASH, cookEngine, keccak256(program), 0, 0, 0, deadline, address(0)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerKey, keccak256(abi.encodePacked(hex"1901", domain, structHash)));
+        return
+            abi.encodeCall(Pot.cookSigned, (cookEngine, program, 0, 0, deadline, address(0), abi.encodePacked(r, s, v)));
     }
 }
