@@ -438,12 +438,14 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
 // (registry `gate: "provenance"`) accepts any Pot this Kitchen mints through CREATE3, so the round trip is required.
 // A profile-gated engine (`potProfileHash`) runs it only when its pin is this release's profile and records an explicit
 // mismatch as skipped. An engine that declares neither, or both, fails closed.
+// The fields a provenance-gated engine release may carry; anything else, such as a profile pin, is refused.
+const PROVENANCE_ENGINE_KEYS = new Set(['version', 'address', 'router', 'runtimeSha256', 'artifactSource', 'compiler', 'probe', 'gate']);
 export function handlerProbeApplicability(dispatcher, selectedVersion, releases, potProfileHash) {
   if (!dispatcher || !selectedVersion) return undefined;
   const selected = releases.find(release => release.version === selectedVersion);
   if (!digest(potProfileHash)) throw new Error('Kitchen release needs a valid potProfileHash');
   if (selected?.gate !== undefined) {
-    if (selected.gate !== 'provenance' || selected.potProfileHash !== undefined) {
+    if (selected.gate !== 'provenance' || Object.keys(selected).some(key => !PROVENANCE_ENGINE_KEYS.has(key))) {
       throw new Error('Selected engine needs exactly one of a provenance gate or a reviewed potProfileHash');
     }
     return { status: 'required', gate: 'provenance', kitchenProfileHash: potProfileHash.toLowerCase() };

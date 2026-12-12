@@ -173,8 +173,9 @@ this Dispatcher. `PotDispatcherRollout.t.sol` checks that a Pot minted by the ki
 implementation which names it fails closed (`VenueRouterUnset`) and can still name its old Router.
 
 **Engines.** A handler's engine must accept the Pot. The released 1.5.0 engine's gate holds the
-1.5.0 Pot profile. This tree's Pot has a new profile (see [EVM stability](../evm/src/STABILITY.md)),
-so a handler on a Pot from this tree needs an engine qualified for that profile.
+1.5.0 Pot profile, and this tree's Pot has a new profile (see [EVM stability](../evm/src/STABILITY.md)).
+A handler on a Pot from this tree needs an engine that accepts it: one whose gate authenticates the
+Pot's CREATE3 provenance, or one qualified for this profile.
 `PotDispatcherEngine.t.sol` runs compiled programs on a local engine fixture bound to a test
 Kitchen; it is not a deployed engine.
 This feature ships with the next compatible engine release. The deploy gate runs the handler round

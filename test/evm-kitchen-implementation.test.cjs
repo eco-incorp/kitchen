@@ -28,6 +28,9 @@ test('Dispatcher handler proof: provenance gate requires it, a profile pin compa
   const provenance = extra => handlerProbeApplicability(addr(1), '1.6.0', [{ version: '1.6.0', gate: 'provenance', ...extra }], profile);
   assert.deepEqual(provenance(), { status: 'required', gate: 'provenance', kitchenProfileHash: profile });
   assert.throws(() => provenance({ potProfileHash: profile }), /exactly one of a provenance gate or a reviewed potProfileHash/);
+  assert.throws(() => provenance({ engineProfileHash: profile }), /exactly one of a provenance gate/);
+  assert.deepEqual(provenance({ address: addr(2), router: addr(3), runtimeSha256: 'a'.repeat(64), probe: 'arithmetic-v1' }),
+    { status: 'required', gate: 'provenance', kitchenProfileHash: profile });
   assert.throws(() => handlerProbeApplicability(addr(1), '1.6.0', [{ version: '1.6.0', gate: 'profile' }], profile),
     /exactly one of a provenance gate/);
   // An engine that declares neither fails closed.
