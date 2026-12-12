@@ -53,6 +53,25 @@ contract ReturningDeclineRouter {
     }
 }
 
+/// @dev Reverts every call, the decline probe included, with the bytes it was built with: a Router
+///      whose answer to `0xffffffff` is near the exact decline but not it.
+contract RevertingRouter {
+    bytes internal answer;
+
+    constructor(
+        bytes memory answer_
+    ) {
+        answer = answer_;
+    }
+
+    fallback() external payable {
+        bytes memory reason = answer;
+        assembly {
+            revert(add(reason, 0x20), mload(reason))
+        }
+    }
+}
+
 /// @dev Delegatecalled by {Pot.cook}: upgrades the hosting Pot's Router through a self-call, the
 ///      path the Pot's `address(this)` allowance exists for.
 contract UpgradingEngine {
@@ -378,6 +397,126 @@ contract PotRouterTest is Test {
         (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
         assertFalse(ok, "refused");
         assertEq(reason, abi.encodeWithSelector(Pot.RouterMissingDecline.selector));
+        assertEq(pot.router(), address(router));
+    }
+
+    /// @notice A Kitchen that reverts approves nothing, even when its revert data is the venue's
+    ///         address word.
+    function test_aRevertingKitchenNamingTheVenueApprovesNothing() public {
+        address s = _stub();
+        address unapproved = address(new MarkerRouter("unapproved"));
+        vm.mockCallRevert(address(kitchen), abi.encodeCall(Kitchen.router, ()), abi.encode(unapproved));
+        bytes memory program = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(unapproved)));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
+        assertFalse(ok, "a revert is no answer");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
+        assertEq(pot.router(), address(router));
+    }
+
+    /// @notice A Kitchen that returns nothing approves nothing. The Pot wrote the `router()` call's
+    ///         selector word into scratch memory, so the venue here is the one address an unread
+    ///         answer would match.
+    function test_aKitchenReturningNothingApprovesNothing() public {
+        address s = _stub();
+        address scratch = address(uint160(uint32(Kitchen.router.selector)));
+        vm.etch(scratch, address(new MarkerRouter("scratch")).code);
+        vm.mockCall(address(kitchen), abi.encodeCall(Kitchen.router, ()), "");
+        bytes memory program = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(scratch)));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
+        assertFalse(ok, "an empty answer is no answer");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, scratch));
+        assertEq(pot.router(), address(router));
+    }
+
+    /// @notice A venue word with dirty upper bits is refused even when the Kitchen answers with the
+    ///         same dirty word.
+    function test_aDirtyVenueWordTheKitchenAlsoAnswersIsRefused() public {
+        address s = _stub();
+        uint256 dirty = (uint256(1) << 160) | uint160(address(other));
+        vm.mockCall(address(kitchen), abi.encodeCall(Kitchen.router, ()), abi.encode(dirty));
+        bytes memory program = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, dirty));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
+        assertFalse(ok, "a dirty word is not an address");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, address(other)));
+        assertEq(pot.router(), address(router));
+    }
+
+    /// @notice Only the exact 36-byte `UnknownSelector(0xffffffff)` decline makes a new venue: a wrong
+    ///         argument, a trailing byte, dirty low bytes or another error each revert the cook.
+    function test_onlyTheExactDeclineMakesANewVenue() public {
+        bytes4 decline = MarkerRouter.UnknownSelector.selector;
+        bytes[4] memory answers = [
+            abi.encodeWithSelector(decline, bytes4(0x12345678)),
+            abi.encodePacked(abi.encodeWithSelector(decline, bytes4(0xffffffff)), uint8(0)),
+            abi.encodePacked(decline, bytes4(0xffffffff), bytes28(uint224(1))),
+            abi.encodeWithSelector(bytes4(0xdeadbeef), bytes4(0xffffffff))
+        ];
+        address s = _stub();
+        for (uint256 i; i < answers.length; ++i) {
+            address near = address(new RevertingRouter(answers[i]));
+            _force(near);
+            bytes memory program = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(near)));
+            vm.prank(potOwner);
+            (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
+            assertFalse(ok, "refused");
+            assertEq(reason, abi.encodeWithSelector(Pot.RouterMissingDecline.selector));
+            assertEq(pot.router(), address(router));
+        }
+    }
+
+    /// @notice A cook that ends on a new venue answers with its program's output, as any cook does.
+    function test_aCookEndingOnANewVenueKeepsItsOutput() public {
+        address s = _stub();
+        vm.prank(potOwner);
+        (bool ok, bytes memory unchanged) =
+            address(pot).call(abi.encodeCall(Pot.cook, (s, Program.build(Program.word(42)))));
+        assertTrue(ok, "reference cook");
+        assertGt(unchanged.length, 0, "premise: the program answers something");
+
+        _republish(address(other));
+        Step[] memory steps = new Step[](2);
+        steps[0] = Program.sstore(VENUE_ROUTER_LOCATION, uint160(address(other)));
+        steps[1] = Program.word(42);
+        vm.prank(potOwner);
+        (bool moved, bytes memory output) = address(pot).call(abi.encodeCall(Pot.cook, (s, abi.encode(steps))));
+        assertTrue(moved, "cook");
+        assertEq(pot.router(), address(other));
+        assertEq(output, unchanged, "the same output");
+    }
+
+    /// @notice A nested cook that ends on a new venue disarms its engine and puts back the outer
+    ///         cook's, which the outer program then reads; after the outer cook none is armed.
+    function test_anAcceptingNestedCookRestoresTheOuterEngine() public {
+        address outerEngine = _stub();
+        address innerEngine = _stub();
+        _republish(address(other));
+        bytes memory inner = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(address(other))));
+        Step[] memory steps = new Step[](2);
+        steps[0] = Program.call(address(pot), abi.encodeCall(Pot.cook, (innerEngine, inner)));
+        steps[1] = Program.call(address(pot), abi.encodeCall(Pot.inFlightEngine, ()));
+        vm.prank(potOwner);
+        (bool ok, bytes memory output) = address(pot).call(abi.encodeCall(Pot.cook, (outerEngine, abi.encode(steps))));
+        assertTrue(ok, "cook");
+        assertEq(abi.decode(output, (address)), outerEngine, "the outer engine is armed again");
+        assertEq(pot.inFlightEngine(), address(0), "and nothing is armed after");
+        assertEq(pot.router(), address(other));
+    }
+
+    /// @notice A nested cook that changes nothing does not approve the outer cook's write: the
+    ///         outer cook is held to the venue it started with.
+    function test_aNoOpNestedCookDoesNotApproveTheOuterWrite() public {
+        address s = _stub();
+        address unapproved = address(new MarkerRouter("unapproved"));
+        Step[] memory steps = new Step[](2);
+        steps[0] = Program.sstore(VENUE_ROUTER_LOCATION, uint160(unapproved));
+        steps[1] = Program.call(address(pot), abi.encodeCall(Pot.cook, (s, Program.none())));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, abi.encode(steps))));
+        assertFalse(ok, "the outer cook reverted");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
         assertEq(pot.router(), address(router));
     }
 
