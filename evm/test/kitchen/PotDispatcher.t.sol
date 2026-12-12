@@ -112,6 +112,20 @@ contract PotDispatcherTest is Test {
         vm.deal(potOwner, 1 ether);
     }
 
+    /// @dev CREATE `initCode`, bubbling its revert. External, so `expectRevert` sees the revert.
+    function deploy(
+        bytes memory initCode
+    ) external returns (address created) {
+        assembly ("memory-safe") {
+            created := create(0, add(initCode, 0x20), mload(initCode))
+            if iszero(created) {
+                let ptr := mload(0x40)
+                returndatacopy(ptr, 0, returndatasize())
+                revert(ptr, returndatasize())
+            }
+        }
+    }
+
     // =========================================================================================
     // Dispatch order
     // =========================================================================================
@@ -423,6 +437,21 @@ contract PotDispatcherTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Dispatcher.ProgramTooLarge.selector, huge.length, 24_576 - 21));
         Dispatcher(payable(address(pot))).addHandler(HANDLE, engine, huge, 0, false);
         vm.stopPrank();
+    }
+
+    /// @notice The Kitchen never takes its own Dispatcher as its Router: the Dispatcher does not give
+    ///         the exact decline every Router must.
+    function test_kitchenRefusesItsDispatcherAsItsRouter() public {
+        vm.expectRevert(Pot.RouterMissingDecline.selector);
+        kitchen.setRouter(address(dispatcher));
+        assertEq(kitchen.router(), address(router), "the Router is unchanged");
+    }
+
+    /// @notice An implementation cannot be built on a Dispatcher with no code.
+    function test_implementationRefusesACodelessDispatcher() public {
+        bytes memory initCode = abi.encodePacked(vm.getCode("Kitchen.sol:Kitchen"), abi.encode(makeAddr("nothing")));
+        vm.expectRevert(Kitchen.DispatcherHasNoCode.selector);
+        this.deploy(initCode);
     }
 
     /// @notice A Shared or a fixed-Router Pot whose Router were a Dispatcher still could not register:

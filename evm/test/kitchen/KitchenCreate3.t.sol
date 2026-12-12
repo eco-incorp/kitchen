@@ -210,6 +210,47 @@ contract KitchenCreate3Test is Test {
     }
 }
 
+/// @dev The Dispatcher binding of a dynamic Private Pot, checked like any other immutable.
+contract KitchenCreate3DispatcherTest is Test {
+    struct Reference {
+        uint256 length;
+        uint256 start;
+    }
+
+    /// @notice A dynamic occupant whose `dispatcher` immutable differs is another contract: one
+    ///         changed copy fails the copies-agree check, and every copy changed alike fails the
+    ///         comparison with this implementation's Dispatcher.
+    function test_factoryRefusesADynamicOccupantWithAnotherDispatcher() public {
+        address router = makeAddr("router");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
+        Kitchen kitchen = KitchenFixture.deploy(router);
+        address owner = makeAddr("owner");
+        address pot = kitchen.deployPot(owner, bytes32(0), false);
+        assertEq(kitchen.deployPot(owner, bytes32(0), false), pot, "genuine occupied Pot qualifies");
+        bytes memory original = pot.code;
+        Reference[] memory positions = abi.decode(
+            vm.parseJson(vm.readFile("release-artifacts/pot-profile.json"), ".immutableReferences.dispatcher"),
+            (Reference[])
+        );
+        assertGt(positions.length, 1, "premise: the Dispatcher is held in more than one copy");
+
+        bytes memory everyCopyChanged = bytes.concat(original);
+        for (uint256 index; index < positions.length; ++index) {
+            uint256 last = positions[index].start + positions[index].length - 1;
+            bytes memory singleCopyChanged = bytes.concat(original);
+            singleCopyChanged[last] ^= bytes1(uint8(1));
+            everyCopyChanged[last] ^= bytes1(uint8(1));
+            vm.etch(pot, singleCopyChanged);
+            vm.expectRevert(Kitchen.OccupiedPotMismatch.selector);
+            kitchen.deployPot(owner, bytes32(0), false);
+        }
+
+        vm.etch(pot, everyCopyChanged);
+        vm.expectRevert(Kitchen.OccupiedPotMismatch.selector);
+        kitchen.deployPot(owner, bytes32(0), false);
+    }
+}
+
 /// @dev setUp commits before each test: real SELFDESTRUCT deletion, not an etched approximation.
 contract KitchenCreate3LifecycleTest is Test {
     bytes32 private constant POT_PROXY_HASH = 0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
