@@ -42,6 +42,17 @@ test('Dispatcher handler proof: provenance gate requires it, a profile pin compa
   assert.equal(handlerProbeApplicability(undefined, '1.5.0', [], profile), undefined);
 });
 
+test('every field a tracked evm release carries is allowed on a provenance-gated entry', async () => {
+  const { handlerProbeApplicability } = await deploy;
+  const profile = `0x${'ab'.repeat(32)}`;
+  const { evm } = JSON.parse(readFileSync(join(__dirname, '../.github/compatibility-releases.json'), 'utf8'));
+  // Same shape compatibilityRules builds; a profile pin is the one field a provenance entry replaces with its gate.
+  for (const [version, { potProfileHash, ...pinned }] of Object.entries(evm)) {
+    assert.deepEqual(handlerProbeApplicability(addr(1), version, [{ version, ...pinned, gate: 'provenance' }], profile),
+      { status: 'required', gate: 'provenance', kitchenProfileHash: profile }, version);
+  }
+});
+
 test('preflight stops when the Kitchen implementation constructor rejects the Dispatcher', async () => {
   const { checkConstructor } = await deploy;
   const destination = addr(19);
