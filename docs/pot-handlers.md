@@ -31,9 +31,14 @@ with no code (`RouterHasNoCode`) or without the exact decline (`RouterMissingDec
 is already that Router it writes and emits nothing; otherwise the Pot emits `RouterSet(router)`,
 as it does at mint. A Kitchen Router
 change alone moves no Pot. There is no owner-chosen Router and no rollback: the Kitchen may publish
-an earlier Router again, and each owner may follow it. Fixed and Shared Pots refuse it
-(`RouterFixed`). The legacy `setRouter(address)` selector reverts `RouterUpgradeOnly` on every Pot
-of this generation.
+an earlier Router that carries the decline again, and each owner may follow it. A Router from
+before the decline comes back only together with its implementation (see [Rollout](#rollout)).
+Fixed and Shared Pots refuse it (`RouterFixed`). The legacy `setRouter(address)` selector reverts
+`RouterUpgradeOnly` on every Pot of this generation.
+
+`upgradeRouter()` takes no expected address: it adopts whatever the Kitchen names when it runs. A
+cook that must land on a known Router calls `upgradeRouter()` and then checks `router()`; a
+mismatch reverts the cook, and the adoption with it.
 
 On a dynamic Private Pot, a cook must end with the venue it started with or the Kitchen's current
 Router; otherwise it reverts `UnapprovedRouter(router)`. A new venue must also decline an unknown
