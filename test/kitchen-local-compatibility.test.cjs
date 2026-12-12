@@ -87,6 +87,10 @@ test('targets, release pins and the absence inventory come only from tracked reg
   const evm = result.releases.find(item => item.version === '1.5.0');
   assert.equal(evm.address, '0x8c3df550295f0f9975c5f0f3b017ff9982456c4a');
   assert.equal(evm.runtimeSha256, '7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1');
+  const next = result.releases.find(item => item.version === '1.5.1');
+  assert.equal(next.address, '0x76f3c27f61aab3f53e82d2e4b89aada121f930ef');
+  assert.equal(next.runtimeSha256, '0fadb41b8e642d4c19db64086d6fae7a0d08a23606038ccd46a311a24a74d1c2');
+  assert.equal(next.probe, 'arithmetic-v1');
   // The retired per-target approval list can neither add identity pins nor shrink the inventory.
   const retired = JSON.stringify([{ ...target, releases: { '1.4.0': { runtimeSha256 } }, absence: [address] }]);
   assert.deepEqual(compatibilityRules(target, retired), result);
@@ -113,7 +117,7 @@ test('a version without a tracked runtime digest and probe cannot pair on any tr
   const { checkCompatibility, compatibilityRules } = await library;
   const runCook = async () => assert.fail('an unsupported version cannot cook');
   const evm = compatibilityRules(target);
-  for (const version of ['1.4.0', '1.3.0', '1.5.1', '1.5', 'latest', 'constructor']) {
+  for (const version of ['1.4.0', '1.3.0', '1.5.2', '1.5', 'latest', 'constructor']) {
     await assert.rejects(checked({ rules: evm, version, runCook }), /no reviewed public identity/);
   }
   const solana = { target: solanaTestnet, rules: compatibilityRules(solanaTestnet), kitchen: solanaKitchen, plan: 'e'.repeat(64), inspect, runCook };
