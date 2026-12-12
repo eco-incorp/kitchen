@@ -43,6 +43,17 @@ test('EVM receipts preserve handler results and the two profile pins', async () 
   assert.throws(() => installedPairReceipt(svm.target, svm.kitchen, installed(svm), skip), /EVM-only/);
 });
 
+test('EVM receipts record a provenance-gated handler round trip without an engine profile', async () => {
+  const { installedPairReceipt, parseReceipt } = await library;
+  const kitchenProfileHash = `0x${'a'.repeat(64)}`;
+  const probe = { status: 'required', gate: 'provenance', kitchenProfileHash };
+  const receipt = installedPairReceipt(evm.target, evm.kitchen, installed(evm), probe);
+  assert.deepEqual(parseReceipt(receipt.bytes, receipt.name).handlerRoundTrip, { status: 'passed', gate: 'provenance', kitchenProfileHash });
+  assert.throws(() => installedPairReceipt(evm.target, evm.kitchen, installed(evm), { ...probe, status: 'skipped' }), /handlerRoundTrip/);
+  assert.throws(() => installedPairReceipt(evm.target, evm.kitchen, installed(evm),
+    { ...probe, engineProfileHash: kitchenProfileHash }), /handlerRoundTrip fields/);
+});
+
 test('only a confirmed installed pair yields a receipt, and the same pair always yields the same bytes', async () => {
   const { COOKS, installedPairReceipt, parseReceipt } = await library;
   for (const pair of [evm, svm]) {

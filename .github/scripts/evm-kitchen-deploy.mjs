@@ -434,11 +434,22 @@ export async function evmCompatibilityCook(view, target, rehearsal, counterpart,
   return Buffer.from(raw.slice(2), 'hex');
 }
 
+// How the selected engine authenticates a Pot decides whether the handler round trip runs. A provenance-gated engine
+// (registry `gate: "provenance"`) accepts any Pot this Kitchen mints through CREATE3, so the round trip is required.
+// A profile-gated engine (`potProfileHash`) runs it only when its pin is this release's profile and records an explicit
+// mismatch as skipped. An engine that declares neither, or both, fails closed.
 export function handlerProbeApplicability(dispatcher, selectedVersion, releases, potProfileHash) {
   if (!dispatcher || !selectedVersion) return undefined;
-  const pinned = releases.find(release => release.version === selectedVersion)?.potProfileHash;
-  if (!digest(pinned)) throw new Error('Selected engine needs a valid reviewed potProfileHash');
+  const selected = releases.find(release => release.version === selectedVersion);
   if (!digest(potProfileHash)) throw new Error('Kitchen release needs a valid potProfileHash');
+  if (selected?.gate !== undefined) {
+    if (selected.gate !== 'provenance' || selected.potProfileHash !== undefined) {
+      throw new Error('Selected engine needs exactly one of a provenance gate or a reviewed potProfileHash');
+    }
+    return { status: 'required', gate: 'provenance', kitchenProfileHash: potProfileHash.toLowerCase() };
+  }
+  const pinned = selected?.potProfileHash;
+  if (!digest(pinned)) throw new Error('Selected engine needs a provenance gate or a valid reviewed potProfileHash');
   const kitchenProfileHash = potProfileHash.toLowerCase();
   const engineProfileHash = pinned.toLowerCase();
   return { status: kitchenProfileHash === engineProfileHash ? 'required' : 'skipped', kitchenProfileHash, engineProfileHash };

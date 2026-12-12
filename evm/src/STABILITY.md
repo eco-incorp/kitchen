@@ -58,8 +58,9 @@ claimed: the ABI changes are additive, and the failure-data change below is clas
   Kitchen's Router to the new Router; the Kitchen's Router is never the Dispatcher.
 - **Release dependency:** the Dispatcher ships with the next compatible engine release. The deploy
   pipeline publishes and verifies the Dispatcher; the handler round trip runs on an installed pair
-  with a matching reviewed engine profile. A mismatch is recorded as skipped with both hashes;
-  a missing or malformed selected-engine pin fails preflight.
+  always with a provenance-gated engine, and with a profile-gated engine only when its pin matches
+  (a mismatch is recorded as skipped with both hashes). An engine that declares neither, or both,
+  fails preflight.
 
 ## Unreleased: license headers
 

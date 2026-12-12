@@ -178,8 +178,10 @@ so a handler on a Pot from this tree needs an engine qualified for that profile.
 `PotDispatcherEngine.t.sol` runs compiled programs on a local engine fixture bound to a test
 Kitchen; it is not a deployed engine.
 This feature ships with the next compatible engine release. The deploy gate runs the handler round
-trip on an installed pair with a matching reviewed engine profile. An explicit mismatch is recorded
-as skipped, with both profile hashes. A missing or malformed selected-engine pin fails preflight.
+trip on an installed pair as the selected engine's gate allows: always for an engine that
+authenticates a Pot by its CREATE3 provenance (`gate: "provenance"` in the release registry); for an
+engine that pins a Pot profile, only when that pin is this release's profile, recording an explicit
+mismatch as skipped with both hashes. An engine that declares neither, or both, fails preflight.
 
 **Failure data.** Through this Router, an unknown selector reverts `UnknownSelector(selector)`
 instead of empty data, on every Pot that runs it, fixed and Shared ones included. See

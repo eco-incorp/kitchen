@@ -50,6 +50,10 @@ const HANDLER_ROUND_TRIP = {
   status: value => value === 'passed' || value === 'skipped',
   kitchenProfileHash: profileHash, engineProfileHash: profileHash,
 };
+// A provenance-gated engine pins no Pot profile: its round trip always runs, so it can only have passed.
+const PROVENANCE_ROUND_TRIP = {
+  status: value => value === 'passed', gate: value => value === 'provenance', kitchenProfileHash: profileHash,
+};
 
 function shaped(value, shape, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} is not an object`);
@@ -85,9 +89,13 @@ function canonicalReceipt(value) {
   let handlerRoundTrip;
   if (hasHandler) {
     if (target.family !== 'evm') fail('handler round trip is EVM-only');
-    handlerRoundTrip = shaped(value.handlerRoundTrip, HANDLER_ROUND_TRIP, 'handlerRoundTrip');
-    const { status, kitchenProfileHash, engineProfileHash } = handlerRoundTrip;
-    if ((status === 'passed') !== (kitchenProfileHash === engineProfileHash)) fail('handler round trip profile mismatch');
+    if (value.handlerRoundTrip && Object.hasOwn(value.handlerRoundTrip, 'gate')) {
+      handlerRoundTrip = shaped(value.handlerRoundTrip, PROVENANCE_ROUND_TRIP, 'handlerRoundTrip');
+    } else {
+      handlerRoundTrip = shaped(value.handlerRoundTrip, HANDLER_ROUND_TRIP, 'handlerRoundTrip');
+      const { status, kitchenProfileHash, engineProfileHash } = handlerRoundTrip;
+      if ((status === 'passed') !== (kitchenProfileHash === engineProfileHash)) fail('handler round trip profile mismatch');
+    }
   }
   return { schema: RECEIPT_SCHEMA, status: 'installed-pair', target,
     kitchen: shaped(value.kitchen, KITCHEN[target.family], 'kitchen'),

@@ -12,7 +12,7 @@ const deploy = import('../.github/scripts/evm-kitchen-deploy.mjs');
 const addr = (i) => `0x${String(i).padStart(40, '0')}`;
 const target = { router: addr(1), implementation: addr(2), kitchen: addr(3), verificationPot: addr(4) };
 
-test('Dispatcher handler proof requires a reviewed profile and skips only explicit mismatches', async () => {
+test('Dispatcher handler proof: provenance gate requires it, a profile pin compares, neither fails closed', async () => {
   const { handlerProbeApplicability } = await deploy;
   const profile = `0x${'ab'.repeat(32)}`;
   const different = `0x${'cd'.repeat(32)}`;
@@ -22,8 +22,17 @@ test('Dispatcher handler proof requires a reviewed profile and skips only explic
     { status: 'required', kitchenProfileHash: profile, engineProfileHash: profile });
   assert.deepEqual(gate(different),
     { status: 'skipped', kitchenProfileHash: profile, engineProfileHash: different });
-  assert.throws(() => gate(undefined), /valid reviewed potProfileHash/);
-  assert.throws(() => gate('0x1234'), /valid reviewed potProfileHash/);
+  assert.throws(() => gate(undefined), /provenance gate or a valid reviewed potProfileHash/);
+  assert.throws(() => gate('0x1234'), /provenance gate or a valid reviewed potProfileHash/);
+  // A provenance-gated engine pins no profile and always runs the round trip.
+  const provenance = extra => handlerProbeApplicability(addr(1), '1.6.0', [{ version: '1.6.0', gate: 'provenance', ...extra }], profile);
+  assert.deepEqual(provenance(), { status: 'required', gate: 'provenance', kitchenProfileHash: profile });
+  assert.throws(() => provenance({ potProfileHash: profile }), /exactly one of a provenance gate or a reviewed potProfileHash/);
+  assert.throws(() => handlerProbeApplicability(addr(1), '1.6.0', [{ version: '1.6.0', gate: 'profile' }], profile),
+    /exactly one of a provenance gate/);
+  // An engine that declares neither fails closed.
+  assert.throws(() => handlerProbeApplicability(addr(1), '1.6.0', [{ version: '1.6.0' }], profile),
+    /provenance gate or a valid reviewed potProfileHash/);
   assert.throws(() => handlerProbeApplicability(addr(1), '1.5.0',
     [{ version: '1.5.0', potProfileHash: profile }], 'invalid'), /Kitchen release needs a valid potProfileHash/);
   assert.equal(handlerProbeApplicability(addr(1), undefined, [], profile), undefined);
