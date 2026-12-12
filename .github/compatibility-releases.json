@@ -25,6 +25,14 @@
       "compiler": "2.6.4",
       "probe": "arithmetic-v1"
     }
+,
+    "1.5.1": {
+      "address": "0x76f3c27f61aab3f53e82d2e4b89aada121f930ef",
+      "router": "0xbbbab15200b9031fb7fd31811cb62b6f83df24e6",
+      "runtimeSha256": "0fadb41b8e642d4c19db64086d6fae7a0d08a23606038ccd46a311a24a74d1c2",
+      "compiler": "2.6.4",
+      "probe": "arithmetic-v1"
+    }
   },
   "svm": {
     "1.2.0": {
