@@ -102,6 +102,13 @@ contract FlashPot {
         inFlightEngine = engine_;
     }
 
+    /// @dev What a nested cook does to the real Pot's answer: name another engine while it runs.
+    function setInFlightEngine(
+        address engine_
+    ) external {
+        inFlightEngine = engine_;
+    }
+
     receive() external payable { }
 
     fallback() external payable {
@@ -472,6 +479,46 @@ contract RouterFlashTest is Test {
 
     function test_infinityBin_aSubstitutedProgramIsRefused() public {
         _assertSubstitutionRefused(Family.InfinityBin);
+    }
+
+    // =========================================================================
+    //  The program runs only on the engine that armed it
+    // =========================================================================
+
+    /// @notice {flash} binds the engine in flight when it arms. A callback reached while the host
+    ///         names another engine is refused before any engine is called: the other engine is a
+    ///         {MarkerRuntime}, which would revert {FragmentRan} had it been handed the program.
+    function test_v3_aCallbackWhileAnotherEngineIsInFlight_isRefused() public {
+        _sweep();
+        MockV3Pool venue = MockV3Pool(_fresh(Family.V3));
+        venue.setBeforeCallback(
+            address(host), abi.encodeCall(FlashPot.setInFlightEngine, (address(new MarkerRuntime())))
+        );
+        uint256 venueInBefore = IERC20(tokenA).balanceOf(address(venue));
+        uint256 runsBefore = probe.runs();
+
+        (bool ok, bytes memory ret) =
+            _flash(host, _probeFragment(2 * OWED, address(venue)), _swapCall(Family.V3, address(venue), OWED));
+
+        assertFalse(ok, "a callback on another engine must not run the program");
+        assertEq(ret, abi.encodeWithSelector(Router.CallbackMismatch.selector), "refused before any engine ran");
+        assertEq(probe.runs(), runsBefore, "the program did not run");
+        assertEq(IERC20(tokenA).balanceOf(address(venue)), venueInBefore, "and the venue was not paid");
+    }
+
+    /// @notice The control: the same venue, setting the engine at the same point to the one that
+    ///         armed the flash, settles it. The refusal above is the engine's, not the hook's.
+    function test_v3_aCallbackOnTheArmingEngine_runs() public {
+        _sweep();
+        MockV3Pool venue = MockV3Pool(_fresh(Family.V3));
+        venue.setBeforeCallback(address(host), abi.encodeCall(FlashPot.setInFlightEngine, (host.inFlightEngine())));
+        uint256 runsBefore = probe.runs();
+
+        (bool ok,) = _flash(host, _probeFragment(2 * OWED, address(venue)), _swapCall(Family.V3, address(venue), OWED));
+
+        assertTrue(ok, "the program runs on the engine that armed it");
+        assertEq(probe.runs(), runsBefore + 1, "once");
+        assertEq(IERC20(tokenA).balanceOf(address(host)), OWED, "and the surplus stays in the host");
     }
 
     // =========================================================================

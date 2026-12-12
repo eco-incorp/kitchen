@@ -95,12 +95,14 @@ the wrong direction, fails its own balance check.
 
 **How the program reaches the callback.** It rides the venue's own channel: the `data` a V3 or
 Maverick pool hands back, or for V4 and Infinity the unlock/lock payload (which is the entry's own
-calldata). Only a hash is held, in one transient slot: `keccak256(keccak256(program), venue)`, the
-venue being the pool, manager or vault the swap names. The callback runs only bytes that hash to
-it for the venue calling back, and clears the slot first, so it cannot run twice. A venue that
-hands back other bytes, or another venue's callback that hands back this program, gets
-`CallbackMismatch`. A `flash` run inside the call of an outer flash's venue puts back the word it
-found when it finishes, so the outer program still runs in its own venue's callback.
+calldata). Only a hash is held, in one transient slot: `keccak256(keccak256(program), venue,
+engine)`, the venue being the pool, manager or vault the swap names and the engine the one running
+the cook that called `flash`. The callback runs only bytes that hash to it for the venue calling
+back and the engine in flight, and clears the slot first, so it cannot run twice. A venue that
+hands back other bytes, another venue's callback that hands back this program, or a callback
+reached while a cook on another engine is in flight gets `CallbackMismatch`. A `flash` run inside
+the call of an outer flash's venue puts back the word it found when it finishes, so the outer
+program still runs in its own venue's callback.
 
 **What a flash cannot do silently.** `flash` reverts `CallbackNotRun` if the slot is still armed
 after the swap. That covers a zero amount, a Maverick swap that filled nothing, and a venue that
