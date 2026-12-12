@@ -9,6 +9,10 @@ Fixed Private and Shared Pots are unchanged. Their Router is fixed at mint and i
 Dispatcher. A Dispatcher runs whatever handler record its Pot's storage holds; registration is
 limited to the owner of a dynamic Private Pot, so the guarantee that other Pots hold no handlers
 rests on a Kitchen Router that is never a Dispatcher. No release workflow sets one.
+`Kitchen.setRouter` refuses one, but a bare `upgradeToAndCall(implementation, "")` keeps the Router
+the previous implementation stored, and earlier implementations accepted any Router with code. An
+upgrade into this implementation therefore passes `setRouter(router)` as its call, as the release
+workflow does.
 
 ## The Dispatcher and the venue Router
 
@@ -167,6 +171,12 @@ The order of the on-chain pieces:
 2. Upgrade the Kitchen to the implementation and move its Router to the new Router (owner writes in
    the same deployment). Dynamic Private Pots minted from then on run the Dispatcher, and new Pots of
    every kind start on the new Router. The Kitchen's Router is never the Dispatcher.
+
+**Rolling back.** Once this implementation is installed, `Kitchen.setRouter` accepts only a Router
+that declines `0xffffffff` with the exact `UnknownSelector` error. Earlier Routers have no such
+fallback, so an owner `setRouter` cannot move back to one. A rollback installs the earlier
+implementation and its Router together, in one `upgradeToAndCall(implementation, setRouter(router))`
+call, the earlier implementation's own `setRouter` taking the earlier Router.
 
 **Pots from earlier releases** keep their own code and their owner-set Router; they do not adopt
 this Dispatcher. `PotDispatcherRollout.t.sol` checks that a Pot minted by the kitchen-evm 1.1.0
