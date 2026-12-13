@@ -94,11 +94,11 @@ env:
 
 jobs:
   reject-untrusted-dispatch:
-    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main' || github.event_name != 'workflow_dispatch'
+    if: github.repository != 'eco-incorp/kitchen' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) || github.event.repository.default_branch != 'main' || github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo 'Dispatch from eco-incorp/kitchen on its default main branch' >&2
+          echo 'Dispatch from eco-incorp/kitchen on main or a releases/kitchen-evm/<major>.<minor>.x line' >&2
           exit 1
 
   # Contradictory mode inputs stop the run here, before any approval, preflight or signer.
@@ -122,7 +122,7 @@ jobs:
 
   preflight:
     needs: modes
-    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && !inputs.receipt_only
+    if: github.repository == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && !inputs.receipt_only
     uses: ./.github/workflows/kitchen-deploy-preflight.yml
     secrets:
       ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
@@ -139,7 +139,7 @@ jobs:
 
   apply:
     needs: [modes, preflight]
-    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@refs/heads/main' && inputs.apply == true && inputs.dry_run == false && !inputs.receipt_only
+    if: github.repository == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@{0}', github.ref) && inputs.apply == true && inputs.dry_run == false && !inputs.receipt_only
     runs-on: ubuntu-latest
     timeout-minutes: 50
     environment: release-deploy
@@ -159,7 +159,7 @@ jobs:
       - name: Verify protected deployment approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+        run: node .github/scripts/kitchen-write-approval.mjs --evm-line release-deploy
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: v1.5.1
@@ -215,9 +215,11 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          branch_option=''
+          [[ "$GITHUB_REF_NAME" == main ]] || branch_option=" --branch $GITHUB_REF_NAME"
           # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
-          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
-            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s%s`, by pull request into `%s`.\n' \
+            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" "$branch_option" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish and confirm the sanitized deployment record
         env:
           GH_TOKEN: ${{ github.token }}
@@ -228,7 +230,7 @@ jobs:
   # receipt. It has no signing key, no contents write, and no record, release or chain write step.
   receipt:
     needs: modes
-    if: github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@refs/heads/main' && inputs.receipt_only == true
+    if: github.repository == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-evm.yml@{0}', github.ref) && inputs.receipt_only == true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release-deploy
@@ -245,7 +247,7 @@ jobs:
       - name: Verify protected receipt approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/kitchen-write-approval.mjs release-deploy
+        run: node .github/scripts/kitchen-write-approval.mjs --evm-line release-deploy
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
@@ -289,6 +291,8 @@ jobs:
             echo 'GitHub did not report the receipt digest for the uploaded artifact' >&2
             exit 1
           }
+          branch_option=''
+          [[ "$GITHUB_REF_NAME" == main ]] || branch_option=" --branch $GITHUB_REF_NAME"
           # shellcheck disable=SC2016 # Markdown code spans, not command substitution.
-          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s`.\n' \
-            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nInstalled-pair receipt `%s`, artifact %s, sha256 `%s`. Record it with `node .github/scripts/kitchen-pair-receipt.mjs record --run %s --name %s%s`, by pull request into `%s`.\n' \
+            "${receipts[0]}" "$ARTIFACT_ID" "$local_digest" "$GITHUB_RUN_ID" "${receipts[0]}" "$branch_option" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"

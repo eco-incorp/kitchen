@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-import { assertReleaseManifest, KITCHEN_REPO, sha256, validateRelease } from './release-artifacts.mjs';
+import { assertReleaseManifest, childStatus, KITCHEN_REPO, protectedLine, releaseSource, sha256, validateRelease } from './release-artifacts.mjs';
 
 const packageFiles = new Map([
   ['kitchen-evm', ['abis.json', 'pot-profile.json']],
@@ -25,14 +25,33 @@ function parseJson(text, label) {
   }
 }
 
+// A failed read before the first write leaves nothing published; say so instead of pointing at a tag that does not exist.
 export function publishKitchen(dir, notes, env = process.env, run = execFileSync) {
+  let wrote = false, last;
+  const tracked = (command, args, options) => {
+    if ((command === 'gh' && (args[0] === 'release' || args.includes('POST'))) || (command === 'npm' && args[0] === 'publish')) {
+      wrote = true;
+    }
+    last = command;
+    return run(command, args, options);
+  };
+  try {
+    return publish(dir, notes, env, tracked);
+  } catch (error) {
+    if (wrote || (error.stdout === undefined && error.stderr === undefined)) throw error;
+    throw new Error(`${last} failed before any write (${childStatus(error)}); nothing was published`, { cause: error });
+  }
+}
+
+function publish(dir, notes, env, run) {
   const { RELEASE_PACKAGE: pkg, BASELINE: baseline, BASELINE_REF: baselineRef, VERSION: version, COMMIT: commit,
     GH_TOKEN: token } = env;
   if (env.PUBLISH !== 'true' || env.PLAN_ONLY !== 'false') throw new Error('Requires an explicit publish opt-in');
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Publish requires a workflow dispatch');
-  if (env.GITHUB_REF !== 'refs/heads/main' || env.DEFAULT_BRANCH !== 'main' || env.GITHUB_REPOSITORY !== KITCHEN_REPO) {
+  if (env.DEFAULT_BRANCH !== 'main' || env.GITHUB_REPOSITORY !== KITCHEN_REPO) {
     throw new Error('Publish only from default main in the Kitchen repository');
   }
+  const source = releaseSource(env.GITHUB_REF, pkg);
   if (!token?.trim()) throw new Error('Missing job-scoped GitHub token');
 
   const artifacts = packageFiles.get(pkg);
@@ -49,8 +68,10 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
   const baselineTag = `${prefix}${baseline}`;
   const tagRef = `refs/tags/${tag}`;
   const git = (...args) => local('git', args);
+  // Release listings grow with history; keep projected output and a large buffer so reads never truncate.
   const gh = (...args) => run('gh', args, {
     env: { ...childEnv, GH_TOKEN: token, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' }, encoding: 'utf8', stdio,
+    maxBuffer: 64 * 1024 * 1024,
   }).trim();
   const repo = `repos/${KITCHEN_REPO}`;
   const api = `${repo}/git`;
@@ -58,6 +79,21 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
 
   const localTags = new Map(git('for-each-ref', '--format=%(objectname) %(refname)', `${prefix}*`)
     .split('\n').filter(Boolean).map(line => line.split(' ').reverse()));
+  // A patch from a maintenance line never takes GitHub Latest; a release from main is the newest line (the planner
+  // refuses a main version that is not above every tag of its line), so it does. No release history is read.
+  const latest = !source.line;
+  // The baseline must be a published release, not a tag stranded before promotion. One exact-tag read; no history.
+  const published = parseJson(gh('api', `${repo}/releases/tags/${pkg}-v${baseline}`), 'baseline GitHub Release');
+  if (published?.tag_name !== `${pkg}-v${baseline}` || published.draft !== false || published.prerelease !== false) {
+    throw new Error(`${pkg}-v${baseline} is not a published GitHub Release`);
+  }
+  if (source.line) {
+    const rules = parseJson(gh('api', `${repo}/rules/branches/${encodeURIComponent(source.branch)}`, '--paginate', '--slurp'),
+      'branch rules');
+    if (!Array.isArray(rules) || !protectedLine(rules.flat())) {
+      throw new Error(`${source.branch} is not protected as a maintenance line; nothing was published`);
+    }
+  }
   if (localTags.has(tagRef)) throw new Error(`${tag} already exists locally`);
   if (localTags.get(baselineTag) !== baselineRef) throw new Error('Approved baseline ref moved');
 
@@ -116,8 +152,11 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
         || extraInstallFields.some(key => Object.hasOwn(metadata, key))) {
         throw new Error('Unexpected registry install metadata');
       }
-      const tags = npm('dist-tag', 'ls', name).trim().split('\n').filter(line => line.startsWith(`${distTag}:`));
+      const listed = npm('dist-tag', 'ls', name).trim().split('\n');
+      const tags = listed.filter(line => line.startsWith(`${distTag}:`));
       if (tags.length !== 1 || tags[0] !== `${distTag}: ${version}`) throw new Error('Unexpected registry dist-tag');
+      // Publishing with --tag never moves npm `latest`; fail if anything pointed it at a lower maintenance patch.
+      if (!latest && listed.includes(`latest: ${version}`)) throw new Error('Registry latest dist-tag points at a maintenance release');
 
       const { tarball, integrity, shasum } = metadata.dist ?? {};
       const url = typeof tarball === 'string' ? URL.parse(tarball) : null;
@@ -177,9 +216,9 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
         throw new Error('The remote package tags changed after planning');
       }
     };
-    const requireCurrentMain = () => {
-      if (gh('api', `${api}/ref/heads/main`, '--jq', '.object.sha') !== commit) {
-        throw new Error('Release source moved on main since dispatch');
+    const requireCurrentSource = () => {
+      if (gh('api', `${api}/ref/heads/${source.branch}`, '--jq', '.object.sha') !== commit) {
+        throw new Error(`Release source moved on ${source.branch} since dispatch`);
       }
     };
     const requireCandidateTag = () => {
@@ -188,7 +227,7 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
       }
     };
     requireRemoteTags(false);
-    requireCurrentMain();
+    requireCurrentSource();
 
     // Create (never update) the ref so a racing publisher cannot reuse the candidate tag.
     gh('api', `${api}/refs`, '--method', 'POST', '-f', `ref=${tagRef}`, '-f', `sha=${commit}`);
@@ -196,15 +235,20 @@ export function publishKitchen(dir, notes, env = process.env, run = execFileSync
       gh('release', 'create', tag, ...files.map(file => join(stage, file)), '--repo', KITCHEN_REPO,
         '--verify-tag', '--draft', '--title', tag, '--notes-file', notes);
       requireCandidateTag();
-      requireCurrentMain();
+      requireCurrentSource();
       requireRemoteTags(true);
-      gh('release', 'edit', tag, '--repo', KITCHEN_REPO, '--draft=false');
+      gh('release', 'edit', tag, '--repo', KITCHEN_REPO, '--draft=false', `--latest=${latest}`);
     } catch (error) {
       throw new Error(`${tag} was created; inspect the tag and release before retrying`, { cause: error });
     }
 
     try {
       requireCandidateTag();
+      // Latest is repository-wide: any package's release may hold it, but some release must.
+      const latestTag = gh('api', `${repo}/releases/latest`, '--jq', '.tag_name');
+      if (!/^kitchen-(?:evm|svm)-v\S+$/.test(latestTag) || (latestTag === tag) !== latest) {
+        throw new Error(`GitHub Latest release does not match the policy (${tag} latest: ${latest})`);
+      }
       const release = parseJson(gh('api', `${repo}/releases/tags/${tag}`), 'published GitHub Release');
       if (!Number.isSafeInteger(release?.id) || release.id <= 0 || release.tag_name !== tag
         || release.draft !== false || release.prerelease !== false || typeof release.published_at !== 'string'

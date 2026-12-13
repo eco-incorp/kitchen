@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import { profileDescriptor } from './evm-kitchen-profile.mjs';
-import { initCode, json, KITCHEN_REPO, sha256, validateRelease, version } from './release-artifacts.mjs';
+import { initCode, json, KITCHEN_REPO, releaseSource, sha256, validateRelease, version } from './release-artifacts.mjs';
 
 const require = createRequire(import.meta.url);
 const floors = new Map([['kitchen-evm', '1.5.0'], ['kitchen-svm', '1.1.0']]);
@@ -15,8 +15,11 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function plan(baseline, notes = false) {
-  const { valid, lt, rsort, inc } = require('semver');
+  const { valid, lt, rsort, inc, major, minor } = require('semver');
   if (!stableVersion.test(baseline ?? '') || !valid(baseline)) throw new Error('Specify an approved stable baseline version');
+  const lineOf = value => `${major(value)}.${minor(value)}`;
+  // Outside Actions (local planning) GITHUB_REF is unset and main's rules apply.
+  const source = process.env.GITHUB_REF === undefined ? { branch: 'main' } : releaseSource(process.env.GITHUB_REF, pkg);
   if (lt(baseline, floor)) throw new Error(`${pkg} baseline is below the published floor ${floor}`);
   if (git('rev-parse', '--is-shallow-repository') !== 'false') throw new Error('Complete Git history is required');
 
@@ -28,6 +31,17 @@ function plan(baseline, notes = false) {
     .filter(value => stableVersion.test(value) && valid(value));
   if (!reachable.includes(baseline)) throw new Error(`${tag} is not reachable from HEAD`);
   if (rsort(reachable)[0] !== baseline) throw new Error(`${tag} is not the latest reachable stable ${pkg} tag`);
+  if (process.env.GITHUB_REF !== undefined && process.env.GITHUB_SHA !== git('rev-parse', 'HEAD')) {
+    throw new Error('Checkout does not match the dispatch commit');
+  }
+  // Stable tags choose the baseline; every valid tag of a line, prereleases included, bounds the next patch.
+  const published = tags().map(name => name.slice(prefix.length)).filter(value => valid(value));
+  if (source.line) {
+    if (lineOf(baseline) !== source.line) throw new Error(`${tag} is not on the ${source.branch} maintenance line`);
+    if (rsort(published.filter(value => stableVersion.test(value) && lineOf(value) === source.line))[0] !== baseline) {
+      throw new Error(`${tag} is not the latest tag on the maintenance line ${source.line}`);
+    }
+  }
 
   const { plugins: [analyzer] } = require('../../.releaserc.js');
   const log = git('log', '-z', '--no-show-signature', '--format=%H%x00%B', `${tag}..HEAD`);
@@ -40,9 +54,17 @@ function plan(baseline, notes = false) {
   }
 
   return analyzer.analyzeCommits({}, { cwd: process.cwd(), commits, logger: { log() {} } }).then(bump => {
+    if (source.line && bump && bump !== 'patch') {
+      throw new Error(`${source.branch} takes only patch releases; its commits since ${tag} need a ${bump} release`);
+    }
     const next = bump ? inc(baseline, bump) : null;
     if (bump && !next) throw new Error(`Cannot compute version from ${bump}`);
     if (next && tags().includes(`${prefix}${next}`)) throw new Error(`${prefix}${next} already exists`);
+    // Versions on one line stay in publication order: a patch may not land below a published patch of its line.
+    const above = next && rsort(published.filter(value => lineOf(value) === lineOf(next)))[0];
+    if (above && lt(next, above)) {
+      throw new Error(`${next} is not above ${prefix}${above}; ${source.line ? `${source.branch} cannot ship below an existing tag of its line, and tags are never moved or deleted` : 'release a minor from main'}`);
+    }
     const commit = git('rev-parse', 'HEAD');
 
     if (notes) {

@@ -34,14 +34,14 @@ permissions:
 
 jobs:
   reject-untrusted-dispatch:
-    if: github.repository != 'eco-incorp/kitchen' || github.ref != 'refs/heads/main' || github.event.repository.default_branch != 'main'
+    if: github.repository != 'eco-incorp/kitchen' || (github.ref != 'refs/heads/main' && !(inputs.family == 'evm' && startsWith(github.ref, 'refs/heads/releases/kitchen-evm/'))) || github.event.repository.default_branch != 'main'
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo 'Run the manual compatibility check on the default main branch of eco-incorp/kitchen.' >&2
+          echo 'Run the manual compatibility check on main of eco-incorp/kitchen, or for EVM on its releases/kitchen-evm/<major>.<minor>.x line.' >&2
           exit 1
   evm:
-    if: inputs.family == 'evm' && github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
+    if: inputs.family == 'evm' && github.repository == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/releases/kitchen-evm/')) && github.event.repository.default_branch == 'main'
     uses: ./.github/workflows/kitchen-deploy-preflight.yml
     secrets:
       ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}

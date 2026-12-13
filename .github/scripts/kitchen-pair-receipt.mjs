@@ -87,6 +87,18 @@ export function receiptName(receipt, bytes = encode(receipt)) {
 }
 const provenanceName = name => name.replace(/\.json$/, '.provenance.json');
 const RECEIPT_NAME = /^installed-pair-v1-[a-z0-9-]+-kitchen-[0-9.]+-counterpart-[0-9.]+-[a-f0-9]{16}\.json$/;
+const EVM_LINE = /^releases\/kitchen-evm\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/;
+
+// A receipt belongs to the branch its deploy run was dispatched on: main, or for EVM the maintenance line
+// `releases/kitchen-evm/<major>.<minor>.x` of the installed Kitchen version. It is recorded into that branch only.
+function requireReceiptBranch(branch, receipt) {
+  if (branch === 'main') return;
+  const line = EVM_LINE.exec(branch ?? '')?.[1];
+  if (!line) fail('receipts are recorded only on main or a releases/kitchen-evm/<major>.<minor>.x line');
+  if (receipt.target.family !== 'evm' || receipt.kitchen.version.split('.').slice(0, 2).join('.') !== line) {
+    fail(`the receipt's Kitchen release is not on ${branch}`);
+  }
+}
 
 // Only a confirmed installed-pair check produces a receipt. A rehearsal, or an unpaired bootstrap,
 // repair or record recovery, has none, and nothing here records a fee, plan, block or slot.
@@ -122,7 +134,7 @@ export function requireReceiptFor(bytes, expected) {
 const PROVENANCE = {
   schema: v => v === PROVENANCE_SCHEMA, receipt: v => typeof v === 'string', receiptSha256: digest,
   repository: v => v === REPO, workflow: v => /^\.github\/workflows\/deploy-kitchen-(?:evm|svm)\.yml$/.test(v),
-  ref: v => v === 'refs/heads/main', headSha: v => /^[a-f0-9]{40}$/.test(v), runId: positive,
+  ref: v => v === 'refs/heads/main' || (typeof v === 'string' && v.startsWith('refs/heads/') && EVM_LINE.test(v.slice(11))), headSha: v => /^[a-f0-9]{40}$/.test(v), runId: positive,
   runAttempt: v => v === 1, environment: v => v === ENVIRONMENT, artifactId: positive, artifactDigest: v => /^sha256:[a-f0-9]{64}$/.test(v),
 };
 
@@ -137,6 +149,7 @@ export function parseProvenance(bytes, receiptBytes, name) {
       provenance.workflow !== `.github/workflows/deploy-kitchen-${receipt.target.family}.yml`) {
     fail('provenance does not bind this receipt');
   }
+  requireReceiptBranch(provenance.ref.slice('refs/heads/'.length), receipt);
   return provenance;
 }
 
@@ -176,28 +189,29 @@ function api(token, request) {
 }
 
 // Reads the run and the named artifact back from GitHub and returns the receipt and its provenance
-// only when the run is an approved, successful, first-attempt main dispatch of a deploy workflow and
+// only when the run is an approved, successful, first-attempt dispatch of a deploy workflow on `branch` and
 // the downloaded bytes match the digest GitHub recorded for the artifact.
-export async function fetchVerifiedReceipt({ runId, name, token = process.env.GH_TOKEN, request = fetch }) {
+export async function fetchVerifiedReceipt({ runId, name, branch = 'main', token = process.env.GH_TOKEN, request = fetch }) {
   if (!positive(runId)) fail('run ID');
+  if (branch !== 'main' && !EVM_LINE.test(branch ?? '')) fail('receipts are recorded only on main or a releases/kitchen-evm/<major>.<minor>.x line');
   if (!RECEIPT_NAME.test(name ?? '')) fail('artifact name');
   const github = api(token, request);
   const run = await github.json(`actions/runs/${runId}`);
   const family = /^\.github\/workflows\/deploy-kitchen-(evm|svm)\.yml$/.exec(run?.path ?? '')?.[1];
   if (run?.id !== runId || run.repository?.full_name !== REPO || !family || run.event !== 'workflow_dispatch' ||
-      run.head_branch !== 'main' || run.run_attempt !== 1 || run.status !== 'completed' || run.conclusion !== 'success' ||
+      run.head_branch !== branch || run.run_attempt !== 1 || run.status !== 'completed' || run.conclusion !== 'success' ||
       !/^[a-f0-9]{40}$/.test(run.head_sha ?? '')) {
-    fail('the run is not a successful first-attempt main dispatch of a Kitchen deploy workflow');
+    fail(`the run is not a successful first-attempt ${branch} dispatch of a Kitchen deploy workflow`);
   }
   const [approvals, onMain, listing] = await Promise.all([
     github.json(`actions/runs/${runId}/approvals`),
-    github.json(`compare/${run.head_sha}...main`),
+    github.json(`compare/${run.head_sha}...${branch}`),
     github.json(`actions/runs/${runId}/artifacts?name=${encodeURIComponent(name)}&per_page=100`),
   ]);
   const approved = Array.isArray(approvals) && approvals.filter(entry =>
     entry?.environments?.some(environment => environment?.name === ENVIRONMENT));
   if (!approved?.length || !approved.every(entry => entry.state === 'approved')) fail(`the run has no approval for ${ENVIRONMENT}`);
-  if (!['ahead', 'identical'].includes(onMain?.status)) fail('the run commit is not on main');
+  if (!['ahead', 'identical'].includes(onMain?.status)) fail(`the run commit is not on ${branch}`);
   const matches = Array.isArray(listing?.artifacts) ? listing.artifacts.filter(item => item?.name === name) : [];
   const [artifact] = matches;
   if (matches.length !== 1 || artifact.expired !== false || !positive(artifact.id) || artifact.workflow_run?.id !== runId ||
@@ -209,7 +223,7 @@ export async function fetchVerifiedReceipt({ runId, name, token = process.env.GH
   const receipt = parseReceipt(bytes, name);
   if (receipt.target.family !== family) fail('the receipt family differs from the deploy workflow');
   const provenance = encode({ schema: PROVENANCE_SCHEMA, receipt: name, receiptSha256: sha256(bytes), repository: REPO,
-    workflow: run.path, ref: 'refs/heads/main', headSha: run.head_sha, runId, runAttempt: 1, environment: ENVIRONMENT,
+    workflow: run.path, ref: `refs/heads/${branch}`, headSha: run.head_sha, runId, runAttempt: 1, environment: ENVIRONMENT,
     artifactId: artifact.id, artifactDigest: artifact.digest });
   parseProvenance(provenance, bytes, name);
   return { name, bytes, provenance };
@@ -226,15 +240,21 @@ export async function recordReceipt({ dir = RECEIPT_DIR, ...options }) {
   if (existsSync(receiptPath) && !readFileSync(receiptPath).equals(bytes)) fail(`${name} is already recorded with different bytes`);
   if (!existsSync(receiptPath)) writeFileSync(receiptPath, bytes, { flag: 'wx' });
   if (existsSync(provenancePath)) {
-    return { name, recorded: false, runId: parseProvenance(readFileSync(provenancePath), bytes, name).runId };
+    const recorded = parseProvenance(readFileSync(provenancePath), bytes, name);
+    // A line cut from main inherits main's receipts; the same pair recorded here from another branch is not this branch's.
+    if (recorded.ref !== JSON.parse(provenance).ref) {
+      fail(`${name} is already recorded from ${recorded.ref}; it cannot be recorded again from ${JSON.parse(provenance).ref}`);
+    }
+    return { name, recorded: false, runId: recorded.runId };
   }
   writeFileSync(provenancePath, provenance, { flag: 'wx' });
   return { name, recorded: true, runId: options.runId };
 }
 
-async function verifyAgainstRun({ name, receiptBytes, provenanceBytes, ...options }) {
+async function verifyAgainstRun({ name, receiptBytes, provenanceBytes, branch = 'main', ...options }) {
   const provenance = parseProvenance(provenanceBytes, receiptBytes, name);
-  const fetched = await fetchVerifiedReceipt({ ...options, runId: provenance.runId, name });
+  if (provenance.ref !== `refs/heads/${branch}`) fail(`${name} was recorded from ${provenance.ref}, not ${branch}`);
+  const fetched = await fetchVerifiedReceipt({ ...options, branch, runId: provenance.runId, name });
   if (!fetched.bytes.equals(receiptBytes) || !fetched.provenance.equals(provenanceBytes)) {
     fail('the receipt differs from its workflow artifact');
   }
@@ -272,7 +292,7 @@ async function receiptEntries(github, commit) {
 // nor base-branch progress change what is checked. Entries are compared by Git mode, type and object ID, and the bytes
 // of each added receipt pair are read as blobs by object ID and verified against its GitHub run and artifact. Receipts
 // are append-only: only added regular files that form receipt pairs, and README changes, are accepted.
-export async function checkCommitRange({ baseSha, headSha, token = process.env.GH_TOKEN, request = fetch }) {
+export async function checkCommitRange({ baseSha, headSha, branch = 'main', token = process.env.GH_TOKEN, request = fetch }) {
   if (!commitId.test(baseSha ?? '') || !commitId.test(headSha ?? '')) fail('exact base and head commits');
   const github = api(token, request);
   const comparison = await github.json(`compare/${baseSha}...${headSha}`);
@@ -308,7 +328,7 @@ export async function checkCommitRange({ baseSha, headSha, token = process.env.G
     return bytes;
   };
   for (const name of receipts.sort()) {
-    const provenance = await verifyAgainstRun({ token, request, name, receiptBytes: await read(name), provenanceBytes: await read(provenanceName(name)) });
+    const provenance = await verifyAgainstRun({ token, request, branch, name, receiptBytes: await read(name), provenanceBytes: await read(provenanceName(name)) });
     console.log(`${name} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
   }
   return receipts;
@@ -341,14 +361,17 @@ export function checkTracked({ dir = RECEIPT_DIR, base, git = args => execFileSy
   return { count: receipts.length, added };
 }
 
+// The trusted workflow's event: exact base and head commits, and the base branch a receipt must belong to.
+export const checkPrOptions = env => ({ baseSha: env.BASE_SHA, headSha: env.HEAD_SHA, branch: env.BASE_REF });
+
 async function main(argv) {
   const option = name => { const index = argv.indexOf(`--${name}`); return index === -1 ? undefined : argv[index + 1]; };
   const [command] = argv;
   if (command === 'record') {
-    const { name, recorded, runId } = await recordReceipt({ runId: Number(option('run')), name: option('name') });
+    const { name, recorded, runId } = await recordReceipt({ runId: Number(option('run')), name: option('name'), branch: option('branch') ?? 'main' });
     console.log(recorded ? `Recorded ${name} from run ${runId}` : `${name} is already recorded from run ${runId}; nothing changed`);
   } else if (command === 'verify') {
-    const provenance = await verifyRecorded({ name: option('name') });
+    const provenance = await verifyRecorded({ name: option('name'), branch: option('branch') ?? 'main' });
     console.log(`${option('name')} matches run ${provenance.runId} artifact ${provenance.artifactId}`);
   } else if (command === 'check') {
     const { count, added } = checkTracked({ base: option('base') });
@@ -357,9 +380,9 @@ async function main(argv) {
       fail('the base branch cannot verify receipts yet, so no receipt can be added');
     }
   } else if (command === 'check-pr') {
-    const verified = await checkCommitRange({ baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA });
+    const verified = await checkCommitRange(checkPrOptions(process.env));
     console.log(verified.length ? `Verified ${verified.length} added installed-pair receipts against their runs` : 'No receipt pair added; nothing to verify');
-  } else fail('expected record --run <id> --name <file>, verify --name <file>, check [--base <commit>], or check-pr');
+  } else fail('expected record --run <id> --name <file> [--branch <branch>], verify --name <file> [--branch <branch>], check [--base <commit>], or check-pr');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

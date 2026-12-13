@@ -1,3 +1,4 @@
+// Import-free: sparse checkouts ship this file without the release scripts.
 import { pathToFileURL } from 'node:url';
 
 const repo = 'eco-incorp/kitchen';
@@ -5,13 +6,18 @@ const repo = 'eco-incorp/kitchen';
 const fail = reason => { throw new Error(`Kitchen write approval: ${reason}`); };
 const positiveId = id => Number.isSafeInteger(id) && id > 0;
 
-export async function requireWriteApproval(environment, env = process.env, request = fetch) {
+// Every write runs from main. Kitchen EVM release, deploy, verification and fee writers (`--evm-line`) may also run from a
+// maintenance branch `releases/kitchen-evm/<M>.<m>.x`; their scripts bind the release to that line.
+export async function requireWriteApproval(environment, env = process.env, request = fetch, { evmLine = false } = {}) {
   const { GH_TOKEN: token, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: sha } = env;
-  if (env.GITHUB_REPOSITORY !== repo || env.GITHUB_REF !== 'refs/heads/main' ||
+  const line = /^refs\/heads\/(releases\/kitchen-evm\/(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.x)$/.exec(env.GITHUB_REF ?? '');
+  const branch = env.GITHUB_REF === 'refs/heads/main' ? 'main'
+    : evmLine && line ? line[1] : undefined;
+  if (env.GITHUB_REPOSITORY !== repo || !branch ||
       env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || attempt !== '1' || !/^[1-9]\d*$/.test(id ?? '') ||
       !positiveId(Number(id)) || !/^[a-f0-9]{40}$/.test(sha ?? '') || !token?.trim() ||
       !/^[a-z][a-z0-9-]*$/.test(environment ?? '')) {
-    fail('requires a fresh main-branch dispatch in the Kitchen repository');
+    fail('requires a fresh dispatch from main, or from a Kitchen EVM maintenance branch for an EVM writer, in the Kitchen repository');
   }
 
   const read = path => request(`https://api.github.com/repos/${repo}/${path}`, {
@@ -26,7 +32,7 @@ export async function requireWriteApproval(environment, env = process.env, reque
     read(`actions/runs/${id}`), read(`environments/${environment}`), read(`actions/runs/${id}/approvals`),
   ]);
   if (run?.id !== Number(id) || run.run_attempt !== 1 || run.event !== 'workflow_dispatch' ||
-      run.head_branch !== 'main' || run.head_sha !== sha || !positiveId(run.actor?.id)) {
+      run.head_branch !== branch || run.head_sha !== sha || !positiveId(run.actor?.id)) {
     fail('GitHub run does not match the fresh dispatch');
   }
 
@@ -46,8 +52,15 @@ export async function requireWriteApproval(environment, env = process.env, reque
   }
 }
 
+// `[--evm-line] <environment>`: the flag opts a Kitchen EVM release, deploy, verification or fee writer into maintenance lines.
+export function approvalArguments(argv) {
+  const evmLine = argv[0] === '--evm-line';
+  return { environment: argv[evmLine ? 1 : 0], evmLine };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await requireWriteApproval(process.argv[2]).catch(error => {
+  const { environment, evmLine } = approvalArguments(process.argv.slice(2));
+  await requireWriteApproval(environment, process.env, fetch, { evmLine }).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

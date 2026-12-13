@@ -15,7 +15,7 @@ const policy = { id: 61, name: environment, protection_rules: [
 ] };
 const approval = { state: 'approved', user: { id: 101 }, environments: [{ id: policy.id, name: environment }] };
 
-async function fixture({ variables = env, rule = policy, reviews = [approval], job = run, badStatus } = {}) {
+async function fixture({ variables = env, rule = policy, reviews = [approval], job = run, badStatus, evmLine } = {}) {
   const { requireWriteApproval } = await helper;
   return requireWriteApproval(environment, variables, async (url, opts) => {
     assert.equal(new URL(url).origin, 'https://api.github.com');
@@ -30,11 +30,27 @@ async function fixture({ variables = env, rule = policy, reviews = [approval], j
     };
     assert.ok(Object.hasOwn(resources, path));
     return Response.json(resources[path], { status: path === badStatus ? 403 : 200 });
-  });
+  }, { evmLine });
 }
 
 test('a fresh dispatch with approved protection can write', async () => {
   await fixture();
+});
+
+test('only an EVM writer may write from a Kitchen EVM maintenance branch', async () => {
+  const branch = 'releases/kitchen-evm/1.5.x';
+  const variables = { ...env, GITHUB_REF: `refs/heads/${branch}` };
+  const job = { ...run, head_branch: branch };
+  await fixture({ variables, job, evmLine: true });
+  await fixture({ evmLine: true });
+  for (const options of [
+    { variables, job },
+    { variables, job: run, evmLine: true },
+    { variables: { ...variables, GITHUB_REF: 'refs/heads/releases/kitchen-svm/1.5.x' }, job: { ...run, head_branch: 'releases/kitchen-svm/1.5.x' }, evmLine: true },
+    { variables: { ...variables, GITHUB_REF: 'refs/heads/releases/kitchen-evm/1.5' }, job, evmLine: true },
+  ]) {
+    await assert.rejects(fixture(options), /Kitchen write approval/);
+  }
 });
 
 test('a configured reviewer can approve their own dispatch only when the policy permits it', async () => {
@@ -66,4 +82,11 @@ test('auto-created environment, unavailable API, and unrelated or stale approval
   ]) {
     await assert.rejects(fixture(options), /Kitchen write approval/);
   }
+});
+
+test('the approval CLI opts into maintenance lines only with a leading --evm-line', async () => {
+  const { approvalArguments } = await helper;
+  assert.deepEqual(approvalArguments(['release-deploy']), { environment: 'release-deploy', evmLine: false });
+  assert.deepEqual(approvalArguments(['--evm-line', 'release-deploy']), { environment: 'release-deploy', evmLine: true });
+  assert.deepEqual(approvalArguments(['release-deploy', '--evm-line']), { environment: 'release-deploy', evmLine: false });
 });

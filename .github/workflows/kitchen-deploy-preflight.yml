@@ -54,7 +54,7 @@ permissions:
 
 jobs:
   rehearse:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.family == 'evm' || inputs.family == 'svm')
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'eco-incorp/kitchen' && github.event.repository.full_name == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || (inputs.family == 'evm' && startsWith(github.ref, 'refs/heads/releases/kitchen-evm/'))) && github.event.repository.default_branch == 'main' && (inputs.family == 'evm' || inputs.family == 'svm')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -69,7 +69,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       COUNTERPART_VERSION: ${{ inputs.engine_version }}
-      REQUIRE_PAIRED: ${{ github.workflow_ref != format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-{0}.yml@refs/heads/main', inputs.family) }}
+      REQUIRE_PAIRED: ${{ github.workflow_ref != format('eco-incorp/kitchen/.github/workflows/deploy-kitchen-{0}.yml@{1}', inputs.family, github.ref) }}
       RECORD_ONLY: ${{ inputs.record_only }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

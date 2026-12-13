@@ -32,7 +32,8 @@ test("fee apply needs explicit opt-in, passed preflight and environment approval
   assert.equal(input.type, "boolean");
   assert.equal(input.default, false);
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.equal(preflight.if, "github.repository == 'eco-incorp/kitchen' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'");
+  // EVM fee changes also run on a Kitchen EVM maintenance line; Solana fee changes stay on main.
+  assert.equal(preflight.if, "github.repository == 'eco-incorp/kitchen' && (github.ref == 'refs/heads/main' || (!startsWith(inputs.chain, 'solana-') && startsWith(github.ref, 'refs/heads/releases/kitchen-evm/'))) && github.event.repository.default_branch == 'main'");
   assert.equal(apply.if, `${preflight.if} && inputs.apply == true`);
   assert.equal(apply.needs, "preflight");
   assert.equal(preflight.environment, undefined);
