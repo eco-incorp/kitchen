@@ -400,6 +400,20 @@ contract PotRouterTest is Test {
         assertEq(pot.router(), address(router));
     }
 
+    /// @notice A cook ending on a new venue that returns the exact decline, rather than reverting
+    ///         with it, reverts `RouterMissingDecline`: a decline counts only as a revert.
+    function test_aCookEndingOnARouterThatReturnsTheDeclineReverts() public {
+        address s = _stub();
+        address returning = address(new ReturningDeclineRouter());
+        _force(returning);
+        bytes memory program = Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(returning)));
+        vm.prank(potOwner);
+        (bool ok, bytes memory reason) = address(pot).call(abi.encodeCall(Pot.cook, (s, program)));
+        assertFalse(ok, "refused");
+        assertEq(reason, abi.encodeWithSelector(Pot.RouterMissingDecline.selector));
+        assertEq(pot.router(), address(router));
+    }
+
     /// @notice A Kitchen that reverts approves nothing, even when its revert data is the venue's
     ///         address word.
     function test_aRevertingKitchenNamingTheVenueApprovesNothing() public {
