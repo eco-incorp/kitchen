@@ -1,5 +1,21 @@
 # kitchen-evm v1 stability declaration
 
+## Pending v1 patch: a flash program runs only on the engine that armed it
+
+`Router.flash` now records `keccak256(keccak256(program), venue, engine)`, the engine being the one
+the Pot reports in flight when `flash` is called, and the venue's callback compares the same triple
+with the venue calling back and the engine in flight then. A callback reached while a cook on
+another engine is in flight used to run the program on that engine; it now reverts
+`CallbackMismatch()` before any engine is called.
+
+- **Unchanged:** a plain swap (nothing armed), a flash whose callback arrives on the engine that
+  armed it, and a callback with no engine in flight, which still reverts `CallbackNotRun()`.
+- **Gas:** about 640 to 800 more per flash, for one `inFlightEngine()` read and one more word in
+  each hash. A plain swap costs the same.
+- **Identity:** the Router's creation code changes, so it deploys at a new content address and
+  reaches only Pots that move to it. Kitchen and Pot bytecode, the Pot profile, storage layout and
+  the ABI are unchanged.
+
 ## Pending v1 patch: a Pot's Router can only be set to the Kitchen's current Router
 
 This change applies to Pots minted by an implementation built from this tree. Their functions and events
