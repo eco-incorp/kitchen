@@ -109,9 +109,9 @@ contract Router is IRouter {
     bytes32 private constant V4_CONTEXT_SLOT = keccak256("SauceRouter.v4Context");
     /// @dev The Vault the in-flight Infinity lock was sent to.
     bytes32 private constant INFINITY_CONTEXT_SLOT = keccak256("SauceRouter.infinityContext");
-    /// @dev `keccak256(keccak256(program), venue)` of what {flash} armed, or 0. The program itself
-    ///      travels through the venue — see {flash} — so only this word is held here, binding the
-    ///      program to the venue whose callback may run it.
+    /// @dev `keccak256(keccak256(program), venue, engine)` of what {flash} armed, or 0. The program
+    ///      itself travels through the venue — see {flash} — so only this word is held here, binding
+    ///      the program to the venue whose callback may run it and the engine it runs on.
     bytes32 private constant CALLBACK_SLOT = keccak256("SauceRouter.flashFragment");
     /// @dev Nonzero while one of this Pot's swaps or flashes is in flight ({_openLeg}). This Router
     ///      only writes it; a Dispatcher reads it, under this exact preimage, before it runs a handler.
@@ -243,9 +243,11 @@ contract Router is IRouter {
     ///      pool hands back to its callback, and for V4 and Infinity the unlock/lock payload, which is
     ///      this call's calldata. A venue forwards those bytes, but nothing stops a dishonest one
     ///      from forwarding others, and the callback runs them AS THE POT. So {flash} records the
-    ///      program's hash, bound to the swap's venue, before the swap, and the callback runs only
-    ///      bytes matching it from that venue, clearing the record first. Carrying the hash rather
-    ///      than the program in transient storage costs one slot however long the program is.
+    ///      program's hash, bound to the swap's venue and to the cook's engine, before the swap, and
+    ///      the callback runs only bytes matching it from that venue on that engine, clearing the
+    ///      record first. A cook nested inside the venue call runs its own engine, so the program
+    ///      never runs on an engine other than the one that armed it. Carrying the hash rather than
+    ///      the program in transient storage costs one slot however long the program is.
     ///
     ///      `swap` is decoded and dispatched here rather than re-entered, so the swap runs through
     ///      the same internal path its plain method does, with the program as its venue data.
@@ -256,6 +258,8 @@ contract Router is IRouter {
         if (callback.length == 0) {
             revert EmptyProgram();
         }
+        // Read before the program is copied out: the call writes from the free memory pointer.
+        address engine = IPot(address(this)).inFlightEngine();
         bytes32 slot = CALLBACK_SLOT;
         bytes32 armed;
         bytes32 outerArmed;
@@ -268,9 +272,13 @@ contract Router is IRouter {
             if gt(swap.length, 35) {
                 venue := and(calldataload(add(swap.offset, 4)), 0xffffffffffffffffffffffffffffffffffffffff)
             }
-            mstore(0, keccak256(ptr, callback.length))
-            mstore(0x20, venue)
-            armed := keccak256(0, 0x40)
+            // The commitment is written past the program's bytes, so the scratch words and the free
+            // memory pointer at 0x40 are left alone.
+            let commitment := add(ptr, callback.length)
+            mstore(commitment, keccak256(ptr, callback.length))
+            mstore(add(commitment, 0x20), venue)
+            mstore(add(commitment, 0x40), engine)
+            armed := keccak256(commitment, 0x60)
             // What this flash found armed, put back below: a flash run inside an outer flash's venue
             // call would otherwise leave the outer one disarmed, and its venue paid.
             outerArmed := tload(slot)
@@ -860,12 +868,13 @@ contract Router is IRouter {
     // =============================================================================
 
     /// @dev Run the program {flash} armed, if it is the one this venue handed back. Unarmed — every
-    ///      plain swap — this is one transient read and venue data is never run. Armed, the program
-    ///      and the calling venue must hash to the armed value (`keccak256(keccak256(program), venue)`,
-    ///      the venue being the one the swap named), so a program armed for one venue runs for no
-    ///      other; the record is cleared BEFORE it runs, so a nested callback
-    ///      cannot run it again and {flash} can see that it ran. It runs by delegatecall into the
-    ///      in-flight cook's engine, as the Pot, and its revert is bubbled.
+    ///      plain swap — this is one transient read and venue data is never run. Armed, the program,
+    ///      the calling venue and the in-flight engine must hash to the armed value
+    ///      (`keccak256(keccak256(program), venue, engine)`, the venue being the one the swap named
+    ///      and the engine the one whose cook called {flash}), so a program armed for one venue runs
+    ///      for no other, and a cook the venue nests on another engine cannot run it; the record is
+    ///      cleared BEFORE it runs, so a nested callback cannot run it again and {flash} can see that
+    ///      it ran. It runs by delegatecall into that engine, as the Pot, and its revert is bubbled.
     function _runCallback(
         bytes calldata callback
     ) private {
@@ -888,10 +897,14 @@ contract Router is IRouter {
         assembly ("memory-safe") {
             let ptr := mload(0x40)
             calldatacopy(ptr, callback.offset, callback.length)
-            // Bound to the venue calling back: a program armed for one venue runs for no other.
-            mstore(0, keccak256(ptr, callback.length))
-            mstore(0x20, caller())
-            matches := eq(keccak256(0, 0x40), armed)
+            // Bound to the venue calling back and the engine in flight: a program armed for one venue
+            // or engine runs for no other. Hashed past the program's bytes, which the delegatecall
+            // below still reads, as {flash} hashed it.
+            let commitment := add(ptr, callback.length)
+            mstore(commitment, keccak256(ptr, callback.length))
+            mstore(add(commitment, 0x20), caller())
+            mstore(add(commitment, 0x40), engine)
+            matches := eq(keccak256(commitment, 0x60), armed)
             if matches {
                 tstore(slot, 0)
                 if iszero(delegatecall(gas(), engine, ptr, callback.length, 0, 0)) {
