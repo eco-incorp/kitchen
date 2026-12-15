@@ -238,9 +238,11 @@ interface IRouter is
     ///      swap reverts.
     ///
     ///      The program travels through the venue, as the data its callback hands back, and runs only
-    ///      if it hashes, with the venue calling back, to what this call recorded; anything else, and
-    ///      a program handed back by another venue, reverts {CallbackMismatch}. A flash inside the
-    ///      call of an outer flash's venue restores the outer record when it ends.
+    ///      if it hashes, with the venue calling back and the engine in flight, to what this call
+    ///      recorded with its venue and its cook's engine; anything else, a program handed back by
+    ///      another venue, and a callback reached while a cook on another engine is in flight, reverts
+    ///      {CallbackMismatch}. A flash inside the call of an outer flash's venue restores the outer
+    ///      record when it ends.
     ///      Reverts {CallbackNotRun} if the venue never called back, which includes a swap of zero
     ///      and a Maverick swap that filled nothing, so a flash leg cannot be skipped silently.
     ///      Returns what `swap` returns.
