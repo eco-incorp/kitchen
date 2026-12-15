@@ -18,6 +18,10 @@ release. It covers exactly these changes:
   be a dynamic Pot's venue at mint: `Kitchen.setRouter` refuses it (`RouterMissingDecline()`), and
   minting a dynamic Pot on it fails. The deploy rehearsal mints a dynamic Pot too, so such a Router
   stops a release before apply.
+- **A Dispatcher with no code** cannot be a dynamic Pot's: the Pot constructor refuses it with the
+  new error `Pot.DispatcherHasNoCode()`, as the Kitchen constructor already refuses one with
+  `Kitchen.DispatcherHasNoCode()`. Both Pot refusals at mint reach a `deployPot` caller as
+  `Kitchen.PotDeploymentFailed()`, not under their own names.
 - **Identity.** The `Dispatcher` takes no constructor argument, so its content address does not
   depend on the Router. The Kitchen implementation takes the Dispatcher as its one constructor
   argument and exposes `dispatcher()`; its content address binds it, so the Dispatcher deploys

@@ -42,6 +42,17 @@ contract AnsweringRouter {
     fallback() external payable { }
 }
 
+/// @dev Returns, rather than reverts with, the exact decline for every selector. A decline counts
+///      only as a revert, so every check must take this as an answer.
+contract ReturningDeclineRouter {
+    fallback() external payable {
+        bytes memory decline = abi.encodeWithSelector(Router.UnknownSelector.selector, msg.sig);
+        assembly {
+            return(add(decline, 0x20), mload(decline))
+        }
+    }
+}
+
 /// @dev Delegatecalled by {Pot.cook}: moves the hosting Pot's venue through a self-call, the path
 ///      the Pot's `address(this)` allowance exists for.
 contract SettingEngine {
@@ -117,6 +128,32 @@ contract PotRouterTest is Test {
         );
         vm.expectRevert(Kitchen.PotDeploymentFailed.selector);
         kitchen.deployPot(potOwner, bytes32(uint256(1)));
+    }
+
+    /// @notice The exact decline data in a successful return is not a decline: the Kitchen refuses
+    ///         such a Router, a dynamic Pot is not minted on it, and behind it the Dispatcher
+    ///         takes every selector as declared, so no handler can be registered for one.
+    function test_theDeclineReturnedRatherThanRevertedIsNotADecline() public {
+        address returning = address(new ReturningDeclineRouter());
+
+        vm.prank(operator);
+        vm.expectRevert(Pot.RouterMissingDecline.selector);
+        kitchen.setRouter(returning);
+
+        vm.store(
+            address(kitchen),
+            bytes32(uint256(0x5384a20a2274531eff1a9d6e0fd4a21c7fd0f38287b942efdb9af2a20efe5a01)),
+            bytes32(uint256(uint160(returning)))
+        );
+        vm.expectRevert(Kitchen.PotDeploymentFailed.selector);
+        kitchen.deployPot(potOwner, bytes32(uint256(1)));
+
+        bytes4 selector = bytes4(keccak256("handle()"));
+        vm.store(address(pot), VENUE_ROUTER_LOCATION, bytes32(uint256(uint160(returning))));
+        address engine = address(new StubEngine());
+        vm.prank(potOwner);
+        vm.expectRevert(abi.encodeWithSelector(Dispatcher.RouterSelector.selector, selector));
+        Dispatcher(payable(address(pot))).addHandler(selector, engine, hex"01", 0, false);
     }
 
     // =========================================================================
