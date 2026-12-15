@@ -23,14 +23,15 @@ and `Pot.dispatcher()` names it for good. The Router its swaps and callbacks run
 `sauce.storage.VenueRouter` and read with `Pot.router()`, as on every Pot. The Pot is minted on the Kitchen's
 Router as its venue, which must decline `0xffffffff` with the exact `UnknownSelector` error.
 
-The venue moves only to the Kitchen's current Router, and only when the Pot's owner, or the Pot
-itself, calls `upgradeRouter()`, which follows whatever Router the Kitchen names when it runs.
+The venue moves only to the Kitchen's current Router: through `upgradeRouter()`, called by the
+Pot's owner or the Pot itself, which follows whatever Router the Kitchen names when it runs, or by
+a cook that ends on that Router.
 
-It refuses while a swap or flash leg is in flight (`SwapInFlight`), and refuses a Kitchen Router
-with no code (`RouterHasNoCode`) or without the exact decline (`RouterMissingDecline`). When the venue
-is already that Router it writes and emits nothing; otherwise the Pot emits `RouterSet(router)`,
-as it does at mint. A Kitchen Router
-change alone moves no Pot. There is no owner-chosen Router and no rollback: the Kitchen may publish
+`upgradeRouter()` refuses while a swap or flash leg is in flight (`SwapInFlight`), and refuses a
+Kitchen Router with no code (`RouterHasNoCode`) or without the exact decline
+(`RouterMissingDecline`). When the venue is already that Router it writes and emits nothing;
+otherwise the Pot emits `RouterSet(router)`, as it does at mint. A Kitchen Router change alone
+moves no Pot. There is no owner-chosen Router and no rollback: the Kitchen may publish
 an earlier Router that carries the decline again, and each owner may follow it. A Router from
 before the decline comes back only together with its implementation (see [Rollout](#rollout)).
 Fixed and Shared Pots refuse it (`RouterFixed`). The legacy `setRouter(address)` selector reverts
