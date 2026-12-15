@@ -373,18 +373,25 @@ async function recordedPair(pair = svm) {
 
 test('the trusted receipt workflow runs only base-branch code with a read-only token', () => {
   const { on, permissions, jobs } = workflow('receipt-provenance');
-  assert.deepEqual(Object.keys(on), ['pull_request_target']);
+  // pull_request_target runs the default branch's workflow. A merge queue entry (merge_group) runs the entry's
+  // workflow, which a pull_request_target run of the base branch's copy has already gated; on both events the
+  // verifier itself is checked out at the event's base commit, never the head.
+  assert.deepEqual(Object.keys(on), ['pull_request_target', 'merge_group']);
+  assert.equal(on.merge_group, null);
   assert.deepEqual(permissions, { actions: 'read', contents: 'read' });
   const [[, job], ...others] = Object.entries(jobs);
   assert.equal(others.length, 0);
   assert.equal(job.permissions, undefined);
   const [checkout, node, verify] = job.steps;
   assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
-  assert.deepEqual(checkout.with, { ref: '${{ github.event.pull_request.base.sha }}', 'persist-credentials': false });
+  assert.deepEqual(checkout.with, { ref: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}',
+    'persist-credentials': false });
   assert.match(node.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
-  assert.equal(verify.run, 'node .github/scripts/kitchen-pair-receipt.mjs check-pr');
-  assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}', BASE_SHA: '${{ github.event.pull_request.base.sha }}',
-    HEAD_SHA: '${{ github.event.pull_request.head.sha }}', BASE_REF: '${{ github.event.pull_request.base.ref }}' });
+  assert.equal(verify.run, 'BASE_REF="${BASE_REF#refs/heads/}" node .github/scripts/kitchen-pair-receipt.mjs check-pr');
+  assert.deepEqual(verify.env, { GH_TOKEN: '${{ github.token }}',
+    BASE_SHA: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}',
+    HEAD_SHA: '${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}',
+    BASE_REF: '${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}' });
   assert.equal(job.steps.length, 3);
   assert.ok(!JSON.stringify(jobs).includes('secrets.'));
   // With the base commit missing its verifier, the trusted step fails visibly rather than passing.
