@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
 
 permissions:
   contents: read
@@ -44,7 +45,8 @@ jobs:
           node-version: 22.22.2
       - name: Check recorded receipts
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # A merge queue entry has no pull_request payload; its base is merge_group.base_sha.
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if [[ -z "$BASE_SHA" ]]; then
             node .github/scripts/kitchen-pair-receipt.mjs check
