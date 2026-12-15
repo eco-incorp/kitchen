@@ -10,6 +10,10 @@ on:
   # `edited` re-runs the check when a pull request is retargeted to another base branch.
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
+  # A merge queue entry is verified the same way: the verifier is checked out at the entry's base commit, and the
+  # receipts directory of the entry's head commit is compared with that base. merge_group carries no pull_request
+  # payload, so the commits and branch come from github.event.merge_group.
+  merge_group:
 
 permissions:
   actions: read
@@ -22,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -30,7 +34,8 @@ jobs:
       - name: Verify receipt pairs with the base branch's verifier
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: node .github/scripts/kitchen-pair-receipt.mjs check-pr
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+        # merge_group.base_ref is fully qualified (refs/heads/main); the verifier expects the branch name.
+        run: BASE_REF="${BASE_REF#refs/heads/}" node .github/scripts/kitchen-pair-receipt.mjs check-pr
