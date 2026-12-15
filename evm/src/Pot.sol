@@ -76,6 +76,8 @@ contract Pot {
     ///         Private Pot was being minted on it, so its {Dispatcher} could not tell a handler's
     ///         selector from the Router's.
     error RouterMissingDecline();
+    /// @notice Thrown at construction when a dynamic Pot is given a Dispatcher address with no code.
+    error DispatcherHasNoCode();
     /// @notice The Kitchen had no Router when this Pot was being minted: a fresh proxy before its
     ///         first `setRouter`, or an upgrade that did not pass one.
     error RouterUnset();
@@ -235,6 +237,9 @@ contract Pot {
             if (ok || keccak256(answer) != keccak256(abi.encodeWithSelector(0xc2a825f5, bytes4(0xffffffff)))) {
                 revert RouterMissingDecline();
             }
+            if (dispatcher_.code.length == 0) {
+                revert DispatcherHasNoCode();
+            }
             dispatcher = dispatcher_;
             assembly {
                 sstore(VENUE_ROUTER_LOCATION, startingRouter)
@@ -316,10 +321,10 @@ contract Pot {
     ///      A PRIVATE POT TAKES THEM WHETHER OR NOT ITS ROUTER IS FIXED. The nonce bitmap lives in
     ///      this account's storage and a cooked program can write any of it, so a program the owner
     ///      cooks can clear a spent bit and leave an unexpired signature — public in the calldata
-    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own, and an owner who
-    /// signs nothing carries none of it. Fixing the Router answers a different question, and keying this on it would be
-    /// permanent: `routerFixed` is
-    ///      in the CREATE3 proxy salt, so there is no re-minting at the same address without it.
+    ///      that spent it — to run again for whoever resubmits it. That exposure is the owner's own,
+    ///      and an owner who signs nothing carries none of it. Fixing the Router answers a different
+    ///      question, and keying this on it would be permanent: `routerFixed` is in the CREATE3 proxy
+    ///      salt, so there is no re-minting at the same address without it.
     ///
     ///      As with {cook}, CALLERS MUST USE A RAW CALL AND NOT ABI-DECODE THE RESULT.
     function cookSigned(

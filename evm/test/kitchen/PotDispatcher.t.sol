@@ -454,6 +454,18 @@ contract PotDispatcherTest is Test {
         this.deploy(initCode);
     }
 
+    /// @notice A dynamic Pot refuses a Dispatcher with no code at construction, on its own and not
+    ///         only through the Kitchen's constructor check. A fixed-Router Pot takes no Dispatcher
+    ///         and still mints.
+    function test_dynamicPotRefusesACodelessDispatcher() public {
+        vm.etch(address(dispatcher), "");
+        vm.expectRevert(Kitchen.PotDeploymentFailed.selector);
+        kitchen.deployPot(potOwner, bytes32(uint256(1)));
+
+        address fixedPot = kitchen.deployPot(potOwner, bytes32(uint256(1)), true);
+        assertGt(fixedPot.code.length, 0);
+    }
+
     /// @notice A Shared or a fixed-Router Pot whose Router were a Dispatcher still could not register:
     ///         their programs are other people's.
     function test_sharedAndFixedPotsCannotRegister() public {
