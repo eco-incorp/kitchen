@@ -108,15 +108,19 @@ export function initCode(artifact, router, context) {
     if (!/^0x[0-9a-f]{40}$/i.test(router ?? "")) throw new Error("this initcode needs its Router");
     return artifact.bytecode + router.slice(2).toLowerCase().padStart(64, "0");
   }
-  if (inputs.map(({ type }) => type).join(",") === "address,address,bytes32,bool,address") {
+  const types = inputs.map(({ type }) => type).join(",");
+  // Dispatcher releases add the Kitchen's Dispatcher as a sixth Pot constructor argument.
+  const withDispatcher = types === "address,address,bytes32,bool,address,address";
+  if (types === "address,address,bytes32,bool,address" || withDispatcher) {
     if (!/^0x[0-9a-f]{40}$/i.test(context?.kitchen ?? "")
         || !/^0x[0-9a-f]{40}$/i.test(context?.owner ?? "")
         || !/^0x[0-9a-f]{64}$/i.test(context?.salt ?? "")
-        || typeof context?.fixed !== "boolean" || !/^0x[0-9a-f]{40}$/i.test(router ?? "")) {
-      throw new Error("CREATE3 Pot initcode needs kitchen, owner, salt, fixed and Router");
+        || typeof context?.fixed !== "boolean" || !/^0x[0-9a-f]{40}$/i.test(router ?? "")
+        || (withDispatcher && !/^0x[0-9a-f]{40}$/i.test(context?.dispatcher ?? ""))) {
+      throw new Error(`CREATE3 Pot initcode needs kitchen, owner, salt, fixed${withDispatcher ? ", Router and Dispatcher" : " and Router"}`);
     }
     return artifact.bytecode + [context.kitchen.slice(2), context.owner.slice(2), context.salt.slice(2),
-      context.fixed ? "1" : "0", router.slice(2)].map((value) => value.toLowerCase().padStart(64, "0")).join("");
+      context.fixed ? "1" : "0", router.slice(2), ...(withDispatcher ? [context.dispatcher.slice(2)] : [])].map((value) => value.toLowerCase().padStart(64, "0")).join("");
   }
   throw new Error(`unrecognised constructor (${inputs.map((input) => input.type).join(",")})`);
 }

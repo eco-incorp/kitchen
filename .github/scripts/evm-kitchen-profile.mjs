@@ -7,6 +7,8 @@ import { dirname } from "node:path";
 
 export const POT_PROXY_HASH = "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f";
 export const IMMUTABLES = ["owner", "userSalt", "gateSalt", "kitchen", "fixedRouter", "domainSeparator", "domainChainId"];
+// Dispatcher releases add one Pot immutable; profiles without it keep their historical hash.
+const immutablesOf = (profile) => Object.hasOwn(profile.immutableReferences ?? {}, "dispatcher") ? [...IMMUTABLES, "dispatcher"] : IMMUTABLES;
 const hash = (bytes) => {
   try {
     const result = execFileSync("cast", ["keccak", `0x${Buffer.from(bytes).toString("hex")}`], {
@@ -31,9 +33,9 @@ export function profileHash(profile) {
   if (profile?.scheme !== "create3" || profile.potProxyInitCodeHash?.toLowerCase() !== POT_PROXY_HASH
       || !Number.isSafeInteger(profile.runtimeSize) || profile.runtimeSize <= 0 || profile.runtimeSize > 24576
       || !digest(profile.runtimeTemplateHash)
-      || Object.keys(profile.immutableReferences ?? {}).length !== IMMUTABLES.length) throw new Error("invalid CREATE3 Pot profile");
+      || Object.keys(profile.immutableReferences ?? {}).length !== immutablesOf(profile).length) throw new Error("invalid CREATE3 Pot profile");
   const covered = new Set();
-  const fields = IMMUTABLES.map((name) => {
+  const fields = immutablesOf(profile).map((name) => {
     const ranges = profile.immutableReferences[name];
     if (!Array.isArray(ranges) || !ranges.length) throw new Error(`missing Pot immutable: ${name}`);
     return [name, [...ranges].sort((a, b) => a.start - b.start).map(({ start, length }) => {
@@ -56,7 +58,7 @@ export function profileDescriptor(path) {
 
 // Profile layout and bounds are already validated against the release manifest. Bind the template
 // to bytes obtained by executing the released Pot constructor, not to a second metadata digest.
-export function validatePotRuntime(profile, runtime, { owner, kitchen, router, salt, fixed, chainId, target }) {
+export function validatePotRuntime(profile, runtime, { owner, kitchen, router, salt, fixed, chainId, target, dispatcher }) {
   if (!/^0x(?:[0-9a-f]{2})+$/i.test(runtime) || runtime.length !== 2 + 2 * profile.runtimeSize) {
     throw new Error("Kitchen Pot runtime size mismatch");
   }
@@ -75,6 +77,8 @@ export function validatePotRuntime(profile, runtime, { owner, kitchen, router, s
     fixedRouter: fixed ? word(router, 32) : "0".repeat(64),
     domainSeparator: domainSeparator.slice(2),
     domainChainId: chainWord,
+    // A fixed Pot ignores the Dispatcher; a dynamic Private Pot keeps it in code.
+    dispatcher: fixed || !dispatcher ? "0".repeat(64) : word(dispatcher, 32),
   };
   const template = bytes(runtime);
 

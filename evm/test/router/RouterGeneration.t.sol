@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { Dispatcher } from "../../src/Dispatcher.sol";
 import { Pot } from "../../src/Pot.sol";
 import { Router } from "../../src/Router.sol";
 import { InfinityPoolKey } from "../../src/interfaces/IPancakeInfinity.sol";
@@ -31,7 +32,7 @@ contract RouterGenerationTest is Test {
     bytes32 internal constant GENERATION_3_RUNTIME_KECCAK =
         0x0102f36ae22c6e12599edeb7e8fb225382036e0690fad525a6e203fdde96b996;
     /// @dev How many selectors a Pot answers natively: the eleven functions in {Pot}'s ABI.
-    uint256 internal constant POT_SELECTORS = 11;
+    uint256 internal constant POT_SELECTORS = 12;
 
     // =========================================================================
     //  The occupied generations hold Routers this tree no longer builds
@@ -69,8 +70,8 @@ contract RouterGenerationTest is Test {
     /// @notice Pin every supported pool callback by dispatch. Omitting one breaks that venue at the deployed address.
     /// @dev Literals, cross-checked against their signatures, so neither a rename in `IRouter` nor in
     ///      `Router` can move the list with it. With no swap in flight each is refused by its handler's
-    ///      guard; a selector the Router did not dispatch would revert with empty data instead, because
-    ///      the Router has `receive` and no `fallback`.
+    ///      guard; a selector the Router did not dispatch would reach its fallback instead and revert
+    ///      {Router.UnknownSelector}.
     function test_generation4AnswersEveryPoolCallback() public {
         Router router = new Router();
         bytes4[9] memory selectors = [
@@ -166,13 +167,13 @@ contract RouterGenerationTest is Test {
     //  What generation 4 no longer answers
     // =========================================================================
 
-    /// @notice Every generation-3 entrypoint is gone, and with no `fallback` each reverts with EMPTY
-    ///         data — on the bare Router and through a Pot, as the Pot. A program compiled for
-    ///         generation 3 and cooked on a generation-4 Pot fails at its first swap, loudly, rather
+    /// @notice Every generation-3 entrypoint is gone: each reaches the fallback and reverts
+    ///         {Router.UnknownSelector} naming it — on the bare Router and through a Pot, as the Pot. A program
+    /// compiled for generation 3 and cooked on a generation-4 Pot fails at its first swap, loudly, rather
     ///         than being misread by an entrypoint that happens to share a selector.
     /// @dev Literals cross-checked against the generation-3 signatures (origin's `IRouter` before
     ///      this generation): `SwapParams` and `QuoteParams` are spelled out as tuples.
-    function test_generation3EntrypointsRevertWithEmptyData() public {
+    function test_generation3EntrypointsAreUnknownSelectors() public {
         Router router = new Router();
         Pot pot = PotFixture.deploy(address(this), address(router));
         string memory swapParams =
@@ -213,15 +214,16 @@ contract RouterGenerationTest is Test {
         for (uint256 i = 0; i < selectors.length; i++) {
             assertEq(selectors[i], bytes4(keccak256(bytes(signatures[i]))), signatures[i]);
             bytes memory call_ = abi.encodePacked(selectors[i], new bytes(512));
+            bytes memory unknown = abi.encodeWithSelector(Router.UnknownSelector.selector, selectors[i]);
 
             (bool ok, bytes memory ret) = address(router).call(call_);
             assertFalse(ok, signatures[i]);
-            assertEq(ret.length, 0, string.concat("bare Router answered ", signatures[i]));
+            assertEq(ret, unknown, string.concat("bare Router answered ", signatures[i]));
 
             vm.prank(address(pot));
             (ok, ret) = address(pot).call(call_);
             assertFalse(ok, signatures[i]);
-            assertEq(ret.length, 0, string.concat("a Pot answered ", signatures[i]));
+            assertEq(ret, unknown, string.concat("a Pot answered ", signatures[i]));
         }
     }
 
@@ -233,8 +235,10 @@ contract RouterGenerationTest is Test {
     ///         function sharing one would be unreachable — and a pool callback sharing one would send
     ///         the pool to a Pot getter instead. No generation-4 selector collides with any of them.
     function test_noGeneration4SelectorIsShadowedByThePot() public pure {
-        bytes4[12] memory shadowed = _shadowedSelectors();
-        bytes4[15] memory routed = [
+        bytes4[13] memory shadowed = _shadowedSelectors();
+        bytes4[17] memory routed = [
+            Dispatcher.addHandler.selector,
+            Dispatcher.handler.selector,
             Router.swapV3.selector,
             Router.swapV4.selector,
             Router.swapMaverickV2.selector,
@@ -263,10 +267,11 @@ contract RouterGenerationTest is Test {
     ///         selector nothing dispatches.
     function test_potDispatchesEveryShadowedSelector() public {
         Pot pot = PotFixture.deploy(address(this), address(new MockRefusingRouter()));
-        bytes4[6] memory live = [
+        bytes4[7] memory live = [
             Pot.inFlightEngine.selector,
             bytes4(keccak256("gateSalt()")),
             Pot.router.selector,
+            bytes4(keccak256("dispatcher()")),
             bytes4(keccak256("userSalt()")),
             bytes4(keccak256("kitchen()")),
             bytes4(keccak256("owner()"))
@@ -299,7 +304,7 @@ contract RouterGenerationTest is Test {
     ///         emits each selector it dispatches as a PUSH4 immediate in the runtime.
     function test_everySelectorThePotDispatchesIsShadowed() public {
         Pot pot = PotFixture.deploy(address(this), address(new MockRefusingRouter()));
-        bytes4[12] memory shadowed = _shadowedSelectors();
+        bytes4[13] memory shadowed = _shadowedSelectors();
         bytes4[] memory dispatched = _dispatchedSelectors(address(pot));
 
         // Asserts the scan found the dispatcher rather than nothing: a scan that walked past it
@@ -321,7 +326,7 @@ contract RouterGenerationTest is Test {
 
     /// @dev Every selector a Pot answers before its fallback, so a Router function sharing one would
     ///      be unreachable. Both gates above read this one list.
-    function _shadowedSelectors() internal pure returns (bytes4[12] memory shadowed) {
+    function _shadowedSelectors() internal pure returns (bytes4[13] memory shadowed) {
         shadowed = [
             Pot.cook.selector,
             Pot.cookSigned.selector,
@@ -331,6 +336,7 @@ contract RouterGenerationTest is Test {
             bytes4(keccak256("gateSalt()")),
             Pot.router.selector,
             Pot.setRouter.selector,
+            bytes4(keccak256("dispatcher()")),
             bytes4(keccak256("userSalt()")),
             bytes4(keccak256("kitchen()")),
             bytes4(keccak256("owner()")),
@@ -381,11 +387,14 @@ contract RouterGenerationTest is Test {
     function _notDispatched(
         bytes4 constant_
     ) internal pure returns (bool) {
-        bytes4[14] memory others = [
+        bytes4[17] memory others = [
             Pot.NotOwner.selector,
             Pot.EmptyProgram.selector,
             Pot.EngineHasNoCode.selector,
             Pot.RouterHasNoCode.selector,
+            Pot.RouterMissingDecline.selector,
+            bytes4(0xc2a825f5), // UnknownSelector(bytes4), the decline the guard compares
+            bytes4(0xffffffff), // the probe selector
             Pot.RouterFixed.selector,
             Pot.FeeNotPaid.selector,
             Pot.FeeTransferFailed.selector,

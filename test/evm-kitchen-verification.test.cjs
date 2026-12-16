@@ -9,6 +9,12 @@ const { test } = require("node:test");
 delete process.env.GITHUB_REF;
 
 const verifier = import("../.github/scripts/evm-verify-kitchen.mjs");
+test("explorer refuses unknown or absent compiler licenses", async () => {
+  const { explorerLicenseType } = await verifier;
+  assert.throws(() => explorerLicenseType("GPL-3.0"), /Unsupported tagged primary source license/);
+  assert.throws(() => explorerLicenseType(undefined), /license: missing/);
+});
+
 const address = (digit) => `0x${digit.repeat(40)}`;
 const word = (digit) => digit.repeat(64);
 const record = {
@@ -362,8 +368,8 @@ test("protected submission requires recorded environment approval and the approv
 [ -z "\${ETHERSCAN_API_KEY+x}\${GH_TOKEN+x}\${GITHUB_TOKEN+x}\${FOUNDRY_RPC_URL+x}\${EXPECTED_VERIFICATION_BINDING+x}\${NODE_OPTIONS+x}" ] || exit 1
 case "$3" in
 bytecode) printf '0x6001\\n';;
-standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{}},"settings":{}}';;
-metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"}}';;
+standardJson) printf '%s\\n' '{"sources":{"src/Router.sol":{"content":"/*\\n// SPDX-License-Identifier: MIT\\n*/"},"src/KitchenProxy.sol":{"content":"/* SPDX-License-Identifier: MIT */"}},"settings":{}}';;
+metadata) printf '%s\\n' '{"compiler":{"version":"0.8.27+commit.12345678"},"sources":{"src/Router.sol":{"license":"LicenseRef-Eco-Proprietary-1.1"},"src/Kitchen.sol":{"license":"LicenseRef-Eco-Proprietary-1.1"},"src/Pot.sol":{"license":"LicenseRef-Eco-Proprietary-1.1"},"src/KitchenProxy.sol":{"license":"MIT"}}}';;
 *) exit 1;;
 esac
 `, { mode: 0o700 });
@@ -411,6 +417,7 @@ globalThis.fetch = async (url, options) => {
     assert.match(address, /^0x[1-4]{40}$/);
     assert.equal(options.body.get("constructorArguments"), address === "${deployment.kitchen}" ? "${argsWord}" : "");
     assert.equal(options.body.get("compilerversion"), "v0.8.27+commit.12345678");
+    assert.equal(options.body.get("licenseType"), address === "${deployment.kitchen}" ? "3" : "1");
     assert.ok(JSON.parse(options.body.get("sourceCode")).sources["src/Router.sol"]);
     assert.doesNotMatch(options.body.toString(), /synthetic-gh-token/);
     appendFileSync(${JSON.stringify(trace)}, address + "\\n");
@@ -480,6 +487,22 @@ globalThis.fetch = async (url, options) => {
   assert.equal(changedCreation.status, 1);
   assert.match(changedCreation.stderr, /does not match the preflight/);
   assert.doesNotMatch(readFileSync(trace, "utf8"), /POST/);
+
+  const forgePath = join(dir, "forge");
+  const forge = readFileSync(forgePath, "utf8");
+  const potLicense = '"src/Pot.sol":{"license":"LicenseRef-Eco-Proprietary-1.1"}';
+  assert.ok(forge.includes(potLicense));
+  for (const [metadata, message] of [
+    ['"src/Pot.sol":{"license":"GPL-3.0"}', /license: GPL-3\.0/],
+    ['"src/Pot.sol":{}', /license: missing/],
+  ]) {
+    writeFileSync(forgePath, forge.replace(potLicense, metadata));
+    const invalidLicense = run(["--submit"], authorized);
+    assert.equal(invalidLicense.status, 1, invalidLicense.stderr);
+    assert.match(invalidLicense.stderr, message);
+    assert.doesNotMatch(readFileSync(trace, "utf8"), /POST/);
+  }
+  writeFileSync(forgePath, forge);
 
   const denied = run(["--submit"], { ...authorized, EXPLORER_REJECT: "1" });
   assert.equal(denied.status, 1);

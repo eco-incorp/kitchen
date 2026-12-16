@@ -10,7 +10,7 @@ import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Program, StubEngine } from "../helpers/StubEngine.sol";
 import { MockRefusingRouter } from "../mocks/MockRefusingRouter.sol";
 import { MockV3Pool } from "../mocks/MockV3Pool.sol";
-import { MarkerRouter, SwitchingEngine } from "./PotRouter.t.sol";
+import { MarkerRouter, SettingEngine } from "./PotRouter.t.sol";
 import { ERC20Mock } from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -110,8 +110,11 @@ contract AnyPotDeployer is IKitchenDeployer {
             routerFixed ? keccak256(abi.encode(owner, salt, true)) : keccak256(abi.encode(owner, salt));
         address helper = Create2.deploy(0, deploymentSalt, hex"67363d3d37363d34f03d5260086018f3");
         address pot = address(uint160(uint256(keccak256(abi.encodePacked(hex"d694", helper, hex"01")))));
+        // The Router doubles as the dynamic Pot's dispatch target: these Pots only answer `router()`.
         (bool success,) = helper.call(
-            abi.encodePacked(type(Pot).creationCode, abi.encode(address(this), owner, salt, routerFixed, router))
+            abi.encodePacked(
+                type(Pot).creationCode, abi.encode(address(this), owner, salt, routerFixed, router, router)
+            )
         );
         require(success && pot.code.length != 0, "fixture Pot creation failed");
         return Pot(payable(pot));
@@ -151,8 +154,9 @@ contract SharedPotTest is Test {
     event RouterSet(address indexed router);
     event PotDeployed(address indexed owner, bytes32 indexed salt, address pot);
 
-    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.Pot")) - 1)) & ~bytes32(uint256(0xff))`.
-    bytes32 internal constant POT_STORAGE_LOCATION = 0x5dcf1afeb37fe4804d4db2aa42e07f76a76c328b0f50beb6b52ea4daec1f5f00;
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
     bytes32 internal constant SALT = bytes32(uint256(7));
 
     address internal potOwner = makeAddr("potOwner");
@@ -198,17 +202,17 @@ contract SharedPotTest is Test {
         assertEq(fresh.userSalt(), salt);
         assertEq(fresh.kitchen(), address(kitchen));
         assertEq(fresh.router(), address(routerA), "the Kitchen's Router at mint");
-        assertEq(vm.load(address(fresh), POT_STORAGE_LOCATION), bytes32(0), "kept as code: the slot is never written");
+        assertEq(vm.load(address(fresh), VENUE_ROUTER_LOCATION), bytes32(0), "kept as code: the slot is never written");
         assertEq(_reached(fresh), bytes32("A"));
     }
 
     function test_aPinnedPotHasItsOwnerAndTheKitchensRouterFixed() public {
         assertEq(pinned.owner(), potOwner);
         assertEq(pinned.router(), address(routerA));
-        assertEq(vm.load(address(pinned), POT_STORAGE_LOCATION), bytes32(0), "kept as code");
+        assertEq(vm.load(address(pinned), VENUE_ROUTER_LOCATION), bytes32(0), "kept as code");
         assertEq(_reached(pinned), bytes32("A"));
         assertEq(
-            vm.load(address(movable), POT_STORAGE_LOCATION),
+            vm.load(address(movable), VENUE_ROUTER_LOCATION),
             bytes32(uint256(uint160(address(routerA)))),
             "while a movable Pot keeps it in storage, as every Pot did"
         );
@@ -275,6 +279,7 @@ contract SharedPotTest is Test {
     /// @notice `setRouter` is refused on a fixed Pot whoever calls it: a stranger, the owner, the
     ///         Kitchen and its owner, the Router itself.
     function test_setRouterIsRefusedOnAFixedPot() public {
+        kitchen.setRouter(address(routerB));
         Pot[2] memory pots = [shared, pinned];
         address[5] memory callers = [stranger, potOwner, address(this), address(kitchen), address(routerA)];
         for (uint256 p; p < pots.length; ++p) {
@@ -284,36 +289,38 @@ contract SharedPotTest is Test {
                 pots[p].setRouter(address(routerB));
             }
             assertEq(pots[p].router(), address(routerA), "nothing moved");
+            assertEq(pots[p].router(), address(routerA));
         }
     }
 
     /// @notice Nor can the Pot itself, which is how a cooked program would ask. On a Shared Pot anyone
     ///         can make it ask, and with an engine of their own choosing.
     function test_thePotItselfIsRefusedOnAFixedPot() public {
-        address switching = address(new SwitchingEngine());
-        (bool ok, bytes memory ret) = _cook(shared, stranger, switching, abi.encode(address(routerB)));
+        kitchen.setRouter(address(routerB));
+        address setting = address(new SettingEngine());
+        bytes memory target = abi.encode(address(routerB));
+        (bool ok, bytes memory ret) = _cook(shared, stranger, setting, target);
         assertFalse(ok);
         assertEq(ret, abi.encodeWithSelector(Pot.RouterFixed.selector));
-        (ok, ret) = _cook(pinned, potOwner, switching, abi.encode(address(routerB)));
+        (ok, ret) = _cook(pinned, potOwner, setting, target);
         assertFalse(ok);
         assertEq(ret, abi.encodeWithSelector(Pot.RouterFixed.selector));
         assertEq(shared.router(), address(routerA));
         assertEq(pinned.router(), address(routerA));
     }
 
-    /// @notice THE PROPERTY: a cooked program writes the slot a movable Pot keeps its Router in, and
-    ///         on a movable Pot that moves the fallback. On a fixed Pot the write lands and nothing
-    ///         reads it.
-    function test_aCookedProgramWritingTheRouterSlotMovesNoFixedRouter() public {
+    /// @notice A fixed Pot's Router is code: storage under the venue namespace does not move it.
+    ///         On a dynamic Pot the same write moves the venue.
+    function test_storageNeverMovesAFixedRouter() public {
         bytes memory program = Program.build(
-            Program.sstore(POT_STORAGE_LOCATION, uint160(address(routerB))), Program.sload(POT_STORAGE_LOCATION)
+            Program.sstore(VENUE_ROUTER_LOCATION, uint160(address(routerB))), Program.sload(VENUE_ROUTER_LOCATION)
         );
         Pot[2] memory pots = [shared, pinned];
         for (uint256 p; p < pots.length; ++p) {
             (bool ok,) = _cook(pots[p], _cooker(pots[p]), engine, program);
             assertTrue(ok, "cook");
             assertEq(
-                vm.load(address(pots[p]), POT_STORAGE_LOCATION),
+                vm.load(address(pots[p]), VENUE_ROUTER_LOCATION),
                 bytes32(uint256(uint160(address(routerB)))),
                 "premise: the write landed"
             );
@@ -323,7 +330,7 @@ contract SharedPotTest is Test {
 
         (bool moved,) = _cook(movable, potOwner, engine, program);
         assertTrue(moved);
-        assertEq(_reached(movable), bytes32("B"), "the contrast: on a movable Pot the same program moves it");
+        assertEq(_reached(movable), bytes32("B"), "the contrast: a dynamic Pot's venue moves");
     }
 
     /// @notice Whatever slot anyone writes, with any code they name as the engine, a Shared Pot's
@@ -333,7 +340,7 @@ contract SharedPotTest is Test {
         bytes32 value
     ) public {
         address storing = address(new StoringEngine());
-        bytes32[2] memory slots = [slot, POT_STORAGE_LOCATION];
+        bytes32[2] memory slots = [slot, VENUE_ROUTER_LOCATION];
         for (uint256 i; i < slots.length; ++i) {
             (bool ok,) = _cook(shared, stranger, storing, abi.encode(slots[i], value));
             assertTrue(ok, "a stranger's engine runs as the Pot");
@@ -504,7 +511,7 @@ contract SharedPotTest is Test {
 
         bytes memory swap = abi.encodeCall(IRouter.swapV3, (address(pool), tokenIn, true, amountIn, 0, address(pot)));
         bytes memory program = Program.build(
-            Program.sstore(POT_STORAGE_LOCATION, uint160(unreachable)), Program.call(address(pot), swap)
+            Program.sstore(VENUE_ROUTER_LOCATION, uint160(unreachable)), Program.call(address(pot), swap)
         );
         (bool ok, bytes memory ret) = _cook(pot, stranger, swapEngine, program);
         assertTrue(ok, "the stranger's swap ran");

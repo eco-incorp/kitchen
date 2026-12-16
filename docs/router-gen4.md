@@ -4,7 +4,14 @@ Generation 4 of the [EVM Router](../evm/src/Router.sol) handles venues that call
 Programs call pay-first venues directly. Generation 4 removes `swap(SwapParams)`, the pool-type enum,
 `payer`, signed amounts and quote functions.
 
-Generation 3 remains a separate deployed Router. Check `pot.router()` and use the matching ABI.
+Generation 3 remains a separate deployed Router. Check the Pot's Router (`pot.router()`) and use the
+matching ABI.
+
+From the release that adds [Pot handlers](pot-handlers.md), the Router's `fallback` reverts
+`UnknownSelector(selector)` for every selector it does not declare; a Dispatcher in front of it reads
+that as "not a swap". Generation-4 Routers released before it have no `fallback`, and the same call
+reverts with empty data. Either way a generation-3-shaped call to a generation-4 Pot fails loudly
+rather than being misread. Check that Router against the release's `addresses.json` to know which.
 
 ## 1. The surface
 

@@ -7,6 +7,7 @@ import {
 import { Kitchen } from "../../src/Kitchen.sol";
 import { KitchenProxy } from "../../src/KitchenProxy.sol";
 import { Pot } from "../../src/Pot.sol";
+import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 import "forge-std/Test.sol";
 
@@ -38,10 +39,10 @@ contract KitchenFeeWithdrawalTest is Test {
     event ExecutionFeesWithdrawn(address indexed recipient, uint256 amount);
 
     function setUp() public {
-        Kitchen implementation = new Kitchen();
+        Kitchen implementation = KitchenFixture.implementation();
         kitchen = Kitchen(payable(new KitchenProxy(address(implementation), operator, 1 gwei)));
         // `setRouter` refuses a codeless Router; this suite never reaches a Pot's fallback.
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         vm.prank(operator);
         kitchen.setRouter(router);
     }

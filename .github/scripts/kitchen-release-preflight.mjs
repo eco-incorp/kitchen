@@ -103,19 +103,30 @@ function assemble(dir, programId) {
     const { package: abiPackage, contracts, version: abiVersion, commit: abiCommit } = json(path('abis.json'));
     if (abiPackage !== pkg || abiVersion !== VERSION || abiCommit !== COMMIT) throw new Error('ABI bundle identity mismatch');
     const pot = contracts.Pot.abi.find(entry => entry.type === 'constructor');
-    if (pot?.inputs?.map(({ type }) => type).join(',') !== 'address,address,bytes32,bool,address') {
+    const potInputs = `address,address,bytes32,bool,address${contracts.Dispatcher ? ',address' : ''}`;
+    if (pot?.inputs?.map(({ type }) => type).join(',') !== potInputs) {
       throw new Error('Unexpected CREATE3 Pot constructor');
     }
 
-    for (const name of ['Router', 'Kitchen']) {
-      writeFileSync(path(`${name}.creation.hex`), initCode(contracts[name]));
+    // A Dispatcher release (this tree) binds the Dispatcher into the Kitchen implementation; an earlier release's
+    // bundle has neither, and assembles as before.
+    const withDispatcher = Boolean(contracts.Dispatcher);
+    const inputs = name => contracts[name]?.abi.find(entry => entry.type === 'constructor')?.inputs.map(({ type }) => type).join(',') ?? '';
+    if (withDispatcher && inputs('Dispatcher') !== '') throw new Error('Expected Dispatcher without constructor arguments');
+    if (withDispatcher && inputs('Kitchen') !== 'address') throw new Error('Expected Kitchen constructor with one Dispatcher address');
+    const names = withDispatcher ? ['Router', 'Kitchen', 'Dispatcher'] : ['Router', 'Kitchen'];
+    // evm-addresses appends the Dispatcher address word to the Kitchen creation code.
+    writeFileSync(path('Router.creation.hex'), initCode(contracts.Router));
+    for (const name of names.slice(1)) {
+      writeFileSync(path(`${name}.creation.hex`), withDispatcher ? contracts[name].bytecode : initCode(contracts[name]));
     }
 
     execFileSync(process.execPath, [fileURLToPath(new URL('./evm-addresses.mjs', import.meta.url)),
       '--package', pkg, '--version', VERSION, '--commit', COMMIT,
       '--router-creation', path('Router.creation.hex'), '--kitchen-creation', path('Kitchen.creation.hex'),
+      ...(withDispatcher ? ['--dispatcher-creation', path('Dispatcher.creation.hex')] : []),
       '--pot-profile', path('pot-profile.json'), '--out', path('addresses.json')], { stdio: 'inherit' });
-    for (const name of ['Router', 'Kitchen']) unlinkSync(path(`${name}.creation.hex`));
+    for (const name of names) unlinkSync(path(`${name}.creation.hex`));
     const { contracts: addresses } = json(path('addresses.json'));
     save('manifest.json', { ...manifestIdentity(), routerAddressing: addresses.router.addressing,
       abis: { artifact: 'abis.json', sha256: digest('abis.json'), contracts: Object.keys(contracts) },

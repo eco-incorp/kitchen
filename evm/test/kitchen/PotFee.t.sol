@@ -45,7 +45,9 @@ contract FeeKitchen is IKitchenDeployer {
             Create2.deploy(0, keccak256(abi.encode(owner, bytes32(0))), hex"67363d3d37363d34f03d5260086018f3");
         address pot = address(uint160(uint256(keccak256(abi.encodePacked(hex"d694", helper, hex"01")))));
         (bool success,) = helper.call(
-            abi.encodePacked(type(Pot).creationCode, abi.encode(address(this), owner, bytes32(0), false, router))
+            abi.encodePacked(
+                type(Pot).creationCode, abi.encode(address(this), owner, bytes32(0), false, router, router)
+            )
         );
         require(success && pot.code.length != 0, "fixture Pot creation failed");
         return Pot(payable(pot));

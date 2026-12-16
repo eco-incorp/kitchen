@@ -6,7 +6,7 @@ const check = process.argv.includes('--check');
 const outputs = new Map();
 const artifact = JSON.parse(readFileSync('out/Pot.sol/Pot.json', 'utf8'));
 const contract = artifact.ast.nodes.find((node) => node.nodeType === 'ContractDefinition' && node.name === 'Pot');
-const names = ['owner', 'userSalt', 'gateSalt', 'kitchen', 'fixedRouter', 'domainSeparator', 'domainChainId'];
+const names = ['owner', 'userSalt', 'gateSalt', 'kitchen', 'fixedRouter', 'domainSeparator', 'domainChainId', 'dispatcher'];
 const variables = contract.nodes.filter((node) => node.nodeType === 'VariableDeclaration' && node.mutability === 'immutable');
 if (variables.length !== names.length || variables.some((variable) => !names.includes(variable.name))) {
   throw new Error('Pot immutable policy changed; review every field before generating its profile');
@@ -40,12 +40,12 @@ const solidity = [
   'pragma solidity ^0.8.24;',
   '',
   'library PotProfile {',
-  '    function matches(address pot, address kitchen, address owner, bytes32 salt, bool routerFixed, address currentRouter)',
+  '    function matches(address pot, address kitchen, address owner, bytes32 salt, bool routerFixed, address currentRouter, address dispatcher)',
   '        internal view returns (bool)',
   '    {',
   '        bytes memory code = pot.code;',
   `        if (code.length != ${runtime.length}) return false;`,
-  '        bytes32[7] memory values;',
+  '        bytes32[8] memory values;',
 ];
 for (const [index, name] of names.entries()) {
   const variable = variables.find((variable) => variable.name === name);
@@ -67,6 +67,8 @@ solidity.push(
   '        address fixedRouter = address(uint160(uint256(values[4])));',
   '        if (values[4] != bytes32(uint256(uint160(fixedRouter)))) return false;',
   '        if (routerFixed ? fixedRouter != currentRouter || fixedRouter.code.length == 0 : fixedRouter != address(0) || owner == address(0)) return false;',
+  '        if (values[7] != bytes32(uint256(uint160(routerFixed ? address(0) : dispatcher)))) return false;',
+  '        if (!routerFixed && dispatcher.code.length == 0) return false;',
   '        return values[5] == keccak256(abi.encode(',
   `            ${textHash('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)')},`,
   `            ${textHash('Sauce Pot')}, ${textHash('1')}, values[6], pot`,

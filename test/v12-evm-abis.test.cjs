@@ -21,6 +21,7 @@ const SCRIPT = join(__dirname, "..", ".github", "scripts", "v12-evm-abis.mjs");
 // produced it. Restated rather than imported: the script is ESM and this suite is CJS, and a test
 // that reads its expectation out of the code under test asserts nothing.
 const BUNDLED = {
+  Dispatcher: { file: "Dispatcher.sol", source: "src/Dispatcher.sol", deployable: true },
   IRouter: { file: "IRouter.sol", source: "src/interfaces/IRouter.sol", deployable: false },
   Kitchen: { file: "Kitchen.sol", source: "src/Kitchen.sol", deployable: true },
   KitchenProxy: { file: "KitchenProxy.sol", source: "src/KitchenProxy.sol", deployable: true },
@@ -107,7 +108,7 @@ test("the bundle holds sauce's own contracts and nothing else", () => {
 
     // A literal, not `Object.keys(BUNDLED)`: the fixture also writes DECOYS, so the point of this
     // assertion is that the bundle holds these and none of those.
-    assert.deepEqual(Object.keys(bundle.contracts), ["IRouter", "Kitchen", "KitchenProxy", "Pot", "Router"]);
+    assert.deepEqual(Object.keys(bundle.contracts), ["Dispatcher", "IRouter", "Kitchen", "KitchenProxy", "Pot", "Router"]);
     for (const [name, { source, deployable }] of Object.entries(BUNDLED)) {
       assert.equal(bundle.contracts[name].source, source, name);
       assert.equal("bytecode" in bundle.contracts[name], deployable, name);

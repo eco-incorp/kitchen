@@ -27,4 +27,4 @@ The local interface tests use a stand-in execution program. Deployment uses the 
 
 - [Networks](chains.md), [historical deployment snapshots](deployments/README.md), and [address identity](release-addresses.md)
 - [Compatibility](compatibility.md), [fees](../kitchen-fees.md), and [signed cooks](../signed-cooks.md)
-- [Router generation 4](../router-gen4.md) and [Maverick swaps](../maverick-bounded-swaps.md)
+- [Router generation 4](../router-gen4.md), [Pot handlers](../pot-handlers.md) and [Maverick swaps](../maverick-bounded-swaps.md)

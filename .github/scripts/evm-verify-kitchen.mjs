@@ -24,6 +24,7 @@ const matchesCreation = (bytecode, creation) =>
 
 const kitchenContracts = new Map([
   ["Router", "src/Router.sol"],
+  ["Dispatcher", "src/Dispatcher.sol"],
   ["Kitchen", "src/Kitchen.sol"],
   ["KitchenProxy", "src/KitchenProxy.sol"],
   ["Pot", "src/Pot.sol"],
@@ -54,6 +55,7 @@ export function stackTargets(record, releaseVersion, chain, chainId) {
   }
 
   const targets = [["Router", record.router], ["Kitchen", record.implementation], ["KitchenProxy", record.kitchen]];
+  if (record.dispatcher !== undefined) targets.push(["Dispatcher", record.dispatcher]);
   for (const [name, address] of targets) {
     if (!isAddress(address)) throw new Error(`Invalid ${name} address in deployment record`);
   }
@@ -122,6 +124,12 @@ export async function loadCreation(targets, chainId, key, { request = fetch, pau
   throw new Error(`Etherscan creation lookup on chain ${chainId} exhausted attempts: ${reason}`);
 }
 
+export function explorerLicenseType(license) {
+  if (license === "MIT") return "3";
+  if (license === "LicenseRef-Eco-Proprietary-1.1") return "1";
+  throw new Error(`Unsupported tagged primary source license: ${license ?? "missing"}`);
+}
+
 function prepareContract(name, address, artifact, creation, root) {
   const args = constructorArgs(name, artifact, creation);
   const contract = `${kitchenContracts.get(name)}:${name}`;
@@ -152,7 +160,7 @@ function prepareContract(name, address, artifact, creation, root) {
     compilerversion: `v${compiler}`, codeformat: "solidity-standard-json-input",
     constructorArguments: args.slice(2), optimizationUsed: input.settings?.optimizer?.enabled ? "1" : "0",
     runs: String(input.settings?.optimizer?.runs ?? 200), evmVersion: input.settings?.evmVersion ?? "default",
-    licenseType: "3",
+    licenseType: explorerLicenseType(metadata.sources?.[kitchenContracts.get(name)]?.license),
   };
 }
 
@@ -325,7 +333,7 @@ export async function verifySources(explorer, contracts, { request = fetch, paus
 
 const recordFields = new Set([
   "package", "version", "chain", "chainId", "smokeTested", "abisSha256",
-  "router", "implementation", "kitchen", "verificationPot",
+  "router", "dispatcher", "implementation", "kitchen", "verificationPot",
 ]);
 
 function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion, chain, chainId, pot, sanitized) {
@@ -336,7 +344,10 @@ function recordTargets(dir, recordName, { manifest, addresses }, releaseVersion,
 
   const targets = stackTargets(record, releaseVersion, chain, chainId);
   if (sanitized) {
-    const releaseContracts = { Router: "router", Kitchen: "kitchenImplementation", KitchenProxy: "kitchen" };
+    const releaseContracts = { Router: "router", Dispatcher: "dispatcher", Kitchen: "kitchenImplementation", KitchenProxy: "kitchen" };
+    if (Boolean(record.dispatcher) !== Boolean(addresses.contracts?.dispatcher)) {
+      throw new Error("Dispatcher presence in deployment record does not match the release");
+    }
     for (const [name, address] of targets) {
       const released = addresses.contracts?.[releaseContracts[name]]?.address;
       if (!isAddress(released) || released.toLowerCase() !== address.toLowerCase()) {
@@ -453,6 +464,17 @@ async function main() {
   const creation = explorer.host
     ? await blockscoutCreation(explorer, targets)
     : await loadCreation(targets, network.id, explorer.params.apikey);
+  if (release.addresses.contracts?.dispatcher) {
+    const dispatcher = release.addresses.contracts.dispatcher.address.toLowerCase();
+    if (creation.get(dispatcher)?.toLowerCase() !== contracts.Dispatcher.bytecode.toLowerCase()) {
+      throw new Error("Dispatcher creation does not match the released bytecode");
+    }
+    const implementation = release.addresses.contracts.kitchenImplementation.address.toLowerCase();
+    const expected = `${contracts.Kitchen.bytecode}${dispatcher.slice(2).padStart(64, "0")}`.toLowerCase();
+    if (creation.get(implementation)?.toLowerCase() !== expected) {
+      throw new Error("Kitchen implementation creation does not bind the released Dispatcher");
+    }
+  }
   const prepared = targets.map(([name, address]) =>
     prepareContract(name, address, contracts[name], creation.get(address.toLowerCase()), root));
 

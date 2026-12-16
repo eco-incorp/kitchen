@@ -1,6 +1,6 @@
 # Kitchen
 
-Kitchen creates and manages Pots on EVM and Solana. Pots run a caller-supplied execution program. The EVM Router handles swap callbacks on behalf of a Pot. This repository does not ship an execution engine.
+Kitchen creates and manages Pots on EVM and Solana. Pots run a caller-supplied execution program. The EVM Router handles swap callbacks on behalf of a Pot. This repository does not ship an execution engine or its source; test fixtures include compiled engine bytecode.
 
 - [`evm/`](evm): Solidity Kitchen, KitchenProxy, Pot and Router.
 - [`svm/`](svm): Solana Kitchen program and Pot accounts.

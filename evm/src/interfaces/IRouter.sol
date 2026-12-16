@@ -129,6 +129,9 @@ interface IHyperswapV3SwapCallback {
 ///      (Uniswap, PancakeSwap, Algebra, Synthra, UnitFlow, HyperSwap), Uniswap V4's unlock,
 ///      PancakeSwap Infinity's Vault lock and Maverick V2's swap callback. Each refuses a caller that
 ///      is not the venue its in-flight swap is driving.
+///
+///      The Router's fallback reverts `UnknownSelector(bytes4)` for every other selector, which is
+///      how a {Dispatcher} in front of it tells a call that is not a swap.
 interface IRouter is
     IUniswapV3SwapCallback,
     IPancakeV3SwapCallback,

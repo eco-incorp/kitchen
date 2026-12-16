@@ -11,6 +11,7 @@ import { Kitchen } from "../../src/Kitchen.sol";
 import { KitchenProxy } from "../../src/KitchenProxy.sol";
 import { Pot } from "../../src/Pot.sol";
 import { IKitchenDeployer } from "../../src/interfaces/IKitchenDeployer.sol";
+import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Program, StubEngine } from "../helpers/StubEngine.sol";
 import { ERC1967Utils } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import { Initializable } from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
@@ -34,7 +35,7 @@ contract AlteredPot is Pot {
         address owner_,
         bytes32 salt_,
         address router_
-    ) Pot(kitchen_, owner_, salt_, false, router_) { }
+    ) Pot(kitchen_, owner_, salt_, false, router_, router_) { }
 
     function altered() external pure returns (bool) {
         return true;
@@ -92,11 +93,11 @@ contract KitchenProxyTest is Test {
     Kitchen internal kitchen;
 
     function setUp() public {
-        implementation = new Kitchen();
+        implementation = KitchenFixture.implementation();
         kitchen = Kitchen(payable(new KitchenProxy(address(implementation), operator, 1 gwei)));
         // `setRouter` refuses a codeless Router. These suites never reach a Pot's fallback, so any
         // code will do.
-        vm.etch(router, hex"00");
+        vm.etch(router, KitchenFixture.DECLINING_ROUTER);
         vm.prank(operator);
         kitchen.setRouter(router);
     }
@@ -104,7 +105,7 @@ contract KitchenProxyTest is Test {
     /// @notice A bare implementation can never carry a fee: `_disableInitializers` in its
     ///         constructor means `initialize` cannot run on it, so its own `executionFee` is
     ///         permanently 0 and `setExecutionFee` has no owner to authorize.
-    /// @dev A trap for whoever writes the next fee test. A fixture built with `new Kitchen()`
+    /// @dev A trap for whoever writes the next fee test. A fixture built with `KitchenFixture.implementation()`
     ///      rather than through a proxy is un-priceable, so an assertion about fee behaviour
     ///      written against one passes no matter what `_chargeFee` does. Since the Router moved into
     ///      proxy storage it cannot mint a Pot either — its Router is zero and a Pot refuses that —
@@ -216,7 +217,7 @@ contract KitchenProxyTest is Test {
     }
 
     function test_upgradePreservesOwnershipAndInitialization() public {
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         kitchen.upgradeToAndCall(address(next), "");
         assertEq(_implementation(), address(next));
@@ -233,7 +234,7 @@ contract KitchenProxyTest is Test {
         kitchen.setExecutionFee(0.01 ether);
         assertEq(kitchen.executionFee(), 0.01 ether);
 
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         kitchen.upgradeToAndCall(address(next), "");
 
@@ -280,7 +281,7 @@ contract KitchenProxyTest is Test {
         vm.prank(nextOwner);
         kitchen.acceptOwnership();
         assertEq(kitchen.owner(), nextOwner);
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         vm.expectRevert(_unauthorized(operator));
         kitchen.upgradeToAndCall(address(next), "");
@@ -302,7 +303,7 @@ contract KitchenProxyTest is Test {
         vm.prank(operator);
         kitchen.transferOwnership(nextOwner);
         // Nominated but not yet accepted — authority has not moved, so the nominee cannot upgrade.
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(nextOwner);
         vm.expectRevert(_unauthorized(nextOwner));
         kitchen.upgradeToAndCall(address(next), "");
@@ -313,7 +314,7 @@ contract KitchenProxyTest is Test {
         // The Kitchen's address is committed to by every Pot's CREATE2 derivation, so renouncing —
         // freezing upgrades behind a dead owner forever — is refused outright. The upgrade authority
         // it carries stays intact.
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.startPrank(operator);
         vm.expectRevert(Kitchen.OwnershipIsPermanent.selector);
         kitchen.renounceOwnership();
@@ -326,7 +327,7 @@ contract KitchenProxyTest is Test {
     function test_authorityAndStateAreSpecificToEachProxy() public {
         address otherOwner = makeAddr("otherOwner");
         Kitchen other = Kitchen(payable(new KitchenProxy(address(implementation), otherOwner, 2 gwei)));
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         assertEq(other.owner(), otherOwner);
         vm.prank(operator);
         vm.expectRevert(_unauthorized(operator));
@@ -343,7 +344,7 @@ contract KitchenProxyTest is Test {
     function test_upgradePreservesPotAddressesAndExistingPots() public {
         address before = kitchen.predictPot(potOwner, salt);
         address pot = kitchen.deployPot(potOwner, salt);
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation(implementation.dispatcher());
         vm.prank(operator);
         kitchen.upgradeToAndCall(address(next), "");
 
@@ -356,7 +357,7 @@ contract KitchenProxyTest is Test {
     }
 
     function test_nonOwnerCannotUpgrade() public {
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(potOwner);
         vm.expectRevert(_unauthorized(potOwner));
         kitchen.upgradeToAndCall(address(next), "");
@@ -364,7 +365,7 @@ contract KitchenProxyTest is Test {
     }
 
     function test_upgradeAndCallUsesOwnerAndProxyStorage() public {
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         kitchen.upgradeToAndCall(address(next), abi.encodeCall(OwnableUpgradeable.transferOwnership, (potOwner)));
         // The setup call runs in PROXY storage: the two-step nomination lands on the proxy
@@ -376,7 +377,7 @@ contract KitchenProxyTest is Test {
     }
 
     function test_failedUpgradeCallRollsBackImplementationAndState() public {
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         kitchen.upgradeToAndCall(address(next), abi.encodeCall(Kitchen.initialize, (potOwner, 1 gwei)));
@@ -410,7 +411,7 @@ contract KitchenProxyTest is Test {
     }
 
     function test_upgradeRequiresProxyContext() public {
-        Kitchen next = new Kitchen();
+        Kitchen next = KitchenFixture.implementation();
         vm.prank(operator);
         vm.expectRevert(UUPSUpgradeable.UUPSUnauthorizedCallContext.selector);
         implementation.upgradeToAndCall(address(next), "");
@@ -448,7 +449,7 @@ contract KitchenProxyTest is Test {
 
         // Premise: a candidate implementation carries no Router at all, so the Router is no longer a
         // way to move the hash. Different Pot bytecode is.
-        assertEq(new Kitchen().potInitCodeHash(), hashBefore, "premise: Router-independent");
+        assertEq(KitchenFixture.implementation().potInitCodeHash(), hashBefore, "premise: Router-independent");
         AlteredPotKitchen next = new AlteredPotKitchen();
         vm.prank(operator);
         kitchen.upgradeToAndCall(address(next), "");
