@@ -27,10 +27,10 @@ import { Create2 } from "@openzeppelin/contracts/utils/Create2.sol";
 ///      salt, so the three never share an address, and minting one cannot occupy another's.
 ///
 ///      The Kitchen Router is mutable state. Updating it changes future construction, not existing
-///      Pot addresses or Routers. A dynamic Private Pot adopts it only when its owner calls
-///      {Pot.upgradeRouter}; no owner can name a Router of their own. Fixed Pots keep their
-///      original Router in code. A different current fixed-Router profile requires an explicitly
-///      selected fresh salt.
+///      Pot addresses or Routers. A dynamic Private Pot adopts it only through {Pot.upgradeRouter},
+///      called by its owner or the Pot itself, or through a cook that ends on it; no owner can name
+///      a Router of their own. Fixed Pots keep their original Router in code. A different current
+///      fixed-Router profile requires an explicitly selected fresh salt.
 ///
 ///      The Kitchen also owns the flat execution fee: {Pot.cook} reads {executionFee} and remits it
 ///      here. The owner controls the fee, the Router and UUPS upgrades; initialization requires a nonzero fee.

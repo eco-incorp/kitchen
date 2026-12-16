@@ -229,5 +229,8 @@ From `evm`, `forge test --match-path 'test/kitchen/PotDispatcher*.t.sol'`:
 - `PotDispatcherInFlight.t.sol`: the swap mark on every venue family, before and after a callback
   pays, under nesting, and after a reverted leg.
 - `PotDispatcherRollout.t.sol`: a 1.1.0 Pot that names the Dispatcher fails closed.
-- `PotRouter.t.sol`: minting on the Dispatcher, `upgradeRouter` and its refusals, and the legacy
-  setter.
+
+The Router cases have their own command, `forge test --match-path test/kitchen/PotRouter.t.sol`:
+
+- `PotRouter.t.sol`: minting on the Dispatcher, `upgradeRouter` and its refusals, the Router rule
+  at the end of a cook, and the legacy setter.
