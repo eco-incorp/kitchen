@@ -213,6 +213,9 @@ authenticates a Pot by its CREATE3 provenance (`gate: "provenance"` in the relea
 engine that pins a Pot profile, only when that pin is this release's profile, recording an explicit
 mismatch as skipped with both hashes. An engine that declares neither, or both, fails preflight.
 
+Pots of this generation need an engine qualified to accept this Pot generation and a client that
+calls upgradeRouter(); a Kitchen should not be upgraded to mint them until both are available.
+
 **Failure data.** Through this Router, an unknown selector reverts `UnknownSelector(selector)`
 instead of empty data, on every Pot that runs it, fixed and Shared ones included. See
 [EVM stability](../evm/src/STABILITY.md).
