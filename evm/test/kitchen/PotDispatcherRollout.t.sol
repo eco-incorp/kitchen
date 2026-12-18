@@ -49,6 +49,8 @@ contract PotDispatcherRolloutTest is Test {
         vm.expectRevert(Dispatcher.VenueRouterUnset.selector);
         Dispatcher(payable(address(oldPot)))
             .addHandler(HANDLE, engine, Program.build(Program.sstore(MARK, 7)), FEE, false);
+        vm.expectRevert(Dispatcher.VenueRouterUnset.selector);
+        Dispatcher(payable(address(oldPot))).upgradeRouter();
         vm.stopPrank();
 
         vm.prank(stranger);
@@ -66,7 +68,8 @@ contract PotDispatcherRolloutTest is Test {
         assertEq(answer, abi.encodeWithSelector(Router.UnauthorizedCallback.selector), "the way back: its old Router");
     }
 
-    /// @dev The 1.1.0 Pot's own setter, called raw by selector.
+    /// @dev The 1.1.0 Pot's own setter. Called raw: this tree's `Pot.setRouter` is `pure`, and a
+    ///      typed call to it would be a STATICCALL.
     function _setLegacyRouter(
         Pot pot,
         address newRouter
