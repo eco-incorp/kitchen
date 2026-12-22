@@ -330,6 +330,48 @@ test("Blockscout requires exact-address readback after queue success or already 
   }
 });
 
+test("a Blockscout reply without is_verified means not verified only for an indexed contract", async () => {
+  const { verifySources } = await verifier;
+  const host = "https://example.invalid";
+  const explorer = { host, endpoint: host + "/api", params: {} };
+  const target = { contractaddress: address("2"), contractname: "src/Router.sol:Router" };
+  const unverified = { creation_bytecode: "0x6001", deployed_bytecode: "0x6001", implementations: [], proxy_type: null };
+  const verify = async (first, last) => {
+    let posts = 0;
+    let reads = 0;
+    const verified = [];
+    const result = verifySources(explorer, [target], {
+      attempts: 2, pause: () => {}, verified: (contract) => verified.push(contract),
+      request: async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        if (pathname.startsWith("/api/v2/")) return Response.json(++reads < 3 ? first : last);
+        if (searchParams.get("action") === "checkverifystatus") return Response.json({ status: "1", result: "Pass - Verified" });
+        posts++;
+        return Response.json({ status: "1", result: "verificationguid" });
+      },
+    });
+    return { error: await result.then(() => undefined, (error) => error), posts, verified };
+  };
+
+  // The source is submitted, and counts only once the explorer says so for this address.
+  const published = await verify(unverified, { ...unverified, is_verified: true });
+  assert.equal(published.error, undefined);
+  assert.equal(published.posts, 1);
+  assert.deepEqual(published.verified, [target]);
+
+  const silent = await verify(unverified, unverified);
+  assert.match(silent.error.message, /not yet verified at exact addresses/);
+  assert.deepEqual(silent.verified, []);
+
+  // Any other reply without a status says nothing about the contract, so nothing is submitted.
+  for (const reply of [{}, { deployed_bytecode: "0x" }, { deployed_bytecode: null }, { ...unverified, is_verified: null }]) {
+    const { error, posts, verified } = await verify(reply, reply);
+    assert.match(error.message, /did not return verification status/);
+    assert.equal(posts, 0);
+    assert.deepEqual(verified, []);
+  }
+});
+
 test("protected submission requires recorded environment approval and the approved release and creation bytes", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kitchen-explorer-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
