@@ -2,8 +2,7 @@
 
 | Network | Kitchen | Snapshot |
 | --- | --- | --- |
-| 15 EVM mainnets | 1.5.2 | [EVM mainnet](evm-mainnet.json) |
-| Plasma | 1.5.0 | [EVM mainnet](evm-mainnet.json) |
+| 16 deployed EVM mainnets | 1.5.2 | [EVM mainnet](evm-mainnet.json) |
 | Ethereum Sepolia, Base Sepolia, Arc testnet | 1.5.2 | [EVM testnet](evm-testnet.json) |
 | Solana mainnet | 1.1.0 | [Solana mainnet](solana-mainnet.json) |
 | Solana devnet | 1.1.0 | [Solana devnet](solana-devnet.json) |

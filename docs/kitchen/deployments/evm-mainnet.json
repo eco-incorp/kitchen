@@ -859,15 +859,15 @@
       "chainId": 9745,
       "nativeSymbol": "XPL",
       "executionFeeWei": "99152248277229687",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x68863fe7880fd001017c104ea6492afd127d4906193a09714bb8acbf4781bac3",
         "implementation": "0x3dc4f02d400ac28516bf1dc570056c526a792157579607e12899295711a05182",
         "proxy": "0xb603d4dc50680c1550e1a215d8ea04be4c4566d168a269ea01f7081ac7a9df66"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.221Z",
-        "block": 38553466,
+        "checkedAt": "2026-12-22T04:11:48.528Z",
+        "block": 40936197,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -895,6 +895,11 @@
         "1.5.0": {
           "routerTxHash": "0xb7e4f08afcb31d9438fc5ee6dbd8f49eda78e00fe2e3dad18e2245fb8c5fb26e",
           "routerSetTxHash": "0x255136101befc8d50303bdc3bf02671cadda3fba9cc17b0a5407f4174156194a"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x55c10ccb155a440eac9a2b577656956db77f5c2c954b6d56ee324fff9cd62e68",
+          "implementationTxHash": "0xf2258a8beb56850037132cdaae8a3bb7cf116d382ec85cf9996e2000d6d96cd3",
+          "upgradeTxHash": "0xf28d62f06394dfb8f86294159e270e06b94e68ff664fd1df8378fc7b9e90d84f"
         }
       },
       "kitchenExplorerVerification": [
