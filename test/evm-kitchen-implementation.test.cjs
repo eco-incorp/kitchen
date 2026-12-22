@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -304,6 +304,75 @@ test('waiting and slow reads stay inside the budget, which stays inside both job
 
   const { jobs } = require('js-yaml').load(readFileSync(join(__dirname, '../.github/workflows/deploy-kitchen-evm.yml'), 'utf8'));
   for (const job of ['apply', 'receipt']) assert.ok(jobs[job]['timeout-minutes'] * 60_000 >= phaseBudget + 10 * 60_000, job);
+});
+
+// Runs inside the deploy phase, before it: answers its RPC reads from a recorded run, offline. SAFE_READS limits how many
+// reads of the `safe` block succeed. After the last one, the clock jumps past the phase budget instead of waiting for it.
+async function replayRpc() {
+  const { createHash } = await import('node:crypto');
+  const { readFileSync } = await import('node:fs');
+  const { block, cookProbe, responses, values } = JSON.parse(readFileSync(process.env.REPLAY, 'utf8'));
+  const now = performance.now.bind(performance);
+  let safeReads = Number(process.env.SAFE_READS ?? Infinity);
+  let skipped = 0;
+  performance.now = () => now() + skipped;
+
+  const answer = (method, params) => {
+    if (method === 'eth_getBlockByNumber') {
+      if (params[0] === 'safe' && safeReads-- <= 0) {
+        skipped = 24 * 60 * 60_000;
+        throw new Error('injected transport failure');
+      }
+
+      if (['latest', 'safe', block.number].includes(params[0])) return block;
+    }
+
+    const [call] = params;
+    if (method === 'eth_call' && !call.to && call.value !== undefined) return values[cookProbe];
+    const index = responses[createHash('sha256').update(JSON.stringify([method, params])).digest('hex')];
+    if (index === undefined) throw new Error(`no recorded answer for ${method}`);
+
+    return values[index];
+  };
+
+  globalThis.fetch = async (_, { body }) => {
+    const { method, params } = JSON.parse(body);
+    const result = answer(method, params);
+
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result }) };
+  };
+}
+
+test('a receipt-only run writes the receipt only from a settled block', async (t) => {
+  const { checkedDeployRelease } = await import('../.github/scripts/kitchen-deploy-release.mjs');
+  const replay = join(__dirname, 'fixtures/kitchen-evm-1.5.2-base-receipt.json');
+  const { release } = JSON.parse(readFileSync(replay, 'utf8'));
+  const root = mkdtempSync(join(tmpdir(), 'receipt-only-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'kitchen-release'));
+  for (const [name, bytes] of Object.entries(release)) writeFileSync(join(root, 'kitchen-release', name), bytes);
+  const { binding } = checkedDeployRelease('kitchen-evm', '1.5.2', join(root, 'kitchen-release'));
+
+  const receiptOnly = (env = {}) => {
+    const { status, stderr } = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(`await (${replayRpc})()`)}`,
+      join(__dirname, '../.github/scripts/evm-kitchen-deploy.mjs'), '--receipt'], { cwd: root, encoding: 'utf8', timeout: 60_000, env: {
+      PATH: process.env.PATH, REPLAY: replay, VERSION: '1.5.2', COUNTERPART_VERSION: '1.5.2', CHAIN: 'base-mainnet',
+      KITCHEN_OWNER: require('../.github/evm-deploy-identity.json').deployer, INITIAL_EXECUTION_FEE_WEI: '1',
+      EXPECTED_DEPLOY_BINDING: binding, ALCHEMY_API_KEY: 'replay', GITHUB_OUTPUT: join(root, 'output'), ...env } });
+    return { status, stderr, receipts: readdirSync(root).filter(name => name.startsWith('installed-pair-')) };
+  };
+
+  for (const [reads, reason] of [['0', /failed eth_getBlockByNumber/], ['1', /could not be verified at a safe block/]]) {
+    const { status, stderr, receipts } = receiptOnly({ SAFE_READS: reads });
+    assert.deepEqual(receipts, [], `${reads} safe reads`);
+    assert.equal(status, 1);
+    assert.match(stderr, reason);
+  }
+
+  // The same receipt that the Base mainnet deploy run uploaded.
+  const { status, stderr, receipts } = receiptOnly();
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(receipts, ['installed-pair-v1-base-mainnet-kitchen-1.5.2-counterpart-1.5.2-8afe59e2c36f571a.json']);
 });
 
 test('the record exposes only explorer-target and verified identity fields', async () => {
