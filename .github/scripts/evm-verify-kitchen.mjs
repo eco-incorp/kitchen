@@ -227,6 +227,9 @@ async function readPublished(explorer, request, address) {
     if (typeof reply?.is_verified === "boolean") {
       return reply.is_verified && !reply.verified_twin_address_hash;
     }
+    // Newer Blockscout versions leave `is_verified` out for a contract without verified source. The bytecode shows that
+    // the reply is about an indexed contract. Only `is_verified: true` ever counts as verified.
+    if (reply && !Object.hasOwn(reply, "is_verified") && isBytecode(reply.deployed_bytecode)) return false;
     throw new Error(`Blockscout did not return verification status for ${address}`);
   }
 
