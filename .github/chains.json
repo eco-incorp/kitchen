@@ -1,5 +1,5 @@
 {
-  "$comment": "Network registry for .github/scripts/chain.mjs. CI checks the workflow dropdowns and docs/kitchen/chains.md. Names use <chain>-<network>; vendor spellings live in alchemy. Solana testnet uses publicRpc. The HyperEVM activation workflow also reads the activation contract metadata. Tempo has no native token: native is explicitly null. Set its Kitchen fee to zero after deployment; the updater refuses a nonzero quote.",
+  "$comment": "Network registry for .github/scripts/chain.mjs. CI checks the workflow dropdowns and docs/kitchen/chains.md. Names use <chain>-<network>; vendor spellings live in alchemy. Solana testnet uses publicRpc. The HyperEVM activation workflow also reads the activation contract metadata. Tempo has no native token: native is explicitly null. Set its Kitchen fee to zero after deployment; the updater refuses a nonzero quote. settledBlock names the block tag EVM deploys take their evidence from where the network has no safe block; the default is safe.",
   "evm": {
     "ethereum-mainnet": { "id": 1, "alchemy": "eth-mainnet", "native": "ETH" },
     "ethereum-testnet": { "id": 11155111, "alchemy": "eth-sepolia", "native": "ETH" },
@@ -9,8 +9,8 @@
     "bsc-testnet": { "id": 97, "alchemy": "bnb-testnet", "native": "BNB" },
     "unichain-mainnet": { "id": 130, "alchemy": "unichain-mainnet", "native": "ETH" },
     "unichain-testnet": { "id": 1301, "alchemy": "unichain-sepolia", "native": "ETH" },
-    "polygon-mainnet": { "id": 137, "alchemy": "polygon-mainnet", "native": "POL" },
-    "polygon-testnet": { "id": 80002, "alchemy": "polygon-amoy", "native": "POL" },
+    "polygon-mainnet": { "id": 137, "alchemy": "polygon-mainnet", "native": "POL", "settledBlock": "finalized" },
+    "polygon-testnet": { "id": 80002, "alchemy": "polygon-amoy", "native": "POL", "settledBlock": "finalized" },
     "monad-mainnet": { "id": 143, "alchemy": "monad-mainnet", "native": "MON" },
     "monad-testnet": { "id": 10143, "alchemy": "monad-testnet", "native": "MON" },
     "sonic-mainnet": { "id": 146, "alchemy": "sonic-mainnet", "native": "S" },

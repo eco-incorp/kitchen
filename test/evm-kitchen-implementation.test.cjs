@@ -79,95 +79,231 @@ test('write receipt must prove successful inclusion and match the intended signe
   }
 });
 
-// One Router write through the real apply path. `cast` is a stub that returns the receipt the node gave at send time.
-async function applyRouter(t, { sent, receipts, blocks }) {
+const hash = digit => `0x${digit.repeat(64)}`;
+const block = (number, digit, parent) => ({ number: `0x${number.toString(16)}`, hash: hash(digit), ...(parent && { parentHash: hash(parent) }) });
+// `list[i]` on the i-th read, then the last entry for every later read.
+const sequence = (...list) => {
+  let reads = 0;
+  return () => list[Math.min(reads++, list.length - 1)];
+};
+
+// Time passes only when the code sleeps, or when a test says that a read takes time.
+async function fakeClock(budget) {
+  const { phaseBudget, startClock } = await deploy;
+  let time = 0;
+  const waits = [];
+  const clock = startClock(budget ?? phaseBudget, { now: () => time, pause: async (ms) => {
+    waits.push(ms);
+    time += ms;
+  } });
+  return { clock, waits, spend: (ms) => { time += ms; }, elapsed: () => time };
+}
+
+// Writes through the real apply path. `cast` is a stub that records each send and returns the receipt the node gave then.
+async function applyWrites(t, { actions = ['router'], sent, receipt, blocks, latest, clock }) {
   const { applyPlan } = await deploy;
   const { deployer } = require('../.github/evm-deploy-identity.json');
   const from = deployer.toLowerCase();
   const factory = addr(7);
-  const bin = mkdtempSync(join(tmpdir(), 'preconfirmed-receipt-'));
+  const bin = mkdtempSync(join(tmpdir(), 'apply-writes-'));
   const path = process.env.PATH;
+  const log = console.log;
+  const lines = [];
   t.after(() => {
     process.env.PATH = path;
     rmSync(bin, { recursive: true, force: true });
   });
-  const receipt = fields => ({ transactionHash: hash('a'), blockNumber: '0x11', status: '0x1', from, to: factory, ...fields });
+  const full = fields => ({ transactionHash: hash('a'), blockNumber: '0x11', status: '0x1', from, to: factory, ...fields });
   const cast = join(bin, 'cast');
-  writeFileSync(cast, `#!/bin/sh\nif [ "$1" = wallet ]; then echo ${from}; else echo '${JSON.stringify(receipt(sent))}'; fi\n`);
+  const sends = join(bin, 'sends');
+  writeFileSync(sends, '');
+  writeFileSync(cast, `#!/bin/sh\nif [ "$1" = wallet ]; then echo ${from}; else echo send >> '${sends}'; echo '${JSON.stringify(full(sent))}'; fi\n`);
   chmodSync(cast, 0o755);
   process.env.PATH = `${bin}:${path}`;
 
-  const waits = [];
-  const reads = { receipt: 0, latest: 0 };
-  const next = (list, kind) => list[Math.min(reads[kind]++, list.length - 1)];
   const rpc = async (method, [first]) => {
-    if (method === 'eth_getTransactionReceipt') return receipt(next(receipts, 'receipt'));
-    if (method === 'eth_getBlockByNumber') return first === 'latest' ? next(blocks.latest, 'latest') : blocks[first] ?? null;
-    if (method === 'eth_getCode') return first === target.router && reads.receipt ? '0x6001' : '0x';
-    if (method === 'eth_call') return `0x${target.router.slice(2).padStart(64, '0')}`;
+    if (method === 'eth_getTransactionReceipt') return full(await receipt());
+    if (method === 'eth_getBlockByNumber') {
+      const found = first === 'latest' ? latest : blocks[first];
+      return typeof found === 'function' ? found() : found ?? null;
+    }
+    if (method === 'eth_getCode') return readFileSync(sends, 'utf8') && first !== target.kitchen ? '0x6001' : '0x';
+    if (method === 'eth_call') return `0x${target[first.data === '0x01' ? 'router' : 'implementation'].slice(2).padStart(64, '0')}`;
     return assert.fail(`unexpected ${method}`);
   };
-  const last = await applyPlan({ rpc, endpoint: 'http://localhost', chain: 'optimism-mainnet', target, owner: from,
-    rehearsal: { actions: ['router'], current: null, fee: 0n, expected: { router: '0x6001' },
-      txs: { router: { from, to: factory, data: '0x1234' } } },
-    env: { EVM_DEPLOYER_PRIVATE_KEY: hash('1') }, recheckCompatibility: async () => {},
-    minimumBlock: { number: '0x10', hash: hash('b') }, pause: async ms => { waits.push(ms); } });
-  return { last, waits };
+  const count = () => readFileSync(sends, 'utf8').split('\n').length - 1;
+  console.log = line => lines.push(line);
+  try {
+    const last = await applyPlan({ rpc, endpoint: 'http://localhost', chain: 'optimism-mainnet', target, owner: from,
+      rehearsal: { actions, current: null, fee: 0n, expected: { router: '0x6001', implementation: '0x6001' }, txs: {
+        router: { from, to: factory, data: '0x01' }, implementation: { from, to: factory, data: '0x02' } } },
+      env: { EVM_DEPLOYER_PRIVATE_KEY: hash('1') }, recheckCompatibility: async () => {}, minimumBlock: head, clock });
+    return { last, sends: count(), lines };
+  } catch (error) {
+    return { error, sends: count(), lines };
+  } finally {
+    console.log = log;
+  }
 }
 
-const hash = digit => `0x${digit.repeat(64)}`;
-const head = { number: '0x10', hash: hash('b') };
+const head = block(16, 'b');
+const chain = { '0x10': head, '0x11': block(17, 'd'), '0x12': block(18, 'e', 'd') };
 
 test('a preconfirmed receipt is read again until its block is sealed', async (t) => {
-  const provisional = { blockHash: hash('c') };
-  const sealed = { blockHash: hash('d') };
-  const { last, waits } = await applyRouter(t, { sent: provisional, receipts: [provisional, sealed], blocks: {
-    latest: [head], '0x10': head,
-    '0x11': { number: '0x11', hash: hash('d') },
-    '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
-  } });
-  assert.deepEqual(last, { number: '0x11', hash: hash('d') });
-  assert.equal(waits.length, 1);
+  const { clock, waits } = await fakeClock();
+  const { last, sends } = await applyWrites(t, { clock, sent: { blockHash: hash('c') }, latest: head, blocks: chain,
+    receipt: sequence({ blockHash: hash('c') }, { blockHash: hash('d') }) });
+  assert.deepEqual(last, block(17, 'd'));
+  assert.equal(sends, 1);
+  assert.deepEqual(waits, [5000]);
 });
 
 test('a receipt that never matches a sealed block stops the deployment', async (t) => {
-  const provisional = { blockHash: hash('c') };
-  await assert.rejects(applyRouter(t, { sent: provisional, receipts: [provisional], blocks: {
-    latest: [head], '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
-  } }), /was sent, but its sealed block could not be confirmed/);
+  const { clock, elapsed } = await fakeClock();
+  const { error } = await applyWrites(t, { clock, sent: { blockHash: hash('c') }, latest: head, blocks: chain,
+    receipt: () => ({ blockHash: hash('c') }) });
+  assert.match(error.message, /could not be confirmed in a sealed block/);
+  assert.ok(elapsed() <= 120_000);
 });
 
 test('a transaction that fails once its block is sealed stops the deployment', async (t) => {
-  await assert.rejects(applyRouter(t, { sent: { blockHash: hash('c') },
-    receipts: [{ blockHash: hash('c') }, { blockHash: hash('d'), status: '0x0' }], blocks: {
-      latest: [head], '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
-    } }), /unsuccessful deployment receipt/);
+  const { clock } = await fakeClock();
+  const { error } = await applyWrites(t, { clock, sent: { blockHash: hash('c') }, latest: head, blocks: chain,
+    receipt: sequence({ blockHash: hash('c') }, { blockHash: hash('d'), status: '0x0' }) });
+  assert.match(error.message, /unsuccessful deployment receipt/);
 });
 
 test('a lagging write provider gets time to catch up, and stops the deployment if it does not', async (t) => {
+  const behind = block(15, '9');
   const sealed = { blockHash: hash('d') };
-  const behind = { number: '0xf', hash: hash('9') };
-  const blocks = { '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') } };
-  const { waits } = await applyRouter(t, { sent: sealed, receipts: [sealed], blocks: { ...blocks, latest: [behind, head] } });
-  assert.equal(waits.length, 1);
-  await assert.rejects(applyRouter(t, { sent: sealed, receipts: [sealed], blocks: { ...blocks, latest: [behind] } }),
-    /write provider is behind/);
+  const recovered = await fakeClock();
+  const { sends } = await applyWrites(t, { clock: recovered.clock, sent: sealed, receipt: () => sealed, blocks: chain,
+    latest: sequence(behind, head) });
+  assert.equal(sends, 1);
+  assert.deepEqual(recovered.waits, [5000]);
+
+  const stuck = await fakeClock();
+  const stopped = await applyWrites(t, { clock: stuck.clock, sent: sealed, receipt: () => sealed, blocks: chain, latest: behind });
+  assert.match(stopped.error.message, /write provider is behind/);
+  assert.equal(stopped.sends, 0);
 });
 
-test('the verified block must become safe under the same hash where the provider supports it', async () => {
-  const { waitForSafe } = await deploy;
-  const block = { number: '0x11', hash: hash('d') };
-  const provider = (safe, canonical = block) => {
-    let reads = 0;
-    return async (_, [number]) => number === 'safe' ? safe[Math.min(reads++, safe.length - 1)] : canonical;
+test('no further transaction is sent while the last receipt block is not canonical', async (t) => {
+  const actions = ['router', 'implementation'];
+  const sealed = { blockHash: hash('d') };
+  const agreed = await applyWrites(t, { actions, sent: sealed, receipt: () => sealed, clock: (await fakeClock()).clock,
+    blocks: chain, latest: sequence(head, block(18, 'e')) });
+  assert.equal(agreed.error, undefined);
+  assert.equal(agreed.sends, 2);
+
+  const replaced = block(17, 'f');
+  const views = {
+    'the numbered and newest blocks both disagree with the receipt': { blocks: { ...chain, '0x11': replaced }, latest: sequence(head, replaced) },
+    'the block is replaced after it was sealed and the newest block is higher': {
+      blocks: { ...chain, '0x11': sequence(block(17, 'd'), replaced) }, latest: sequence(head, block(18, 'e')) },
+    'only the newest block at the same height disagrees': { blocks: chain, latest: sequence(head, replaced) },
   };
-  const pause = async () => {};
-  assert.equal(await waitForSafe(provider([head, head, { number: '0x12', hash: hash('e') }]), block, pause), true);
-  assert.equal(await waitForSafe(provider([null, null, { number: '0x12', hash: hash('e') }]), block, pause), true);
-  assert.equal(await waitForSafe(provider([null]), block, pause), false);
-  await assert.rejects(waitForSafe(provider([head]), block, pause), /did not become safe/);
-  await assert.rejects(waitForSafe(provider([{ number: '0x12', hash: hash('e') }], { ...block, hash: hash('c') }), block, pause),
-    /Safe block hash/);
+  for (const [name, view] of Object.entries(views)) {
+    const { error, sends } = await applyWrites(t, { actions, sent: sealed, receipt: () => sealed, clock: (await fakeClock()).clock, ...view });
+    assert.ok(error, name);
+    assert.equal(sends, 1, name);
+  }
+});
+
+test('every stop after a send names the transaction', async (t) => {
+  const sealed = { blockHash: hash('d') };
+  const failures = {
+    'receipt reads fail': { sent: sealed, receipt: () => { throw new Error('EVM provider rejected or failed'); } },
+    'the send returned a failed receipt': { sent: { ...sealed, status: '0x0' }, receipt: () => sealed },
+  };
+  for (const [name, failure] of Object.entries(failures)) {
+    const { error, lines } = await applyWrites(t, { ...failure, clock: (await fakeClock()).clock, blocks: chain, latest: head });
+    assert.ok(error, name);
+    assert.ok(lines.some(line => line.includes(hash('a'))), name);
+  }
+});
+
+test('nothing is sent without time left to confirm it', async (t) => {
+  const { clock } = await fakeClock(5 * 60_000);
+  const { error, sends } = await applyWrites(t, { clock, sent: {}, receipt: () => ({}), blocks: chain, latest: head });
+  assert.match(error.message, /Not enough time left/);
+  assert.equal(sends, 0);
+});
+
+// Settles after a write in block 17 unless a case says otherwise. `safe` is what the provider returns for that tag.
+async function settle({ safe, blocks = chain, verifyInstalled = async () => {} }) {
+  const { settledBlock } = await deploy;
+  const { clock, waits } = await fakeClock();
+  const rpc = async (_, [number]) => {
+    const found = number === 'safe' ? safe : blocks[number];
+    return typeof found === 'function' ? found() : found ?? null;
+  };
+  return { waits, settled: await settledBlock(rpc, { tag: 'safe', lastWrite: block(17, 'd'), verifyInstalled }, clock) };
+}
+
+test('evidence waits for a settled block at or after the last write', async () => {
+  const { settled, waits } = await settle({ safe: sequence(null, head, block(18, 'e')) });
+  assert.deepEqual(settled, block(18, 'e'));
+  assert.deepEqual(waits, [10_000, 10_000]);
+  await assert.rejects(settle({ safe: head }), /last write is not safe yet/);
+});
+
+test('failed reads of the settled block never pass', async () => {
+  await assert.rejects(settle({ safe: () => { throw new Error('EVM provider rejected or failed eth_getBlockByNumber'); } }));
+  await assert.rejects(settle({ safe: null }));
+});
+
+test('a settled block that conflicts with the chain at the same height never passes', async () => {
+  await assert.rejects(settle({ safe: block(17, 'f') }));
+});
+
+test('a settled block never passes once the last write was replaced or the installed state differs', async () => {
+  await assert.rejects(settle({ safe: block(18, 'e'), blocks: { ...chain, '0x11': block(17, 'f') } }), /no longer in the canonical chain/);
+  await assert.rejects(settle({ safe: block(18, 'e'), verifyInstalled: async () => { throw new Error('Final router runtime mismatch'); } }),
+    /Final router runtime mismatch/);
+});
+
+test('record and receipt recovery pass at an already settled installation, however far that block trails', async () => {
+  const { settledBlock } = await deploy;
+  const { clock, waits } = await fakeClock();
+  const settled = block(17, 'd');
+  const rpc = async (_, [number]) => {
+    assert.notEqual(number, 'latest', 'recovery must not chase the newest block');
+    return settled;
+  };
+  const verified = [];
+  assert.deepEqual(await settledBlock(rpc, { tag: 'finalized', verifyInstalled: async at => verified.push(at) }, clock), settled);
+  assert.deepEqual(verified, [settled]);
+  assert.deepEqual(waits, []);
+});
+
+test('waiting and slow reads stay inside the budget, which stays inside both job limits', async () => {
+  const { phaseBudget, readRpc, settledBlock } = await deploy;
+  const { clock, spend, elapsed } = await fakeClock();
+  const timeouts = [];
+  const { timeout } = AbortSignal;
+  AbortSignal.timeout = (ms) => {
+    timeouts.push(ms);
+    return timeout.call(AbortSignal, ms);
+  };
+  try {
+    // Every read uses all the time it is given, then answers with a settled block that is still too old.
+    const rpc = readRpc('https://rpc.example', async () => {
+      spend(timeouts.at(-1));
+      return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result: head }) };
+    }, clock);
+    await assert.rejects(settledBlock(rpc, { tag: 'safe', lastWrite: block(17, 'd'), verifyInstalled: async () => {} }, clock));
+    assert.ok(elapsed() <= phaseBudget, `took ${elapsed()} ms`);
+    spend(phaseBudget);
+    const calls = timeouts.length;
+    await assert.rejects(rpc('eth_chainId'), /time budget ran out/);
+    assert.equal(timeouts.length, calls);
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
+
+  const { jobs } = require('js-yaml').load(readFileSync(join(__dirname, '../.github/workflows/deploy-kitchen-evm.yml'), 'utf8'));
+  for (const job of ['apply', 'receipt']) assert.ok(jobs[job]['timeout-minutes'] * 60_000 >= phaseBudget + 10 * 60_000, job);
 });
 
 test('the record exposes only explorer-target and verified identity fields', async () => {
