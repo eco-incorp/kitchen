@@ -1,0 +1,30 @@
+{
+  "schema": "kitchen-installed-pair-receipt/v1",
+  "status": "installed-pair",
+  "target": {
+    "family": "evm",
+    "name": "optimism-mainnet",
+    "identity": "10"
+  },
+  "kitchen": {
+    "version": "1.5.2",
+    "manifestSha256": "890b175abb2e89762f261f8ab89cd4e99ddce9f84ab138d24e0aeec6805e36aa",
+    "artifactSha256": "0454e7216abd42918e893744d92a2f8e9dfdc826f5856178100615fc7677fc9a",
+    "addressesSha256": "27b99ebbba31277fd0e749d262fc490078c92568c5a9f4ab3516e13f31d1c191",
+    "router": "0x936f09fd42205fdcd2504a57ea0fecc7e1e3ccd2",
+    "implementation": "0x1b896d581bc1f55a9b2e525bc1c45449efb06dd3",
+    "kitchen": "0x19845b22989150e6b09de55a661295dd9188506b",
+    "verificationPot": "0x8d49a7499e976fb5cac26cd739b62df92b550a70"
+  },
+  "counterpart": {
+    "version": "1.5.2",
+    "address": "0x5385bc9c683bf4773a3353f099cf9c6fa30067a6",
+    "runtimeSha256": "243d256721b3ec90cd99dae3fad2f8d7c61f79604bd7d18c3d8497b28352c593",
+    "probe": "arithmetic-v1"
+  },
+  "cooks": [
+    "fixed-private:installed-pot",
+    "dynamic-private:simulated-mint",
+    "shared:simulated-mint"
+  ]
+}

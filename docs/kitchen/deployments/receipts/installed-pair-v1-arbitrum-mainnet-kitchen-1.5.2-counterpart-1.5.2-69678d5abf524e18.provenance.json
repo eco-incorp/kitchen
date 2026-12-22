@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-arbitrum-mainnet-kitchen-1.5.2-counterpart-1.5.2-69678d5abf524e18.json",
+  "receiptSha256": "69678d5abf524e18f8292c4ade891f447b53298a7c76ae325dcbc9908067d0c6",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50910094061,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17485208175,
+  "artifactDigest": "sha256:69678d5abf524e18f8292c4ade891f447b53298a7c76ae325dcbc9908067d0c6"
+}

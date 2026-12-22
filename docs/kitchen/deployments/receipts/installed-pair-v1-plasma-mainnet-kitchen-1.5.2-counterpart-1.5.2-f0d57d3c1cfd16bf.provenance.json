@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-plasma-mainnet-kitchen-1.5.2-counterpart-1.5.2-f0d57d3c1cfd16bf.json",
+  "receiptSha256": "f0d57d3c1cfd16bf32e89fdd8c31df39853ccc679170003dd1d271c1b583d02b",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50964575253,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17508326095,
+  "artifactDigest": "sha256:f0d57d3c1cfd16bf32e89fdd8c31df39853ccc679170003dd1d271c1b583d02b"
+}

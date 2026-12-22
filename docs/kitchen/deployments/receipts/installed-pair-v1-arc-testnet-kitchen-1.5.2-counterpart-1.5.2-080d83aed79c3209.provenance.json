@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-arc-testnet-kitchen-1.5.2-counterpart-1.5.2-080d83aed79c3209.json",
+  "receiptSha256": "080d83aed79c320918fbdf44f0ce36be224f02bafda9c330bf77541a4ab590dc",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50907876390,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17484970411,
+  "artifactDigest": "sha256:080d83aed79c320918fbdf44f0ce36be224f02bafda9c330bf77541a4ab590dc"
+}
