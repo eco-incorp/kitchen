@@ -134,7 +134,7 @@ contract RouterHyperswapForkTest is Test {
     /// @notice The callback a real swap makes, recorded: the pool calls the Pot exactly once, with
     ///         `hyperswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes data)` —
     ///         the input lane owed, the output lane received, no data (a plain swap sends none) — the
-    ///         Pot forwards those exact bytes to its Router, and the Router answers: the swap
+    ///         Pot forwards those exact bytes through its Dispatcher to its Router, which answers: the swap
     ///         succeeds and reports the callback's lanes.
     function testSwapV3_HyperswapV3_RecordedCallback() public {
         deal(USDT0, address(pot), USDT0_IN);
@@ -166,10 +166,15 @@ contract RouterHyperswapForkTest is Test {
         assertLt(amount0Delta, 0, "USDe is token0, the output lane: already sent");
         assertEq(handedBack.length, 0, "a plain swap hands the pool no data");
 
-        // The Pot's fallback forwards the very same bytes to its Router.
+        // Both delegatecalls preserve the pool's callback calldata.
         assertEq(uint8(accesses[at + 1].kind), uint8(VmSafe.AccountAccessKind.DelegateCall), "the Pot delegatecalls");
-        assertEq(accesses[at + 1].account, routerImpl, "into its Router");
-        assertEq(accesses[at + 1].data, data, "with the pool's calldata");
+        assertEq(accesses[at + 1].account, pot.dispatcher(), "into its Dispatcher");
+        assertEq(accesses[at + 1].data, data, "Dispatcher receives the pool's calldata");
+        assertEq(
+            uint8(accesses[at + 2].kind), uint8(VmSafe.AccountAccessKind.DelegateCall), "the Dispatcher delegatecalls"
+        );
+        assertEq(accesses[at + 2].account, routerImpl, "into the Pot's Router");
+        assertEq(accesses[at + 2].data, data, "Router receives the pool's calldata");
 
         assertTrue(ok, "the swap reverted: the Router does not answer hyperswapV3SwapCallback");
         (uint256 amountInUsed, uint256 amountOut) = abi.decode(ret, (uint256, uint256));
