@@ -204,6 +204,16 @@
             "Pot": "https://arbiscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:12:48Z",
+          "contracts": {
+            "Router": "https://arbiscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://arbiscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://arbiscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://arbiscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -274,6 +284,16 @@
             "Pot": "https://arc.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:13:02Z",
+          "contracts": {
+            "Router": "https://arc.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://arc.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://arc.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://arc.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -330,6 +350,16 @@
             "Pot": "https://basescan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:12:56Z",
+          "contracts": {
+            "Router": "https://basescan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://basescan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://basescan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://basescan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ],
       "kitchenEvidence": {},
@@ -432,6 +462,16 @@
             "Pot": "https://bscscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:13:36Z",
+          "contracts": {
+            "Router": "https://bscscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://bscscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://bscscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://bscscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -502,6 +542,16 @@
             "Pot": "https://celoscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:22:58Z",
+          "contracts": {
+            "Router": "https://celoscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://celoscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://celoscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://celoscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -572,6 +622,16 @@
             "Pot": "https://etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:10Z",
+          "contracts": {
+            "Router": "https://etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -642,6 +702,16 @@
             "Pot": "https://hyperevmscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:15Z",
+          "contracts": {
+            "Router": "https://hyperevmscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://hyperevmscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://hyperevmscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://hyperevmscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -782,6 +852,16 @@
             "Pot": "https://monadscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:22Z",
+          "contracts": {
+            "Router": "https://monadscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://monadscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://monadscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://monadscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -852,6 +932,16 @@
             "Pot": "https://optimistic.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:20Z",
+          "contracts": {
+            "Router": "https://optimistic.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://optimistic.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://optimistic.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://optimistic.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -922,6 +1012,16 @@
             "Pot": "https://plasmascan.to/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:43Z",
+          "contracts": {
+            "Router": "https://plasmascan.to/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://plasmascan.to/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://plasmascan.to/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://plasmascan.to/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -992,6 +1092,16 @@
             "Pot": "https://polygonscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:18Z",
+          "contracts": {
+            "Router": "https://polygonscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://polygonscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://polygonscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://polygonscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1062,6 +1172,16 @@
             "Pot": "https://robin.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:25Z",
+          "contracts": {
+            "Router": "https://robin.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://robin.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://robin.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://robin.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1132,6 +1252,16 @@
             "Pot": "https://sonicscan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:58Z",
+          "contracts": {
+            "Router": "https://sonicscan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://sonicscan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://sonicscan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sonicscan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1202,6 +1332,16 @@
             "Pot": "https://uniscan.xyz/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:39Z",
+          "contracts": {
+            "Router": "https://uniscan.xyz/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://uniscan.xyz/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://uniscan.xyz/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://uniscan.xyz/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1272,6 +1412,16 @@
             "Pot": "https://worldscan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:47Z",
+          "contracts": {
+            "Router": "https://worldscan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://worldscan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://worldscan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://worldscan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     }
