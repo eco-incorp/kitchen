@@ -150,6 +150,9 @@ jobs:
       group: kitchen-production-writes
       cancel-in-progress: false
     steps:
+      # One deadline for every deploy phase of this job. The rest of the job limit is left for publication.
+      - name: Set the job deadline
+        run: echo "JOB_DEADLINE_MS=$(( ($(date +%s) + 45 * 60) * 1000 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -238,6 +241,9 @@ jobs:
       actions: read
       contents: read
     steps:
+      # One deadline for every deploy phase of this job. The rest of the job limit is left for publication.
+      - name: Set the job deadline
+        run: echo "JOB_DEADLINE_MS=$(( ($(date +%s) + 45 * 60) * 1000 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false

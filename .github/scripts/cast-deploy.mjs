@@ -44,7 +44,8 @@ export function signerAddress(key) {
   return address;
 }
 
-export function castDeploy(mode, input, { key, hyperFee } = {}) {
+// `beforeSend` runs right before the broadcast, after the HyperEVM estimate; it stops the send by throwing.
+export function castDeploy(mode, input, { key, hyperFee, beforeSend } = {}) {
   const args = deploymentArgs(mode, input);
   if (mode === 'send' && !isKey(key)) throw new Error('Missing or invalid protected EVM signer');
   const env = childEnvironment();
@@ -68,6 +69,7 @@ export function castDeploy(mode, input, { key, hyperFee } = {}) {
     }
   }
 
+  if (mode === 'send') beforeSend?.();
   const output = cast([mode, ...args, ...(mode === 'send' ? ['--private-key', key] : [])]);
   return mode === 'send'
     ? output.replace(new RegExp(`(?:0x)?${key.slice(2)}`, 'gi'), '[REDACTED]')

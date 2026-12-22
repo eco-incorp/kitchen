@@ -24,9 +24,7 @@ const factory = address(identity.create3Factory);
 const deployer = address(identity.deployer);
 const slot = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const zeroWord = `0x${'00'.repeat(32)}`;
-// The apply and receipt jobs allow 50 minutes; the rest is for setup, authorization and publication.
-export const phaseBudget = 40 * 60_000;
-// `cast send` may take 330 seconds, then the receipt has to settle and be verified.
+// `cast send` may take 330 seconds, then the receipt has to seal and the new state be verified.
 const sendReserve = 9 * 60_000;
 const createXProxyHash = keccak256('0x67363d3d37363d34f03d5260086018f3');
 const addressType = [{ type: 'address' }];
@@ -138,11 +136,14 @@ export function rehearsalBinding(chain, releaseBinding, owner, target, rehearsal
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+// A failure that no later read can turn into a pass. Every other failure inside a wait is retried until its time is up.
+class Stop extends Error {}
+
 export function confirmedReceipt(receipt, from, to) {
   if (!digest(receipt?.transactionHash) || !digest(receipt?.blockHash)
       || !/^0x[1-9a-f][0-9a-f]*$/i.test(receipt?.blockNumber ?? '') || receipt.status !== '0x1'
       || receipt.from?.toLowerCase() !== from || receipt.to?.toLowerCase() !== to) {
-    throw new Error('Invalid or unsuccessful deployment receipt');
+    throw new Stop('Invalid or unsuccessful deployment receipt');
   }
   return { number: receipt.blockNumber, hash: receipt.blockHash.toLowerCase() };
 }
@@ -156,25 +157,61 @@ export function deploymentRecord(chain, chainId, manifest, target) {
     abisSha256: manifest.abis.sha256, router, implementation, kitchen, verificationPot };
 }
 
-// One monotonic budget for a phase. Every RPC call and sleep is cut to what is left, so the phase reports a failure
+// INVARIANT, time: a job has one deadline, set by its first step and shared by all its phases. It covers every read, wait
+// and signed action, and is never restarted. Reads and sleeps are cut to what is left, so a phase reports a failure
 // itself before the job is killed.
 export function startClock(budget, { now = () => performance.now(), pause = delay } = {}) {
-  const end = now() + budget;
+  let end = now() + budget;
   const remaining = () => Math.max(0, end - now());
 
-  return { now, remaining, pause: ms => pause(Math.min(ms, remaining())) };
+  return {
+    now, remaining, pause: ms => pause(Math.min(ms, remaining())),
+    // Runs `work` under a nearer deadline, which bounds each read inside it too.
+    within: async (ms, work) => {
+      const outer = end;
+      end = Math.min(end, now() + ms);
+      try {
+        return await work();
+      } finally {
+        end = outer;
+      }
+    },
+  };
 }
 
-// Runs `attempt` until it returns a value, for at most `limit` ms of the phase budget.
-async function poll(clock, limit, interval, attempt) {
-  const end = clock.now() + Math.min(limit, clock.remaining());
+function jobTime(phase, env) {
+  if (phase === '--preflight' && env.JOB_DEADLINE_MS === undefined) return 15 * 60_000;
+  if (!/^[1-9][0-9]{12}$/.test(env.JOB_DEADLINE_MS ?? '')) throw new Error('Missing the deadline this job must set in its first step');
+  return Number(env.JOB_DEADLINE_MS) - Date.now();
+}
 
-  for (;;) {
-    const result = await attempt();
-    if (result) return result;
-    if (clock.now() + interval >= end) return null;
-    await clock.pause(interval);
-  }
+// Nothing signed leaves the runner unless there is still time to confirm a transaction afterwards.
+function requireSendTime(clock) {
+  if (clock.remaining() < sendReserve) throw new Stop('Not enough time left to send and confirm a transaction; dispatch a new run');
+}
+
+// Retries `attempt` until it returns, for at most `limit` ms. An answer that arrives after the limit does not count.
+async function poll(clock, limit, interval, failure, attempt) {
+  let reason = 'no time left';
+  const result = await clock.within(limit, async () => {
+    while (clock.remaining() > 0) {
+      try {
+        const answer = await attempt();
+        if (clock.remaining() > 0) return answer;
+        reason = 'the last answer came too late';
+      } catch (error) {
+        if (error instanceof Stop) throw error;
+        reason = error.message;
+      }
+
+      await clock.pause(interval);
+    }
+
+    return null;
+  });
+  if (!result) throw new Error(`${failure} (${reason})`);
+
+  return result;
 }
 
 export function readRpc(endpoint, request = fetch, clock) {
@@ -198,23 +235,24 @@ export function readRpc(endpoint, request = fetch, clock) {
   };
 }
 
-// `hash` names the block every read is pinned to, for checks that must be fresh at that block.
-function blockView(rpc, number, hash) {
+// `at` is what every read names: a block number, or a block hash. `hash` is that block's hash, for checks that must be
+// fresh at it.
+function blockView(rpc, at, hash) {
   return {
     hash,
-    code: async (at) => {
-      const result = await rpc('eth_getCode', [at, number]);
+    code: async (account) => {
+      const result = await rpc('eth_getCode', [account, at]);
       if (!hex(result)) throw new Error('Invalid EVM runtime response');
       return result.toLowerCase();
     },
-    nonce: async (at) => quantity(await rpc('eth_getTransactionCount', [at, number])),
-    storage: async (at, key) => {
-      const result = await rpc('eth_getStorageAt', [at, key, number]);
+    nonce: async (account) => quantity(await rpc('eth_getTransactionCount', [account, at])),
+    storage: async (account, key) => {
+      const result = await rpc('eth_getStorageAt', [account, key, at]);
       if (!digest(result)) throw new Error('Invalid EVM storage response');
       return result;
     },
     call: async (tx, overrides) => {
-      const result = await rpc('eth_call', [tx, number, ...(overrides ? [overrides] : [])]);
+      const result = await rpc('eth_call', [tx, at, ...(overrides ? [overrides] : [])]);
       if (!hex(result)) throw new Error('Invalid EVM simulation response');
       return result.toLowerCase();
     },
@@ -225,58 +263,73 @@ async function readBlock(rpc, number = 'latest') {
   const block = await rpc('eth_getBlockByNumber', [number, false]);
   if (!block || !digest(block.hash) || (number.startsWith('0x') && block.number !== number)) throw new Error('Missing exact EVM block');
   quantity(block.number);
-  return { number: block.number, hash: block.hash.toLowerCase() };
+  return { number: block.number, hash: block.hash.toLowerCase(), parentHash: block.parentHash?.toLowerCase() };
 }
 
-const isCanonical = async (rpc, block) => (await readBlock(rpc, block.number)).hash === block.hash;
+// INVARIANT, one chain: every block the script accepts descends from the one it accepted before, through unbroken parent
+// hashes. Equal or rising heights prove nothing, because a load-balanced provider can answer each read from a different
+// view. Two answers that cannot be on one chain stop the run; they are never retried into agreement.
+async function requireDescendant(rpc, from, to) {
+  const start = quantity(from.number);
+  const end = quantity(to.number);
+  const conflict = () => new Stop(`The provider's blocks ${start} and ${end} are not on one chain; nothing more was sent or recorded`);
+  if (end < start) throw new Error(`the provider is at block ${end}, behind ${start}`);
 
-// An OP-stack node can return a preconfirmed receipt, whose block hash is provisional until the block is sealed.
-// Read the receipt again until its block is canonical at that height and the next block names it as parent.
-async function sealedReceipt(rpc, hash, from, to, clock) {
-  const block = await poll(clock, 120_000, 5000, async () => {
-    const receipt = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (!receipt) return null;
+  if (end === start) {
+    if (to.hash !== from.hash) throw conflict();
+    return;
+  }
 
-    const observed = confirmedReceipt(receipt, from, to);
-    eq(receipt.transactionHash.toLowerCase(), hash.toLowerCase(), 'Confirmed transaction hash');
-    const child = await rpc('eth_getBlockByNumber', [toHex(quantity(observed.number) + 1n), false]).catch(() => null);
-    if (child?.parentHash?.toLowerCase() !== observed.hash) return null;
+  let parent = from.hash;
+  for (let next = start + 1n; next < end; next += 20n) {
+    const size = Number(end - next < 20n ? end - next : 20n);
+    const blocks = await Promise.all(Array.from({ length: size }, (_, i) => readBlock(rpc, toHex(next + BigInt(i)))));
 
-    return await isCanonical(rpc, observed).catch(() => false) ? observed : null;
-  });
-
-  if (!block) throw new Error('A sent transaction could not be confirmed in a sealed block; inspect it before retrying');
-
-  return block;
-}
-
-// The newest block can still be reorganized, so durable evidence is taken from a settled one: the provider's `safe`
-// block, or `finalized` where chains.json says the network has no `safe`. Returns the first settled block that is at or
-// after the last write and shows the exact installed state. Without a write, an installation that already settled
-// passes at once, however far the settled block trails the newest one. Reads that fail or disagree never pass.
-export async function settledBlock(rpc, { tag, lastWrite, verifyInstalled }, clock) {
-  let reason;
-  const block = await poll(clock, Infinity, 10_000, async () => {
-    try {
-      const settled = await readBlock(rpc, tag);
-      if (!await isCanonical(rpc, settled)) throw new Error(`the ${tag} block disagrees with the numbered block`);
-
-      if (lastWrite) {
-        if (quantity(settled.number) < quantity(lastWrite.number)) throw new Error(`the last write is not ${tag} yet`);
-        if (!await isCanonical(rpc, lastWrite)) throw new Error('the last write is no longer in the canonical chain');
-      }
-
-      await verifyInstalled(settled);
-      return settled;
-    } catch (error) {
-      reason = error.message;
-      return null;
+    for (const block of blocks) {
+      if (block.parentHash !== parent) throw conflict();
+      parent = block.hash;
     }
+  }
+
+  if (to.parentHash !== parent) throw conflict();
+}
+
+// The one disagreement that may resolve: an OP-stack node can return a preconfirmed receipt, whose block hash is
+// provisional. Nothing is accepted until the block at that height has the receipt's hash, the next block names it as its
+// parent, and it descends from `tip`, the block accepted before the send.
+function sealedReceipt(rpc, tip, hash, from, to, clock) {
+  return poll(clock, 120_000, 5000, 'A sent transaction could not be confirmed in a sealed block; inspect it before retrying', async () => {
+    const receipt = await rpc('eth_getTransactionReceipt', [hash]);
+    if (!receipt) throw new Error('no receipt yet');
+    const { number, hash: receiptBlock } = confirmedReceipt(receipt, from, to);
+    eq(receipt.transactionHash.toLowerCase(), hash.toLowerCase(), 'Confirmed transaction hash');
+
+    const child = await readBlock(rpc, toHex(quantity(number) + 1n));
+    const block = await readBlock(rpc, number);
+    if (child.parentHash !== receiptBlock || block.hash !== receiptBlock) throw new Error('its block is not sealed yet');
+    await requireDescendant(rpc, tip, block);
+
+    return block;
   });
+}
 
-  if (!block) throw new Error(`The installed state could not be verified at a ${tag} block in time (${reason}); nothing was recorded, use record_only later`);
+// INVARIANT, evidence: a receipt or record states what is installed in one settled block, and every read behind it names
+// that block's hash, so no other view can answer. Settled is the provider's `safe` block, or `finalized` where
+// chains.json says the network has no `safe`. After a write, the settled block must descend from the write's block.
+const settledView = (rpc, block) => blockView(rpc, { blockHash: block.hash, requireCanonical: true }, block.hash);
 
-  return block;
+// Without a write, an installation that already settled passes at once, however far the settled block trails the newest.
+export function settledBlock(rpc, { tag, lastWrite, verifyInstalled }, clock) {
+  const failure = `The installed state could not be verified at a ${tag} block in time; nothing was recorded, use record_only later`;
+
+  return poll(clock, Infinity, 10_000, failure, async () => {
+    const settled = await readBlock(rpc, tag);
+    if (lastWrite) await requireDescendant(rpc, lastWrite, settled);
+    await requireDescendant(rpc, await readBlock(rpc, settled.number), settled);
+    await verifyInstalled(settledView(rpc, settled));
+
+    return settled;
+  });
 }
 
 export function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
@@ -595,38 +648,29 @@ function requireIssuanceOwner(owner) {
   if (owner !== deployer) throw new Error('Kitchen owner must be the issuance deployer for chain writes');
 }
 
-export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock,
-  clock = startClock(phaseBudget) }) {
+export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock, clock }) {
   if (!rehearsal.actions.length) return;
   requireIssuanceOwner(owner);
   const key = env.EVM_DEPLOYER_PRIVATE_KEY;
   eq(address(signerAddress(key)), deployer, 'Protected signer address');
-  let observed, latest = minimumBlock;
-  // Both the previous approved block and the last receipt's block must still be canonical in the provider's view.
-  const extendsObservations = async live => {
-    for (const block of [latest, observed].filter(Boolean)) {
-      if (quantity(live.number) < quantity(block.number)) return false;
-      if (live.number === block.number && live.hash !== block.hash) return false;
-      if (!await isCanonical(rpc, block)) return false;
-    }
-
-    return true;
-  };
+  // The newest accepted block. Each approved block and each write's block extends it.
+  let tip = minimumBlock;
+  let lastWrite;
   // A load-balanced provider can answer from a node that has not caught up yet, so give it time before stopping.
   const writeBlock = async () => {
-    const live = await poll(clock, 60_000, 5000, async () => {
-      const block = await readBlock(rpc).catch(() => null);
-      return block && await extendsObservations(block).catch(() => false) ? block : null;
+    tip = await poll(clock, 60_000, 5000, 'EVM write provider is behind the last accepted block', async () => {
+      const live = await readBlock(rpc);
+      await requireDescendant(rpc, tip, live);
+      return live;
     });
-    if (!live) throw new Error('EVM write provider is behind or disagrees with the last approved observation');
-    latest = live;
 
-    return live;
+    return tip;
   };
   if (hyperFee) {
     const block = await writeBlock();
     await recheckCompatibility(blockView(rpc, block.number));
     eq((await readBlock(rpc, block.number)).hash, block.hash, 'Counterpart check block hash');
+    requireSendTime(clock);
     await enableBigBlocks(rpc, chain, deployer, key, scratch);
   }
 
@@ -658,20 +702,28 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
       eq(deployedAddress(preview), kind === 'pot' ? target.verificationPot : target[kind], `Live ${kind} transaction simulation`);
     }
     eq((await readBlock(rpc, live.number)).hash, live.hash, 'Write simulation block hash');
-    if (observed && !await isCanonical(rpc, observed)) throw new Error('The last write is no longer in the canonical chain');
-    if (clock.remaining() < sendReserve) throw new Error(`Not enough time left to send and confirm the ${kind} transaction; dispatch a new run`);
-    const receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key, hyperFee }));
-    // Printed before any check can fail, so a stopped run always names what it sent.
+    const nonce = await view.nonce(from);
+    console.log(`Sending ${kind} from ${from} with nonce ${nonce}`);
+    let receipt;
+    try {
+      receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key, hyperFee,
+        beforeSend: () => requireSendTime(clock) }));
+    } catch (error) {
+      if (error instanceof Stop) throw error;
+      // `cast` can fail after it broadcast, and then its hash is unknown. Only the nonce and the chain can tell.
+      throw new Error(`The ${kind} transaction may have been sent. Check nonce ${nonce} of ${from} and the chain before another run (${error.message})`);
+    }
     if (digest(receipt?.transactionHash)) console.log(`Sent ${kind} transaction ${receipt.transactionHash}`);
     confirmedReceipt(receipt, from, to);
-    observed = await sealedReceipt(rpc, receipt.transactionHash, from, to, clock);
-    await verifyStage(blockView(rpc, observed.number), kind, target, rehearsal.expected, owner, rehearsal.fee);
+    lastWrite = await sealedReceipt(rpc, tip, receipt.transactionHash, from, to, clock);
+    tip = lastWrite;
+    await verifyStage(blockView(rpc, lastWrite.number), kind, target, rehearsal.expected, owner, rehearsal.fee);
     if (kind === 'kitchen' || kind === 'setRouter' || kind === 'upgrade') {
       expectedState = { owner, fee: rehearsal.fee, implementation: target.implementation,
         router: kind === 'kitchen' ? zeroAddress : target.router };
     }
   }
-  return observed;
+  return lastWrite;
 }
 
 async function main() {
@@ -709,7 +761,7 @@ async function main() {
   const owner = address(env.KITCHEN_OWNER);
   const initialFee = BigInt(validateInitialExecutionFee(env.INITIAL_EXECUTION_FEE_WEI, contracts));
   const endpoint = rpcUrl(net, env.ALCHEMY_API_KEY);
-  const clock = startClock(phaseBudget);
+  const clock = startClock(jobTime(phase, env));
   const rpc = readRpc(endpoint, fetch, clock);
   eq(quantity(await rpc('eth_chainId')), BigInt(net.id), 'EVM provider chain ID');
   const block = await readBlock(rpc);
@@ -780,13 +832,13 @@ async function main() {
       runCook: (counterpart, _, payload) => evmCompatibilityCook(at, target, approved, counterpart.address, payload, installed),
     });
     const tag = net.settledBlock ?? 'safe';
-    // Without the tag nothing could be recorded afterwards, so refuse before the first write.
-    if (!manual || receiptOnly) await readBlock(rpc, tag);
+    // Without the tag, or reads by block hash, nothing could be recorded afterwards. Refuse before the first write.
+    if (!manual || receiptOnly) await settledView(rpc, await readBlock(rpc, tag)).code(factory);
     const verifySettledPair = async lastWrite => {
       const settled = await settledBlock(rpc, { tag, lastWrite,
-        verifyInstalled: at => verifyDeployment(blockView(rpc, at.number, at.hash), target, rehearsal, owner) }, clock);
-      const installed = await verifyPair(blockView(rpc, settled.number, settled.hash), rehearsal, true);
-      if (!await isCanonical(rpc, settled)) throw new Error('The verified block is no longer canonical');
+        verifyInstalled: at => verifyDeployment(at, target, rehearsal, owner) }, clock);
+      const installed = await verifyPair(settledView(rpc, settled), rehearsal, true);
+      eq((await readBlock(rpc, settled.number)).hash, settled.hash, 'Settled block hash');
       console.log(`Installed state verified at ${tag} block ${quantity(settled.number)}`);
 
       return installed;
@@ -832,7 +884,7 @@ async function main() {
       eq((await verifyPair(at, fresh)).binding, candidate.binding, 'Fresh compatibility before write');
     };
     const lastWrite = await applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env,
-      recheckCompatibility, minimumBlock: fundingBlock });
+      recheckCompatibility, minimumBlock: fundingBlock, clock });
     const installed = await verifySettledPair(lastWrite);
     eq(installed.pairBinding, candidate.pairBinding, 'Installed Kitchen compatibility');
     console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);
