@@ -173,6 +173,10 @@ contract Forwarder {
 ///         engine, program, value, fee ceiling, nonce, deadline and submitter, for that Pot, on that
 ///         chain. Every program here runs on a stand-in engine, on Pots a real Kitchen minted.
 contract PotSignedCookTest is Test {
+    /// @dev `keccak256(abi.encode(uint256(keccak256("sauce.storage.VenueRouter")) - 1)) & ~bytes32(uint256(0xff))`.
+    bytes32 internal constant VENUE_ROUTER_LOCATION =
+        0xc373053acda6881bd682c6da4aa683e9cf83dc1a32aaf03951cc35e29f5e0d00;
+
     event SignedCook(uint256 indexed nonce, address indexed submitter);
     event NoncesInvalidated(uint256 indexed word, uint256 mask);
 
@@ -473,6 +477,27 @@ contract PotSignedCookTest is Test {
     // =========================================================================
     //  Each nonce once
     // =========================================================================
+
+    /// @notice A signed cook is held to the Router rule: ending on a Router the Kitchen does not name
+    ///         reverts `UnapprovedRouter`.
+    function test_aSignedCookEndingOnAnUnapprovedVenueReverts() public {
+        address unapproved = address(new MarkerRouter("B"));
+        Cook memory c = _cook(Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(unapproved))));
+        (bool ok, bytes memory ret) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertFalse(ok, "the signed cook reverted");
+        assertEq(ret, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, unapproved));
+        assertEq(pot.router(), kitchen.router(), "the venue stayed");
+    }
+
+    /// @notice A signed cook that ends on the Kitchen's current Router stands.
+    function test_aSignedCookEndingOnTheKitchensRouterStands() public {
+        address next = address(new MarkerRouter("B"));
+        kitchen.setRouter(next);
+        Cook memory c = _cook(Program.build(Program.sstore(VENUE_ROUTER_LOCATION, uint160(next))));
+        (bool ok,) = _submit(relayer, pot, c, _sign(ownerKey, pot, c));
+        assertTrue(ok, "the signed cook stood");
+        assertEq(pot.router(), next);
+    }
 
     function test_aSignedCookRunsOnce() public {
         Cook memory c = _cook(_returns(1));

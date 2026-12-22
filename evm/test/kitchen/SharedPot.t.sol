@@ -10,7 +10,7 @@ import { KitchenFixture } from "../helpers/KitchenFixture.sol";
 import { Program, StubEngine } from "../helpers/StubEngine.sol";
 import { MockRefusingRouter } from "../mocks/MockRefusingRouter.sol";
 import { MockV3Pool } from "../mocks/MockV3Pool.sol";
-import { MarkerRouter, SettingEngine } from "./PotRouter.t.sol";
+import { MarkerRouter, UpgradingEngine } from "./PotRouter.t.sol";
 import { ERC20Mock } from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -276,9 +276,10 @@ contract SharedPotTest is Test {
     //  Nothing moves a fixed Router
     // =========================================================================
 
-    /// @notice `setRouter` is refused on a fixed Pot whoever calls it: a stranger, the owner, the
-    ///         Kitchen and its owner, the Router itself.
-    function test_setRouterIsRefusedOnAFixedPot() public {
+    /// @notice `upgradeRouter`, in both forms, is refused on a fixed Pot whoever calls it: a
+    ///         stranger, the owner, the Kitchen and its owner, the Router itself. The legacy setter
+    ///         is refused for everyone on every Pot.
+    function test_upgradeRouterIsRefusedOnAFixedPot() public {
         kitchen.setRouter(address(routerB));
         Pot[2] memory pots = [shared, pinned];
         address[5] memory callers = [stranger, potOwner, address(this), address(kitchen), address(routerA)];
@@ -286,6 +287,9 @@ contract SharedPotTest is Test {
             for (uint256 i; i < callers.length; ++i) {
                 vm.prank(callers[i]);
                 vm.expectRevert(Pot.RouterFixed.selector);
+                pots[p].upgradeRouter();
+                vm.prank(callers[i]);
+                vm.expectRevert(Pot.RouterUpgradeOnly.selector);
                 pots[p].setRouter(address(routerB));
             }
             assertEq(pots[p].router(), address(routerA), "nothing moved");
@@ -297,12 +301,11 @@ contract SharedPotTest is Test {
     ///         can make it ask, and with an engine of their own choosing.
     function test_thePotItselfIsRefusedOnAFixedPot() public {
         kitchen.setRouter(address(routerB));
-        address setting = address(new SettingEngine());
-        bytes memory target = abi.encode(address(routerB));
-        (bool ok, bytes memory ret) = _cook(shared, stranger, setting, target);
+        address upgrading = address(new UpgradingEngine());
+        (bool ok, bytes memory ret) = _cook(shared, stranger, upgrading, hex"00");
         assertFalse(ok);
         assertEq(ret, abi.encodeWithSelector(Pot.RouterFixed.selector));
-        (ok, ret) = _cook(pinned, potOwner, setting, target);
+        (ok, ret) = _cook(pinned, potOwner, upgrading, hex"00");
         assertFalse(ok);
         assertEq(ret, abi.encodeWithSelector(Pot.RouterFixed.selector));
         assertEq(shared.router(), address(routerA));
@@ -310,7 +313,7 @@ contract SharedPotTest is Test {
     }
 
     /// @notice A fixed Pot's Router is code: storage under the venue namespace does not move it.
-    ///         On a dynamic Pot the same write moves the venue.
+    ///         On a dynamic Pot a cook must end on its starting venue or the Kitchen's.
     function test_storageNeverMovesAFixedRouter() public {
         bytes memory program = Program.build(
             Program.sstore(VENUE_ROUTER_LOCATION, uint160(address(routerB))), Program.sload(VENUE_ROUTER_LOCATION)
@@ -328,9 +331,13 @@ contract SharedPotTest is Test {
             assertEq(_reached(pots[p]), bytes32("A"), "nor did the fallback");
         }
 
-        (bool moved,) = _cook(movable, potOwner, engine, program);
+        (bool moved, bytes memory reason) = _cook(movable, potOwner, engine, program);
+        assertFalse(moved, "the contrast: a dynamic Pot refuses a venue the Kitchen has not approved");
+        assertEq(reason, abi.encodeWithSelector(Pot.UnapprovedRouter.selector, address(routerB)));
+        kitchen.setRouter(address(routerB));
+        (moved,) = _cook(movable, potOwner, engine, program);
         assertTrue(moved);
-        assertEq(_reached(movable), bytes32("B"), "the contrast: a dynamic Pot's venue moves");
+        assertEq(_reached(movable), bytes32("B"), "and takes the one it has");
     }
 
     /// @notice Whatever slot anyone writes, with any code they name as the engine, a Shared Pot's
