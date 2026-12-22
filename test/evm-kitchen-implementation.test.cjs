@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -77,6 +77,97 @@ test('write receipt must prove successful inclusion and match the intended signe
   for (const invalid of [{ status: '0x0' }, { to: addr(3) }, { from: addr(4) }, { blockHash: null }, { blockNumber: 'latest' }]) {
     assert.throws(() => confirmedReceipt({ ...receipt, ...invalid }, addr(1), addr(2)), /receipt/);
   }
+});
+
+// One Router write through the real apply path. `cast` is a stub that returns the receipt the node gave at send time.
+async function applyRouter(t, { sent, receipts, blocks }) {
+  const { applyPlan } = await deploy;
+  const { deployer } = require('../.github/evm-deploy-identity.json');
+  const from = deployer.toLowerCase();
+  const factory = addr(7);
+  const bin = mkdtempSync(join(tmpdir(), 'preconfirmed-receipt-'));
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  const receipt = fields => ({ transactionHash: hash('a'), blockNumber: '0x11', status: '0x1', from, to: factory, ...fields });
+  const cast = join(bin, 'cast');
+  writeFileSync(cast, `#!/bin/sh\nif [ "$1" = wallet ]; then echo ${from}; else echo '${JSON.stringify(receipt(sent))}'; fi\n`);
+  chmodSync(cast, 0o755);
+  process.env.PATH = `${bin}:${path}`;
+
+  const waits = [];
+  const reads = { receipt: 0, latest: 0 };
+  const next = (list, kind) => list[Math.min(reads[kind]++, list.length - 1)];
+  const rpc = async (method, [first]) => {
+    if (method === 'eth_getTransactionReceipt') return receipt(next(receipts, 'receipt'));
+    if (method === 'eth_getBlockByNumber') return first === 'latest' ? next(blocks.latest, 'latest') : blocks[first] ?? null;
+    if (method === 'eth_getCode') return first === target.router && reads.receipt ? '0x6001' : '0x';
+    if (method === 'eth_call') return `0x${target.router.slice(2).padStart(64, '0')}`;
+    return assert.fail(`unexpected ${method}`);
+  };
+  const last = await applyPlan({ rpc, endpoint: 'http://localhost', chain: 'optimism-mainnet', target, owner: from,
+    rehearsal: { actions: ['router'], current: null, fee: 0n, expected: { router: '0x6001' },
+      txs: { router: { from, to: factory, data: '0x1234' } } },
+    env: { EVM_DEPLOYER_PRIVATE_KEY: hash('1') }, recheckCompatibility: async () => {},
+    minimumBlock: { number: '0x10', hash: hash('b') }, pause: async ms => { waits.push(ms); } });
+  return { last, waits };
+}
+
+const hash = digit => `0x${digit.repeat(64)}`;
+const head = { number: '0x10', hash: hash('b') };
+
+test('a preconfirmed receipt is read again until its block is sealed', async (t) => {
+  const provisional = { blockHash: hash('c') };
+  const sealed = { blockHash: hash('d') };
+  const { last, waits } = await applyRouter(t, { sent: provisional, receipts: [provisional, sealed], blocks: {
+    latest: [head], '0x10': head,
+    '0x11': { number: '0x11', hash: hash('d') },
+    '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
+  } });
+  assert.deepEqual(last, { number: '0x11', hash: hash('d') });
+  assert.equal(waits.length, 1);
+});
+
+test('a receipt that never matches a sealed block stops the deployment', async (t) => {
+  const provisional = { blockHash: hash('c') };
+  await assert.rejects(applyRouter(t, { sent: provisional, receipts: [provisional], blocks: {
+    latest: [head], '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
+  } }), /was sent, but its sealed block could not be confirmed/);
+});
+
+test('a transaction that fails once its block is sealed stops the deployment', async (t) => {
+  await assert.rejects(applyRouter(t, { sent: { blockHash: hash('c') },
+    receipts: [{ blockHash: hash('c') }, { blockHash: hash('d'), status: '0x0' }], blocks: {
+      latest: [head], '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') },
+    } }), /unsuccessful deployment receipt/);
+});
+
+test('a lagging write provider gets time to catch up, and stops the deployment if it does not', async (t) => {
+  const sealed = { blockHash: hash('d') };
+  const behind = { number: '0xf', hash: hash('9') };
+  const blocks = { '0x10': head, '0x12': { number: '0x12', hash: hash('e'), parentHash: hash('d') } };
+  const { waits } = await applyRouter(t, { sent: sealed, receipts: [sealed], blocks: { ...blocks, latest: [behind, head] } });
+  assert.equal(waits.length, 1);
+  await assert.rejects(applyRouter(t, { sent: sealed, receipts: [sealed], blocks: { ...blocks, latest: [behind] } }),
+    /write provider is behind/);
+});
+
+test('the verified block must become safe under the same hash where the provider supports it', async () => {
+  const { waitForSafe } = await deploy;
+  const block = { number: '0x11', hash: hash('d') };
+  const provider = (safe, canonical = block) => {
+    let reads = 0;
+    return async (_, [number]) => number === 'safe' ? safe[Math.min(reads++, safe.length - 1)] : canonical;
+  };
+  const pause = async () => {};
+  assert.equal(await waitForSafe(provider([head, head, { number: '0x12', hash: hash('e') }]), block, pause), true);
+  assert.equal(await waitForSafe(provider([null, null, { number: '0x12', hash: hash('e') }]), block, pause), true);
+  assert.equal(await waitForSafe(provider([null]), block, pause), false);
+  await assert.rejects(waitForSafe(provider([head]), block, pause), /did not become safe/);
+  await assert.rejects(waitForSafe(provider([{ number: '0x12', hash: hash('e') }], { ...block, hash: hash('c') }), block, pause),
+    /Safe block hash/);
 });
 
 test('the record exposes only explorer-target and verified identity fields', async () => {

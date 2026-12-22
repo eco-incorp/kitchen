@@ -34,7 +34,8 @@ const kitchenCookCheck = json(new URL('../../evm/script/KitchenCookCheck.json', 
 const probeArgs = [{ type: 'address' }, { type: 'address' }, { type: 'bytes' }, { type: 'bytes32' }];
 const probeResult = [...Array(5).fill({ type: 'address' }), { type: 'bytes' }, { type: 'bytes' }];
 const allowedReadMethods = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt',
-  'eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas', 'eth_usingBigBlocks']);
+  'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_getBalance', 'eth_gasPrice', 'eth_call', 'eth_estimateGas',
+  'eth_usingBigBlocks']);
 
 const hex = (value) => typeof value === 'string' && /^0x(?:[a-f0-9]{2})*$/i.test(value);
 const digest = (value) => typeof value === 'string' && /^0x[a-f0-9]{64}$/i.test(value);
@@ -195,22 +196,49 @@ function blockView(rpc, number, hash) {
 
 async function readBlock(rpc, number = 'latest') {
   const block = await rpc('eth_getBlockByNumber', [number, false]);
-  if (!block || !digest(block.hash) || (number !== 'latest' && block.number !== number)) throw new Error('Missing exact EVM block');
+  if (!block || !digest(block.hash) || (number.startsWith('0x') && block.number !== number)) throw new Error('Missing exact EVM block');
   quantity(block.number);
   return { number: block.number, hash: block.hash.toLowerCase() };
 }
 
-async function waitForReceiptBlock(rpc, block) {
-  for (let i = 0; i < 12; i++) {
-    const observed = await rpc('eth_getBlockByNumber', [block.number, false]);
-    if (observed) {
-      eq(observed.number, block.number, 'Confirmed block number');
-      eq(observed.hash?.toLowerCase(), block.hash, 'Confirmed block hash');
-      return;
+// An OP-stack node can return a preconfirmed receipt, whose block hash is provisional until the block is sealed.
+// Read the receipt again until the next block names its block hash as parent.
+export async function sealedReceipt(rpc, hash, from, to, pause = delay) {
+  for (let i = 0; i < 24; i++) {
+    const receipt = await rpc('eth_getTransactionReceipt', [hash]);
+
+    if (receipt) {
+      const block = confirmedReceipt(receipt, from, to);
+      eq(receipt.transactionHash.toLowerCase(), hash.toLowerCase(), 'Confirmed transaction hash');
+      const child = await rpc('eth_getBlockByNumber', [toHex(quantity(block.number) + 1n), false]);
+      if (child?.parentHash?.toLowerCase() === block.hash) return block;
     }
-    await delay(5000);
+
+    await pause(5000);
   }
-  throw new Error('Unable to read the confirmed deployment block');
+
+  throw new Error(`Transaction ${hash} was sent, but its sealed block could not be confirmed; inspect it before retrying`);
+}
+
+// The verified state is read at the newest block, which can still be reorganized. Hold the receipt and record until
+// that block is `safe`. Returns false where the provider has no `safe` tag, which takes three failed reads to conclude.
+export async function waitForSafe(rpc, block, pause = delay) {
+  let supported = false;
+
+  for (let i = 0; i < 180; i++) {
+    const safe = await readBlock(rpc, 'safe').catch(() => null);
+    supported ||= safe !== null;
+    if (!supported && i === 2) return false;
+
+    if (safe && quantity(safe.number) >= quantity(block.number)) {
+      eq((await readBlock(rpc, block.number)).hash, block.hash, 'Safe block hash');
+      return true;
+    }
+
+    await pause(10_000);
+  }
+
+  throw new Error('The verified block did not become safe in time; use record_only once it has');
 }
 
 export function releaseTarget({ manifest, addresses }, contracts, dir, scratch) {
@@ -529,20 +557,29 @@ function requireIssuanceOwner(owner) {
   if (owner !== deployer) throw new Error('Kitchen owner must be the issuance deployer for chain writes');
 }
 
-export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock }) {
+export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scratch, owner, hyperFee, env, recheckCompatibility, minimumBlock,
+  pause = delay }) {
   if (!rehearsal.actions.length) return;
   requireIssuanceOwner(owner);
   const key = env.EVM_DEPLOYER_PRIVATE_KEY;
   eq(address(signerAddress(key)), deployer, 'Protected signer address');
   let observed, latest = minimumBlock;
+  const isCurrent = live => quantity(live.number) >= quantity(observed?.number ?? latest.number) &&
+    (quantity(live.number) > quantity(latest.number) || live.number === latest.number && live.hash === latest.hash);
+  // A load-balanced provider can answer from a node that has not caught up yet, so give it time before stopping.
   const writeBlock = async () => {
-    const live = await readBlock(rpc);
-    if (quantity(live.number) < quantity(observed?.number ?? latest.number) ||
-        quantity(live.number) < quantity(latest.number) || live.number === latest.number && live.hash !== latest.hash) {
-      throw new Error('EVM write provider is behind or disagrees with the last approved observation');
+    for (let i = 0; i < 12; i++) {
+      const live = await readBlock(rpc);
+
+      if (isCurrent(live)) {
+        latest = live;
+        return live;
+      }
+
+      await pause(5000);
     }
-    latest = live;
-    return live;
+
+    throw new Error('EVM write provider is behind or disagrees with the last approved observation');
   };
   if (hyperFee) {
     const block = await writeBlock();
@@ -580,8 +617,8 @@ export async function applyPlan({ rpc, endpoint, chain, target, rehearsal, scrat
     }
     eq((await readBlock(rpc, live.number)).hash, live.hash, 'Write simulation block hash');
     const receipt = JSON.parse(castDeploy('send', [to, data, '--rpc-url', endpoint, '--json'], { key, hyperFee }));
-    observed = confirmedReceipt(receipt, from, to);
-    await waitForReceiptBlock(rpc, observed);
+    confirmedReceipt(receipt, from, to);
+    observed = await sealedReceipt(rpc, receipt.transactionHash, from, to, pause);
     await verifyStage(blockView(rpc, observed.number), kind, target, rehearsal.expected, owner, rehearsal.fee);
     if (kind === 'kitchen' || kind === 'setRouter' || kind === 'upgrade') {
       expectedState = { owner, fee: rehearsal.fee, implementation: target.implementation,
@@ -743,6 +780,8 @@ async function main() {
     const installed = await verifyPair(finalView, rehearsal, true);
     eq(installed.pairBinding, candidate.pairBinding, 'Installed Kitchen compatibility');
     eq((await readBlock(rpc, final.number)).hash, final.hash, 'Final confirmed block hash');
+    console.log(await waitForSafe(rpc, final) ? `Verified block ${quantity(final.number)} is safe`
+      : 'The provider has no safe block tag; the verified block is not confirmed safe');
     console.log(`Installed Kitchen compatibility: ${installed.status}${installed.status === 'installed-pair' ? ' (unsigned cooks passed: fixed verification Pot, simulated dynamic Private and Shared Pots)' : ' (counterpart absent; no paired claim)'}`);
     writeFileSync(recordName, bytes, { flag: 'wx' });
     if (installed.status === 'installed-pair') {
