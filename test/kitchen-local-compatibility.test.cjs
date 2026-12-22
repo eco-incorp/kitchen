@@ -87,6 +87,9 @@ test('targets, release pins and the absence inventory come only from tracked reg
   const evm = result.releases.find(item => item.version === '1.5.0');
   assert.equal(evm.address, '0x8c3df550295f0f9975c5f0f3b017ff9982456c4a');
   assert.equal(evm.runtimeSha256, '7a592ea60a2301cd5009b6cdc1a6b47113ef1805d04c17165fa7107c8335e6e1');
+  const { version, ...paired } = result.releases.find(item => item.version === '1.5.2');
+  assert.deepEqual(paired, { address: '0x5385bc9c683bf4773a3353f099cf9c6fa30067a6', router: '0x936f09fd42205fdcd2504a57ea0fecc7e1e3ccd2',
+    runtimeSha256: '243d256721b3ec90cd99dae3fad2f8d7c61f79604bd7d18c3d8497b28352c593', gate: 'provenance', compiler: '2.6.4', probe: 'arithmetic-v1' });
   // The retired per-target approval list can neither add identity pins nor shrink the inventory.
   const retired = JSON.stringify([{ ...target, releases: { '1.4.0': { runtimeSha256 } }, absence: [address] }]);
   assert.deepEqual(compatibilityRules(target, retired), result);
