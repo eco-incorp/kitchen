@@ -78,7 +78,7 @@ library PotProfile {
             return false;
         }
         assembly { mstore(add(code, 3137), 0) }
-        if (keccak256(code) != 0xc3f376b62047c4c1e51cfb92d9dbe9581460169e189e3f1f9dd4cabe18ce75b4) {
+        if (keccak256(code) != 0xc4cf77a1729ddd0db38cda8e8b7b237005d6c4388bac144544a81600bf20cd5a) {
             return false;
         }
         if (

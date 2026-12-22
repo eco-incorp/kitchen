@@ -64,8 +64,9 @@ import { IKitchenDeployer } from "./interfaces/IKitchenDeployer.sol";
 ///      reused for another runtime.
 ///
 ///      Neither Router nor Dispatcher is an address input. Existing Pots keep their bindings: a
-///      Kitchen Router change reaches future construction, and a dynamic Private Pot's venue only
-///      when its owner calls {upgradeRouter}.
+///      Kitchen Router change reaches future construction. A dynamic Private Pot adopts it only
+///      through {upgradeRouter}, called by its owner or the Pot itself, or through a cook that ends
+///      on it.
 contract Pot {
     error NotOwner();
     error EmptyProgram();

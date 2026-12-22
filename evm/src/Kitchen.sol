@@ -164,8 +164,8 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     receive() external payable { }
 
     /// @notice Deploy a dynamic Private Pot for `owner` at the given salt, or return a matching
-    ///         deployed Pot. It runs {dispatcher}, on the Kitchen's {router} as its venue, and its
-    ///         owner moves that venue only to a later Kitchen {router}, with {Pot.upgradeRouter}.
+    ///         deployed Pot. It runs {dispatcher}, on the Kitchen's {router} as its venue. It can
+    ///         move only to the current Kitchen {router}, as described in {Pot}.
     /// @dev Reverts for an incompatible occupant or an exhausted CREATE3 identity.
     function deployPot(
         address owner,
@@ -230,7 +230,7 @@ contract Kitchen is IKitchenDeployer, Ownable2StepUpgradeable, UUPSUpgradeable {
     /// @notice Set the {Router} that Pots minted from now on start on. Owner only.
     /// @dev No power the owner lacked: a UUPS upgrade could already install an implementation that
     ///      mints Pots on anything, and this reaches exactly as far — Pots minted after it, and the
-    ///      dynamic Private Pots whose owners then call {Pot.upgradeRouter}. Nothing moves a fixed
+    ///      dynamic Private Pots that later adopt it as described in {Pot}. Nothing moves a fixed
     ///      one. Refuses a Router that does not decline an unknown selector exactly
     ///      ({Pot.RouterMissingDecline}): every dynamic Private Pot is minted on it, and its
     ///      {Dispatcher} requires that decline.

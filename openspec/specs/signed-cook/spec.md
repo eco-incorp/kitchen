@@ -29,14 +29,23 @@ A signed cook SHALL reject an already spent nonce and spend its nonce before inv
 - **WHEN** the same signed nonce is submitted after its spend within the executing call
 - **THEN** nonce validation rejects that replay.
 
-### Requirement: kitchen.cook.R003 | Keep fixed Router immutable through setter
+### Requirement: kitchen.cook.R003 | Keep the fixed Router immutable on earlier Pots
 
-`setRouter` SHALL reject a fixed Pot before owner-or-self authorization and SHALL otherwise require owner-or-self authorization and a Router address with code.
+On Pots minted before the Dispatcher generation, `setRouter` SHALL reject a fixed Pot before owner-or-self authorization and SHALL otherwise require owner-or-self authorization and a Router address with code.
 
 #### Scenario: Fixed Router setter call
 
-- **WHEN** any caller invokes `setRouter` on a fixed Pot
+- **WHEN** any caller invokes `setRouter` on a fixed Pot minted before the Dispatcher generation
 - **THEN** it rejects with `RouterFixed`.
+
+### Requirement: kitchen.cook.R004 | Adopt only the Kitchen's Router on Dispatcher-generation Pots
+
+Every Pot of this generation SHALL reject `setRouter(address)` with `RouterUpgradeOnly`. A dynamic Private Pot SHALL change venue only to the Kitchen's current Router, through `upgradeRouter()` called by the owner or Pot itself, or through a cook that ends on that Router. Fixed Private and Shared Pots SHALL retain their original Router.
+
+#### Scenario: Router change
+
+- **WHEN** the Kitchen changes its Router
+- **THEN** existing Pots keep their Router until a dynamic Private Pot adopts the new Router through an allowed path; fixed Private and Shared Pots cannot adopt it.
 
 ## Source and test evidence
 
@@ -45,6 +54,7 @@ A signed cook SHALL reject an already spent nonce and spend its nonce before inv
 | R001 | `evm/src/Pot.sol:333-373` | `evm/test/kitchen/PotSignedCook.t.sol` |
 | R002 | `evm/src/Pot.sol:314-330,374-381` | `evm/test/kitchen/PotSignedCook.t.sol` |
 | R003 | `evm/src/Pot.sol:419-430` | `evm/test/kitchen/SharedPot.t.sol` |
+| R004 | Dispatcher generation: `evm/src/Pot.sol` (`setRouter`, `upgradeRouter`, `_cook`) | `evm/test/kitchen/PotRouter.t.sol` |
 
 ## Review boundary
 
