@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-sonic-mainnet-kitchen-1.5.2-counterpart-1.5.2-280f457a5acd866f.json",
+  "receiptSha256": "280f457a5acd866f2f0c72dadcc074c12149ed08fbeedfab818b199cdf3c08a6",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50926315915,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17493015040,
+  "artifactDigest": "sha256:280f457a5acd866f2f0c72dadcc074c12149ed08fbeedfab818b199cdf3c08a6"
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-unichain-mainnet-kitchen-1.5.2-counterpart-1.5.2-e323fda4d9f581af.json",
+  "receiptSha256": "e323fda4d9f581af89f880a9dd10b32ec1ba96523d6fa9c847e41c8b6ddf7a2d",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50931084042,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17494491595,
+  "artifactDigest": "sha256:e323fda4d9f581af89f880a9dd10b32ec1ba96523d6fa9c847e41c8b6ddf7a2d"
+}

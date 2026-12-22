@@ -1,0 +1,14 @@
+{
+  "schema": "kitchen-installed-pair-provenance/v1",
+  "receipt": "installed-pair-v1-robinhood-mainnet-kitchen-1.5.2-counterpart-1.5.2-47a835c3ab931ee0.json",
+  "receiptSha256": "47a835c3ab931ee0e54714043d42f83843bdf2de8f57e74abcd44aa446aba8d9",
+  "repository": "eco-incorp/kitchen",
+  "workflow": ".github/workflows/deploy-kitchen-evm.yml",
+  "ref": "refs/heads/releases/kitchen-evm/1.5.x",
+  "headSha": "4e40e0d93be91fd87cb6a8383f1017dcd24fd1bb",
+  "runId": 50925319405,
+  "runAttempt": 1,
+  "environment": "release-deploy",
+  "artifactId": 17489584544,
+  "artifactDigest": "sha256:47a835c3ab931ee0e54714043d42f83843bdf2de8f57e74abcd44aa446aba8d9"
+}
