@@ -154,6 +154,16 @@
             "Pot": "https://explorer.testnet.arc.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced?tab=contract"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T07:35:44Z",
+          "contracts": {
+            "Router": "https://explorer.testnet.arc.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2?tab=contract",
+            "Kitchen": "https://explorer.testnet.arc.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3?tab=contract",
+            "KitchenProxy": "https://explorer.testnet.arc.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b?tab=contract",
+            "Pot": "https://explorer.testnet.arc.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70?tab=contract"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
