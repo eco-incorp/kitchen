@@ -114,6 +114,26 @@
         "implementation": "0xd3ffefe65a883cfa9ea870d28b96e6b41383fa4424fe208664c0fa3a95b60930",
         "router": "0x70603b7072ee638f8df0e580420c6f952fe15a5aa21d87f16a5f1066162865de"
       }
+    },
+    "1.5.2": {
+      "version": "1.5.2",
+      "release": "kitchen-evm-v1.5.2",
+      "kitchen": "0x19845b22989150E6B09dE55a661295Dd9188506b",
+      "implementation": "0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3",
+      "router": "0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2",
+      "proxyKind": "uups",
+      "owner": "0x6Ab56944462222A2405ffb87d01A29e37890abC3",
+      "kitchenGeneration": 2,
+      "routerAddressing": "content",
+      "abisSha256": "0454e7216abd42918e893744d92a2f8e9dfdc826f5856178100615fc7677fc9a",
+      "potAddressing": "create3",
+      "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
+      "potProfileHash": "0xe3345ce578fbd14d4d70a82c1a29cd88d3091e0e8104e9b586d8ffd4318ed08b",
+      "codeHashes": {
+        "kitchen": "0x46e1c733ce2e34c5e2645e9630d71057d757905ebcf2207d2edc99f1719fb4e8",
+        "implementation": "0x27405ea382579985efd50896eed5e6418d3ae14c34bc07908c94556cf4978d9e",
+        "router": "0x3d5c8c51b774583b9f63e56eb03b7e6ee28b56dbe1fb0eccb5e69d25ff4a03e5"
+      }
     }
   },
   "chains": {
@@ -121,15 +141,15 @@
       "chainId": 42161,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3728685899229",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xf62b53ba6c2f5f7e0f4ef6e15cc2f93e63d087b5d25567eb4758a115bcf9b114",
         "implementation": "0x151e120eb476d9bd0ae90afed2985e7a9b8eb06b833e803d50345023d57378f0",
         "proxy": "0xad66f06482a513a248825693f1b79819254acb60482252b69633b490239a03c5"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:49.631Z",
-        "block": 527057328,
+        "checkedAt": "2026-12-22T01:25:46.814Z",
+        "block": 535524938,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -157,6 +177,11 @@
         "1.5.0": {
           "routerTxHash": "0xb021d474aa9fdbb53aaae0a2b76b831b4ffe4c4735eda9389dace24b43bbc9fd",
           "routerSetTxHash": "0x632c8cc37fb14ba351cce9db4358184aa4ab355bef9ec368d34329fe775e57fc"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x35ac78969315136907621fc997b0f849e5ff1b3def03fa3a87e5b4bbf89a8073",
+          "implementationTxHash": "0x3df2ca4f57387a8050bcec4cfe54ab759928fab3ddb38230de7ce57d629f72ab",
+          "upgradeTxHash": "0x45da9c30d5d74838cf325be149ce9121479beaee3af84918dfcf763d36b8144b"
         }
       },
       "kitchenExplorerVerification": [
@@ -179,6 +204,16 @@
             "Pot": "https://arbiscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:12:48Z",
+          "contracts": {
+            "Router": "https://arbiscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://arbiscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://arbiscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://arbiscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -186,15 +221,15 @@
       "chainId": 5042,
       "nativeSymbol": "USDC",
       "executionFeeWei": "10000000000000000",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xd64954b7f6557324802be034faaf4a0a80d3ba3a7a5113a7d751d018ec983281",
         "implementation": "0x394a697195242501797787b67a0abc16865b7f714868d2a5acf2b017b261f126",
         "proxy": "0x51579689d7d7ba3cff3f1cfc39068b47b66b7cf8acbe8e23be0ab8f3b744e6fb"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.846Z",
-        "block": 32872558,
+        "checkedAt": "2026-12-22T01:25:45.513Z",
+        "block": 37619170,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -222,6 +257,11 @@
         "1.5.0": {
           "routerTxHash": "0x3a6409f65e28a0a6af0d672ef131d008b454c0abf84419e38ae974fcdffd03d4",
           "routerSetTxHash": "0x79b40bf7c4faa20f2b111aafc1f435e527620a1b0dc47099d24735aa5c5950c2"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x5599598c2861ea6fff07fb546d00089ca647d652a13ba781d1ea2d9708ea97b8",
+          "implementationTxHash": "0x7890ba53c348ca6f37023a129d79187158e299bbb1da545b5163b344b0edc1d5",
+          "upgradeTxHash": "0x4baecb3e82cf34bde411c2a54d23e5db376ad977732436c3e8ed4e910c03aaa4"
         }
       },
       "kitchenExplorerVerification": [
@@ -244,6 +284,16 @@
             "Pot": "https://arc.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:13:02Z",
+          "contracts": {
+            "Router": "https://arc.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://arc.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://arc.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://arc.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -251,15 +301,15 @@
       "chainId": 8453,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3744785386350",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xdf7708a70fa797bf4ce5782bbf8d2352f6ec0c9ce3a7da706b1feef659e029fa",
         "implementation": "0x16a339727fc77f77b52239036dc0a67494de5f21196607569cc7805b6d487879",
         "proxy": "0xc0bf6ea6a450092c80ec079701bdf30e7be347812d6ad3b7842a6fc2bcfd11dc"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.166Z",
-        "block": 61583720,
+        "checkedAt": "2026-12-22T01:25:47.227Z",
+        "block": 73561835,
         "codeAndConfigMatched": true
       },
       "kitchenExplorerVerification": [
@@ -300,6 +350,16 @@
             "Pot": "https://basescan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:12:56Z",
+          "contracts": {
+            "Router": "https://basescan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://basescan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://basescan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://basescan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ],
       "kitchenEvidence": {},
@@ -327,6 +387,11 @@
         "1.5.0": {
           "routerTxHash": "0x3f7485d5e84bf33e5ab20eb22f1dd749f223366dc5226e3f712f2e4132560285",
           "routerSetTxHash": "0xfa08fcbe37bcff605503c17fe6600f0360fc31a43b5290fcceb2419a747bedbb"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x2a0cc79a1eedd32e0138a9643da420aa8461ecbac9d466ffa8699418490eb406",
+          "implementationTxHash": "0x91c650d26d0df6977b541ebb1e4afa163bb53521817f87875035e8deb7683555",
+          "upgradeTxHash": "0xb73c472f17a6dbdaa46e15f59f850ff5cb76aeeacc34c5a4e4f3a17df80da8a5"
         }
       }
     },
@@ -334,15 +399,15 @@
       "chainId": 56,
       "nativeSymbol": "BNB",
       "executionFeeWei": "12825610178405",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xaee44447be05df2ae68de89a241694f55f04545465750be3e2b36eb52d7946ae",
         "implementation": "0x2fc9fa8033500b62f08755dcd5bf702cc8ce3caea7f6e16eabf1d8ef189a0cbf",
         "proxy": "0x82e950fa1cff844719c636cf2121fb1c0f87479c75ca76067d2d7af396ba75ab"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.188Z",
-        "block": 135426941,
+        "checkedAt": "2026-12-22T01:25:46.530Z",
+        "block": 140744501,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -370,6 +435,11 @@
         "1.5.0": {
           "routerTxHash": "0x413c3e385186a1ff5de081848d93c00dd88e9f752c74fc213e62229e06f5c120",
           "routerSetTxHash": "0xada2c156ce64043a49525327a4097068b4abed328c0da61abdd87c4c71383a8b"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xc028706ad6d75f8a25cfa673ffe2caaa2b6b1ea88e194754ac91e572a52ab2e5",
+          "implementationTxHash": "0x2bfd711dbf34a62807a320ae6406e1691a370c577d73a5c2a4897c9cf30f75f9",
+          "upgradeTxHash": "0xdad7819124911d6ca8dff573fd81bb473fe5b5a1badd3a79ebc3f202ce3032b4"
         }
       },
       "kitchenExplorerVerification": [
@@ -392,6 +462,16 @@
             "Pot": "https://bscscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:13:36Z",
+          "contracts": {
+            "Router": "https://bscscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://bscscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://bscscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://bscscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -399,15 +479,15 @@
       "chainId": 42220,
       "nativeSymbol": "CELO",
       "executionFeeWei": "107238605898123325",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x2f4e6da29437d4979fb9ee8a2d68e4ed5ab9f9d850734fe2926d72f957cb287b",
         "implementation": "0xcd08f313f1f8384ea4d90da4b194cac8a72c0948e3a8e92989217d92324b3f2f",
         "proxy": "0xd07e3e0de2529d601bb78dfbc2f23e164d564e93cec3299d85f838f2af1911c3"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.403Z",
-        "block": 83606358,
+        "checkedAt": "2026-12-22T01:25:47.280Z",
+        "block": 86001975,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -435,6 +515,11 @@
         "1.5.0": {
           "routerTxHash": "0x383d5aaf9f031dbd33237579b113478a5428ba0cb16a9d70d0f9cbf5ddcff7cc",
           "routerSetTxHash": "0x1abf3a4559e68c426bcc30851b03aa2f2c3db336a3c1da8431b063c149118ac7"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x3dad6e39cc7ce933d162ceb69371d27fe332c8c8c48d67011a80087571f19ee8",
+          "implementationTxHash": "0x358b060c9eb9e00a311edd4009a4148fb688cc4306f802b20aabb9f21053734c",
+          "upgradeTxHash": "0x9e77f744fcfdb4da3837c6c4088cbbdba63c47acaa6ec548c22c70904c961877"
         }
       },
       "kitchenExplorerVerification": [
@@ -457,6 +542,16 @@
             "Pot": "https://celoscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:22:58Z",
+          "contracts": {
+            "Router": "https://celoscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://celoscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://celoscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://celoscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -464,15 +559,15 @@
       "chainId": 1,
       "nativeSymbol": "ETH",
       "executionFeeWei": "37289431242950",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x39b29686ff3403e94b83fe25d1cf85bbea057843121d6df930529e10a28a7943",
         "implementation": "0xfadd0733a6004b449117662b92724d1bd5b911004e1379069d532edd85f9af06",
         "proxy": "0x6f4bab1d1d9ce7e80d0a30e930499c0f94ed104b88040d09ed26e787a5d65f89"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.193Z",
-        "block": 26483669,
+        "checkedAt": "2026-12-22T01:25:47.262Z",
+        "block": 26682632,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -500,6 +595,11 @@
         "1.5.0": {
           "routerTxHash": "0x96bc16a12f706dd9d255716944abe6d1ca42264e30a5a23eb93a31f304245499",
           "routerSetTxHash": "0x13d0f8433fb05a21d94553265acf789294d6dbcaa13372636ee9aff50e814aef"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x989b5046c862fc2ea1cebcf8bb2fa95c968495ae23c1e292fd9ed624ff1b026a",
+          "implementationTxHash": "0x102af68e0a4c79e776e3301e35269e528cf5f5a7441bc44941512d8b6219d01e",
+          "upgradeTxHash": "0xdaad1262861055ea03247b8adee9738b4005c88ed37324d6e6bb4d54d91a3737"
         }
       },
       "kitchenExplorerVerification": [
@@ -522,6 +622,16 @@
             "Pot": "https://etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:10Z",
+          "contracts": {
+            "Router": "https://etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -529,15 +639,15 @@
       "chainId": 999,
       "nativeSymbol": "HYPE",
       "executionFeeWei": "106894708711919",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xd942ca4185f15e6274185655ca95d87f29414397accc673395c800c4d92c423e",
         "implementation": "0x9300e08e6c421e35497e41736d24aaf8c7f3ed49a45b0b0ea5aff8971b04942c",
         "proxy": "0xd02ba0b39fdf5d46fecdff88abe0f84622f91be5e4f88f0618a0a14ea0af0c35"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.459Z",
-        "block": 52104271,
+        "checkedAt": "2026-12-22T01:25:49.700Z",
+        "block": 54539603,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -565,6 +675,11 @@
         "1.5.0": {
           "routerTxHash": "0x5e8312bbf0e36e329eebc01644df16b3509a784697068f75166f0e56731384fd",
           "routerSetTxHash": "0x984a5b243ab78a9ffef5ba1267c94cf0c641e7773295bce6946e5148af8cc63e"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xbfbd8b3a1753dad5b551b942ec971a344e28a892b352adf9d9e4f9adfeceb46f",
+          "implementationTxHash": "0x77a4837dd96eb5c7d2425038b6aa32322ab2e1d8668a1956fff856eb1f80efca",
+          "upgradeTxHash": "0x41206fc0d3b75f1a57ab9c6c7a9e88a42a6085d2fc87262b50b4400493b4c0a8"
         }
       },
       "kitchenExplorerVerification": [
@@ -587,6 +702,16 @@
             "Pot": "https://hyperevmscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:15Z",
+          "contracts": {
+            "Router": "https://hyperevmscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://hyperevmscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://hyperevmscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://hyperevmscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -594,15 +719,15 @@
       "chainId": 57073,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3739813682483",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xb6279d67096c468998710157b2c2cf582f125b1d539e008aacff0e137839fc4f",
         "implementation": "0x9fcd4daf25b7c208f7d1f5430a4d078e27fdb78b4e127beef76e35e7f0a0c64b",
         "proxy": "0x28dac489d65236dad01d236e53eb05c279a02741ac2f8e2ba036ce98646fc5b4"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.679Z",
-        "block": 62008706,
+        "checkedAt": "2026-12-22T01:25:49.400Z",
+        "block": 64404328,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -630,6 +755,11 @@
         "1.5.0": {
           "routerTxHash": "0x66d3c5d36e82a6dc2db77d6a039df7c8c47a3626aa82a7a4d6bdc7f52ea81e45",
           "routerSetTxHash": "0xc445de7a0f1ff6aad745b0a818aa9a0e9c052a7693e1b90f781e4e435d4ee8e1"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x58f59a2ad5bc106adeeb3a454429f526ec412c2b0380f6fed3274321e42b7c11",
+          "implementationTxHash": "0x4f8f5fe75d0d29c9820f9a3963a91512acb9630165aafef5703aed43abbd082e",
+          "upgradeTxHash": "0x500304090fbeff2947b4d007f0ed186880a46987c9ce389ad2c089b27c56e731"
         }
       },
       "kitchenExplorerVerification": [
@@ -652,6 +782,16 @@
             "Pot": "https://explorer.inkonchain.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced?tab=contract"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T07:35:39Z",
+          "contracts": {
+            "Router": "https://explorer.inkonchain.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2?tab=contract",
+            "Kitchen": "https://explorer.inkonchain.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3?tab=contract",
+            "KitchenProxy": "https://explorer.inkonchain.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b?tab=contract",
+            "Pot": "https://explorer.inkonchain.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70?tab=contract"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -659,15 +799,15 @@
       "chainId": 143,
       "nativeSymbol": "MON",
       "executionFeeWei": "398374631503465860",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x320178198d029b9875de074f5f2003a7f00ec1bdcac9e4c7874177e9fd021f83",
         "implementation": "0x60a8a00045a82bdddcb0ee1a8283ecf3779024c2138eb25b9c4c07d4d04d8efb",
         "proxy": "0x8d967715ea747a94ef4ccb9bb88ae592e54de12c24958da59f5ac614bc548d18"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.213Z",
-        "block": 124950379,
+        "checkedAt": "2026-12-22T01:25:47.681Z",
+        "block": 132882438,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -695,6 +835,11 @@
         "1.5.0": {
           "routerTxHash": "0xd5f3439bbb233b9a6f38e8591d0eaf248766fd7897f65aaa02d9e591abf669d2",
           "routerSetTxHash": "0x92194812c0c009bebda808b685c459a9c8c3b24133aa1a84f91e8770ebb4c832"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xde9ad225fb39d9e7f81c61c12732d719ed3e57efa70adc2ddd159791ef26ec7e",
+          "implementationTxHash": "0x107e3ad752568cdc593b1c62205316e2f5a04411a1542995cfcd61fbb5829afd",
+          "upgradeTxHash": "0xa1acc01e8e8fc6e0dbbbfa4310447452e563983d37911cc815642dcdc2326e6f"
         }
       },
       "kitchenExplorerVerification": [
@@ -717,6 +862,16 @@
             "Pot": "https://monadscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:22Z",
+          "contracts": {
+            "Router": "https://monadscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://monadscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://monadscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://monadscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -724,15 +879,15 @@
       "chainId": 10,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3742921200280",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x7699b89b5ea79f12acb6fc1a157cf18a226e99edd324665e8cf1b3a21c801091",
         "implementation": "0xff35a5e88ec93e5fb92b88faeee099c4616eb98d38601e64733b6d1568f063e3",
         "proxy": "0xdd980b4bb6d3a38e5ce33567d28eda4e609f2e628b1f0b33d687341dfe6328fd"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:49.758Z",
-        "block": 159954174,
+        "checkedAt": "2026-12-22T01:25:48.861Z",
+        "block": 161151980,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -760,6 +915,11 @@
         "1.5.0": {
           "routerTxHash": "0x969feda745dc3ff1698030cebaf6a0060216209b5c0c7899ce4ccf9a90b1a113",
           "routerSetTxHash": "0x6dc36d60e85a8f9f6bc421ba57b350a0dfd8b4d96a26c3225843f7c98b3e04d6"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xe40a5663ca11e6c0a526aac08d633d8138b46186c3434263ae53c4ea03bfbfb4",
+          "implementationTxHash": "0xb499c75f61d0905e1965304be8cfa97e0c458fa6a1a573d860306fad6a5cb082",
+          "upgradeTxHash": "0xdb8ddeb0851a91c9c0dd37da7c0e70767d32ee88f585b768c3db1754ae8799a6"
         }
       },
       "kitchenExplorerVerification": [
@@ -782,6 +942,16 @@
             "Pot": "https://optimistic.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:23:20Z",
+          "contracts": {
+            "Router": "https://optimistic.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://optimistic.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://optimistic.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://optimistic.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -789,15 +959,15 @@
       "chainId": 9745,
       "nativeSymbol": "XPL",
       "executionFeeWei": "99152248277229687",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x68863fe7880fd001017c104ea6492afd127d4906193a09714bb8acbf4781bac3",
         "implementation": "0x3dc4f02d400ac28516bf1dc570056c526a792157579607e12899295711a05182",
         "proxy": "0xb603d4dc50680c1550e1a215d8ea04be4c4566d168a269ea01f7081ac7a9df66"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.221Z",
-        "block": 38553466,
+        "checkedAt": "2026-12-22T04:11:48.528Z",
+        "block": 40936197,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -825,6 +995,11 @@
         "1.5.0": {
           "routerTxHash": "0xb7e4f08afcb31d9438fc5ee6dbd8f49eda78e00fe2e3dad18e2245fb8c5fb26e",
           "routerSetTxHash": "0x255136101befc8d50303bdc3bf02671cadda3fba9cc17b0a5407f4174156194a"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x55c10ccb155a440eac9a2b577656956db77f5c2c954b6d56ee324fff9cd62e68",
+          "implementationTxHash": "0xf2258a8beb56850037132cdaae8a3bb7cf116d382ec85cf9996e2000d6d96cd3",
+          "upgradeTxHash": "0xf28d62f06394dfb8f86294159e270e06b94e68ff664fd1df8378fc7b9e90d84f"
         }
       },
       "kitchenExplorerVerification": [
@@ -847,6 +1022,16 @@
             "Pot": "https://plasmascan.to/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:43Z",
+          "contracts": {
+            "Router": "https://plasmascan.to/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://plasmascan.to/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://plasmascan.to/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://plasmascan.to/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -854,15 +1039,15 @@
       "chainId": 137,
       "nativeSymbol": "POL",
       "executionFeeWei": "93742676353409890",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0x726878d51959f99add8669101a885ff517f9abb58a002d92e137cd1ddef93dfe",
         "implementation": "0xb02930ed5ea0f39836883ac1ad8bed695e06ad4f8a806db3f87f8f5273fa2e38",
         "proxy": "0x5baf1d6eaff81f79ce2c43572b1191d2635be7618f641d60a399534984e7cd70"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.209Z",
-        "block": 97867765,
+        "checkedAt": "2026-12-22T01:25:47.581Z",
+        "block": 99464809,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -890,6 +1075,11 @@
         "1.5.0": {
           "routerTxHash": "0xb5548c38a1af221929785f3055f12165c6b65524385c87fb553ddfd6f1f86322",
           "routerSetTxHash": "0x4f6c3a91eb613e3cca1e12c5b56dc303ae6392e956e6ae4d7f2a517c0019d5e1"
+        },
+        "1.5.2": {
+          "routerTxHash": "0x13764783d18e94a233b1813e1dd922cc126af04e8b63e9e899fc2ba94f56aaec",
+          "implementationTxHash": "0x345c63ade336b7672a54ad888bfce78904f03bbd24d078ecbf7ecd10e943cb09",
+          "upgradeTxHash": "0x53f1c422593502712d8d28d5db36973ef9d39140363cba8da710288cb6988961"
         }
       },
       "kitchenExplorerVerification": [
@@ -912,6 +1102,16 @@
             "Pot": "https://polygonscan.com/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:18Z",
+          "contracts": {
+            "Router": "https://polygonscan.com/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://polygonscan.com/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://polygonscan.com/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://polygonscan.com/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -919,15 +1119,15 @@
       "chainId": 4663,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3726886316924",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xdee70c274f4bcbcc66b68a61c2d7054303fe86a8fe57fb4145a5857d56a3a79b",
         "implementation": "0xd4e42f1c86a46b2fd989d17296dc072633a8b2e5720d83b8ac586772bed16fd5",
         "proxy": "0x92fd62bb5160b3bc5107e92afad9f601b1afff1dd5f246558216ac31a64c0a1c"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.170Z",
-        "block": 122070337,
+        "checkedAt": "2026-12-22T01:25:47.366Z",
+        "block": 143750345,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -955,6 +1155,11 @@
         "1.5.0": {
           "routerTxHash": "0x9b21953a2f87a1609885edae28f367508637f4c274e3ff44ad80b11eaa4028af",
           "routerSetTxHash": "0x2a6175e5b66d3229c8836b8207a61591f93fdd1cf49891b81debd21106f6a417"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xaa235e2b14929f273857a10a8355e7c95cb2edb10e783769e71d18c5849bc142",
+          "implementationTxHash": "0xaac66be5c1564eca12628ed35c64ba93d780c9c80205713870e3532dc963d83c",
+          "upgradeTxHash": "0x7834162defaf9ffe64931311c6fad8250007db4bce00c0eb8d2641ce7b8f43d1"
         }
       },
       "kitchenExplorerVerification": [
@@ -977,6 +1182,16 @@
             "Pot": "https://robin.etherscan.io/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:25Z",
+          "contracts": {
+            "Router": "https://robin.etherscan.io/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://robin.etherscan.io/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://robin.etherscan.io/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://robin.etherscan.io/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -984,15 +1199,15 @@
       "chainId": 146,
       "nativeSymbol": "S",
       "executionFeeWei": "246244767298694903",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xf053ae5d3e58b11b6cd655c9f41006fca7516359e668c7dffcd3d83f79211c23",
         "implementation": "0xcb2c2816a036e8e6507ae29f9b02ba830a90240cd6f6f3ec59131f9c5caf6fdc",
         "proxy": "0x1bbb7c5efca655e0a9085825e3ca827130856e4eb0985ec9a7d666a69516c644"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:48.206Z",
-        "block": 83054075,
+        "checkedAt": "2026-12-22T01:25:49.437Z",
+        "block": 84437878,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -1020,6 +1235,11 @@
         "1.5.0": {
           "routerTxHash": "0xb4efee0982a95f09096bd98ce226b04c7ccc256d4e334567c372fded4c4435fd",
           "routerSetTxHash": "0x3fce3cbe0c654165e064d08a44e1a17cfb77de492dd551e5b93018285866c4bc"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xb5252af225986db42630cc879e3788dcceb7f027698197620cc915ba89c48ef5",
+          "implementationTxHash": "0x97f4a8e6d8cf562077b7aef57330a81699db1d12a775ab69d94f01334274aa41",
+          "upgradeTxHash": "0xfdec61abf8f1bbb6bf27d6b1e9dedaa028406bcc030e58bc9b6945f18cf6756d"
         }
       },
       "kitchenExplorerVerification": [
@@ -1042,6 +1262,16 @@
             "Pot": "https://sonicscan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:58Z",
+          "contracts": {
+            "Router": "https://sonicscan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://sonicscan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://sonicscan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://sonicscan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1049,15 +1279,15 @@
       "chainId": 130,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3728539922410",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xba3dc555e2b284fa3c6af10c529bbe9be5e8d9df8a6ff3661e3ab9cb0e1bff84",
         "implementation": "0xe28835cad26cd999907b01cf1319dcb7670f82c77126603c89309577b5ea3a67",
         "proxy": "0x84d901a333e480693044c21569cd9a76104848be7cc2e47507c479f319adb5a7"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.193Z",
-        "block": 64758759,
+        "checkedAt": "2026-12-22T01:25:48.466Z",
+        "block": 67154380,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -1085,6 +1315,11 @@
         "1.5.0": {
           "routerTxHash": "0x3e7f245ea24536a2e990191f61cc103e6d07adc78154d19d8de82e56f28236f8",
           "routerSetTxHash": "0x604beedc645ae89eab11ab5276f9fd5af5b84b3223b30dc69e4fa7a5a44326ad"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xdafe3d31aca7c7d75b380078f098a562f2f747dc91ffeae053a089eb7c758dbb",
+          "implementationTxHash": "0xa234f9b828cd810afc40a57e66f968ba1ff8e4099b8533ae2a349271c522b04a",
+          "upgradeTxHash": "0xcfc311cec09539a705f1f35c66e1df01c7ffbf16671295ac1e4960b1739ee236"
         }
       },
       "kitchenExplorerVerification": [
@@ -1107,6 +1342,16 @@
             "Pot": "https://uniscan.xyz/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:39Z",
+          "contracts": {
+            "Router": "https://uniscan.xyz/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://uniscan.xyz/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://uniscan.xyz/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://uniscan.xyz/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     },
@@ -1114,15 +1359,15 @@
       "chainId": 480,
       "nativeSymbol": "ETH",
       "executionFeeWei": "3727448933950",
-      "kitchenVersion": "1.5.0",
+      "kitchenVersion": "1.5.2",
       "kitchenTransactions": {
         "router": "0xe86b174ac82ac546b888accd0255fe683f03c71b6aa3fcd6416515018f62fda3",
         "implementation": "0xa2fb1d0e893b7468ab8dd539192756cb2930bf821c276e1dbd4d345398c83629",
         "proxy": "0xd2a2be612fa9f94f1d19a25a2a25378261be63a681973b6456c840c16a41e160"
       },
       "readback": {
-        "checkedAt": "2026-11-24T07:58:40.319Z",
-        "block": 38085738,
+        "checkedAt": "2026-12-22T01:25:47.272Z",
+        "block": 39283549,
         "codeAndConfigMatched": true
       },
       "kitchenEvidence": {},
@@ -1150,6 +1395,11 @@
         "1.5.0": {
           "routerTxHash": "0x5a2c76d5f2fbf431083cf7fa55776fe531edcd54f2ff9c37775896a3ceac3d32",
           "routerSetTxHash": "0xf23c4c99469af78e621be4407a472a96fa37b33c40105d90b6a4ede1e9e96fab"
+        },
+        "1.5.2": {
+          "routerTxHash": "0xe7c14e82bd7bf1b4ccaaed3f251f849f800535fc5a0cd0d221759e3a5e3b293e",
+          "implementationTxHash": "0x4f2249cd05ad41197cdd393da5736c265eb7e2a1037aa7f1f1b76c71e1b52aa1",
+          "upgradeTxHash": "0x6dceaf0eff5c4cff29e452a6108700f6c1a3c8b5831c0ed6d899782a80f01bf9"
         }
       },
       "kitchenExplorerVerification": [
@@ -1172,6 +1422,16 @@
             "Pot": "https://worldscan.org/address/0x0735CC53ee2a297986F22f6fa1CA24B22c415ced#code"
           },
           "kitchenVersion": "1.5.0"
+        },
+        {
+          "verifiedAt": "2026-12-22T04:25:47Z",
+          "contracts": {
+            "Router": "https://worldscan.org/address/0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2#code",
+            "Kitchen": "https://worldscan.org/address/0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3#code",
+            "KitchenProxy": "https://worldscan.org/address/0x19845b22989150E6B09dE55a661295Dd9188506b#code",
+            "Pot": "https://worldscan.org/address/0x8d49A7499E976fB5CaC26cd739B62df92B550A70#code"
+          },
+          "kitchenVersion": "1.5.2"
         }
       ]
     }
